@@ -1,0 +1,112 @@
+{
+  "schemaVersion": 1,
+  "id": "web.screenshot",
+  "version": "1.0.0",
+  "name": "网页截图",
+  "summary": "用真实 Chrome 打开一个公网页面并截图，可整页或按指定视口截取，PNG 写入本次任务的产物目录。只读页面，不登录、不提交表单。",
+  "description": "给任意公网 http/https 页面拍一张截图，产物固定为 artifactDir/screenshot.png，结果只回路径与字节数，不内联图片。默认 headless，视口 1440×900；fullPage=true 时按整页高度截取。内网、回环、链路本地与 .local 主机名一律拒绝，避免终端被当成内网扫描器。走系统 Chrome + CDP，不用 Playwright 自带的自动化启动方式。",
+  "icon": "icon.svg",
+  "category": "collect",
+  "tags": [
+    "截图",
+    "网页",
+    "只读"
+  ],
+  "author": "ops-platform",
+  "homepage": null,
+  "executor": "sidecar",
+  "entry": "src/skills/web-screenshot.mjs",
+  "sideEffects": false,
+  "accountRef": "",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 60000,
+    "maxMs": 120000
+  },
+  "params": [
+    {
+      "name": "url",
+      "type": "string(uri)",
+      "required": true,
+      "description": "公网 http/https 页面地址"
+    },
+    {
+      "name": "fullPage",
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "是否截整页，默认 false（仅视口）"
+    },
+    {
+      "name": "width",
+      "type": "integer",
+      "required": false,
+      "default": 1440,
+      "description": "视口宽度，默认 1440，范围 320–3840"
+    },
+    {
+      "name": "height",
+      "type": "integer",
+      "required": false,
+      "default": 900,
+      "description": "视口高度，默认 900，范围 200–4320"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 60000,
+      "description": "默认 60000，范围 5000–120000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "url",
+      "type": "string",
+      "description": "实际采集的页面地址"
+    },
+    {
+      "name": "pageTitle",
+      "type": "string",
+      "description": "页面标题"
+    },
+    {
+      "name": "screenshotPath",
+      "type": "string",
+      "description": "PNG 的绝对路径"
+    },
+    {
+      "name": "bytes",
+      "type": "integer",
+      "description": "PNG 字节数"
+    },
+    {
+      "name": "tookMs",
+      "type": "integer",
+      "description": "执行耗时"
+    }
+  ],
+  "permissions": [
+    "network:public",
+    "disk:artifact"
+  ],
+  "sites": [
+    "*"
+  ],
+  "install": {
+    "source": "builtin",
+    "verified": true,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  }
+}

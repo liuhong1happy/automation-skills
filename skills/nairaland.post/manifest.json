@@ -1,0 +1,142 @@
+{
+  "schemaVersion": 1,
+  "id": "nairaland.post",
+  "version": "1.0.0",
+  "name": "Nairaland 发帖",
+  "summary": "用已登录的 Chrome 在 Nairaland Autos 版块发帖或修改已发帖子；最多 4 张本地图片附件，dryRun 默认只预览不提交。有副作用，失败不自动重试。",
+  "description": "把车辆信息发到 Nairaland Autos 版块，支持新建与修改两种模式。正文与图片由服务端组装好后传入；图片走 sharp 压缩后上传。有副作用：一旦提交就改了外部平台，所以失败时若拿不到确认页会报 post_unknown 转人工复核，而不是 post_failed（后者可能被自动重试导致重复发帖）。同一 VIN 只会成功发一次。",
+  "icon": "icon.svg",
+  "category": "publish",
+  "tags": [
+    "nairaland",
+    "forum",
+    "发帖",
+    "有副作用"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://www.nairaland.com/autos",
+  "executor": "sidecar",
+  "entry": "src/skills/nairaland-post.mjs",
+  "sideEffects": true,
+  "accountRef": "nairaland-main",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps",
+      "sharp"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 180000,
+    "maxMs": 600000
+  },
+  "params": [
+    {
+      "name": "subject",
+      "type": "string",
+      "required": true,
+      "description": "标题，1–80 字符"
+    },
+    {
+      "name": "body",
+      "type": "string",
+      "required": true,
+      "description": "正文，1–5000 字符"
+    },
+    {
+      "name": "board",
+      "type": "enum(autos)",
+      "required": false,
+      "default": "autos",
+      "description": "默认 autos"
+    },
+    {
+      "name": "mode",
+      "type": "enum(create,edit)",
+      "required": false,
+      "default": "create",
+      "description": "默认 create；edit 需要 postUrl"
+    },
+    {
+      "name": "postUrl",
+      "type": "string(uri)",
+      "required": false,
+      "description": "mode=edit 时的帖子地址"
+    },
+    {
+      "name": "images",
+      "type": "array<string>",
+      "required": false,
+      "description": "本地图片路径，最多 4 张"
+    },
+    {
+      "name": "imageUrls",
+      "type": "array<uri>",
+      "required": false,
+      "description": "远端图片地址，最多 10 条"
+    },
+    {
+      "name": "vin",
+      "type": "string",
+      "required": false,
+      "description": "发布幂等键，同一 VIN 只会成功发一次"
+    },
+    {
+      "name": "accountRef",
+      "type": "string",
+      "required": false,
+      "default": "nairaland-main",
+      "description": "默认 nairaland-main"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "默认 true"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 180000,
+      "description": "默认 180000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "postUrl",
+      "type": "string(uri)",
+      "description": "帖子地址；拿不到时任务转 needs_review"
+    },
+    {
+      "name": "mode",
+      "type": "string",
+      "description": "create 或 edit"
+    },
+    {
+      "name": "attachments",
+      "type": "array<string>",
+      "description": "实际上传的图片"
+    }
+  ],
+  "permissions": [
+    "network:nairaland.com",
+    "disk:artifact",
+    "account:nairaland-main"
+  ],
+  "sites": [
+    "nairaland.com"
+  ],
+  "install": {
+    "source": "builtin",
+    "verified": true,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  }
+}

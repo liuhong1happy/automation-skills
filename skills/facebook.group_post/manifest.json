@@ -1,0 +1,120 @@
+{
+  "schemaVersion": 1,
+  "id": "facebook.group_post",
+  "version": "0.1.0",
+  "name": "Facebook 群组发帖",
+  "summary": "用已登录的 Chrome 在 Facebook 群组发帖，支持最多 10 张图片；默认只预览不提交，有副作用，提交后未确认会转人工。",
+  "description": "把服务端组装好的正文与图片发到 Facebook 群组。默认 dryRun=true：打开编辑器、填写正文、上传图片并校验发布按钮可用，但不点提交。只有显式 dryRun=false 才发布；图片上传最多重试 1 次。提交后必须回查（URL 变为帖子页或 feed 出现新帖），30 秒内拿不到确认就抛 need_human，绝不报 failed —— 否则服务端自动重试会造成重复发布。同一 VIN 的幂等由服务端 (company, skill, accountRef, vin) 唯一索引兜底。不自动登录、不绕过验证码或检查点、不做批量私信/加好友。除契约内置错误码外还使用：invalid_params（参数校验失败）、post_failed（提交前的可重试失败，例如找不到编辑器或图片上传失败）。",
+  "icon": "icon.svg",
+  "category": "publish",
+  "tags": [
+    "facebook",
+    "群组",
+    "发帖",
+    "有副作用"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://www.facebook.com/groups/",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": true,
+  "accountRef": "facebook-main",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 180000,
+    "maxMs": 600000
+  },
+  "params": [
+    {
+      "name": "groupUrl",
+      "type": "string(uri)",
+      "required": true,
+      "description": "群组地址，仅允许 https://www.facebook.com/groups/<id> 或 /share/g/<id>"
+    },
+    {
+      "name": "body",
+      "type": "string",
+      "required": true,
+      "description": "正文，1–20000 字符"
+    },
+    {
+      "name": "imageUrls",
+      "type": "array<uri>",
+      "required": false,
+      "description": "远端图片地址，最多 10 条，仅 https，会下载到 artifactDir"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "默认 true，只预览不提交；显式 false 才发布"
+    },
+    {
+      "name": "vin",
+      "type": "string",
+      "required": false,
+      "description": "可选幂等键，同一 VIN 由服务端保证只成功发一次"
+    },
+    {
+      "name": "accountRef",
+      "type": "string",
+      "required": false,
+      "default": "facebook-main",
+      "description": "默认 facebook-main"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 180000,
+      "description": "默认 180000，范围 30000–600000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "site",
+      "type": "string",
+      "description": "固定 facebook.com"
+    },
+    {
+      "name": "groupUrl",
+      "type": "string(uri)",
+      "description": "归一后的群组地址"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "description": "本次是否只预览"
+    },
+    {
+      "name": "postUrl",
+      "type": "string(uri)",
+      "description": "帖子地址；提交后拿不到时任务转 need_human"
+    }
+  ],
+  "permissions": [
+    "network:facebook.com",
+    "disk:artifact",
+    "account:facebook-main"
+  ],
+  "sites": [
+    "facebook.com"
+  ],
+  "install": {
+    "source": "market",
+    "verified": false,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  }
+}

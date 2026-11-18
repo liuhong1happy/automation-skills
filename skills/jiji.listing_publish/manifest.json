@@ -1,0 +1,136 @@
+{
+  "schemaVersion": 1,
+  "id": "jiji.listing_publish",
+  "version": "0.1.0",
+  "name": "Jiji 车源发布",
+  "summary": "用已登录的 jiji-main Chrome 发布 jiji.ng 车源；dryRun 默认 true，只填表校验不提交；提交后回查详情页确认，拿不到确认转人工。",
+  "description": "把服务端组装好的车辆标题、描述、价格、城市与图片发到 jiji.ng 车辆类目。有副作用：只有显式 dryRun=false 才点提交；提交后必须回查到详情页或「我的车源」列表里的 listingUrl，确认不了抛 need_human 交人工复核，绝不报 failed（failed 会被自动重试导致重复发布）。同一 VIN 的幂等由服务端 (company, skill, accountRef, vin) 唯一索引兜底，manifest 提供可选 vin 参数。图片下载失败只跳过并计数，不阻断发布。错误码：invalid_params（参数不合法）、artifact_write_failed（产物目录不可写）、account_not_logged_in（jiji-main 未登录）、selector_timeout（表单控件找不到）、publish_failed（提交前失败，可安全重试）、browser_launch_failed（Chrome 启动失败）、need_human（已提交但无法确认结果）。",
+  "icon": "icon.svg",
+  "category": "publish",
+  "tags": [
+    "jiji",
+    "车源",
+    "发布",
+    "有副作用",
+    "尼日利亚"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://jiji.ng/cars",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": true,
+  "accountRef": "jiji-main",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 180000,
+    "maxMs": 600000
+  },
+  "params": [
+    {
+      "name": "title",
+      "type": "string",
+      "required": true,
+      "description": "标题，1–120 字符"
+    },
+    {
+      "name": "description",
+      "type": "string",
+      "required": true,
+      "description": "正文，1–5000 字符"
+    },
+    {
+      "name": "price",
+      "type": "integer",
+      "required": true,
+      "description": "价格，正数，单位 NGN"
+    },
+    {
+      "name": "category",
+      "type": "string",
+      "required": false,
+      "default": "cars",
+      "description": "类目，默认 cars"
+    },
+    {
+      "name": "location",
+      "type": "string",
+      "required": true,
+      "description": "城市/地区，如 Lagos"
+    },
+    {
+      "name": "imageUrls",
+      "type": "array<uri>",
+      "required": false,
+      "description": "远端图片地址，最多 10 条，必须 https"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "默认 true：只填表 + 校验，不提交"
+    },
+    {
+      "name": "vin",
+      "type": "string",
+      "required": false,
+      "description": "发布幂等键，同一 VIN 只会成功发一次"
+    },
+    {
+      "name": "accountRef",
+      "type": "string",
+      "required": false,
+      "default": "jiji-main",
+      "description": "默认 jiji-main"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 180000,
+      "description": "执行预算，默认 180000，范围 5000–600000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "site",
+      "type": "string",
+      "description": "固定 jiji.ng"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "description": "本次是否只预览"
+    },
+    {
+      "name": "listingUrl",
+      "type": "string(uri)",
+      "description": "提交成功后的详情页地址；dryRun 时不返回"
+    }
+  ],
+  "permissions": [
+    "network:jiji.ng",
+    "network:public",
+    "disk:artifact",
+    "account:jiji-main"
+  ],
+  "sites": [
+    "jiji.ng"
+  ],
+  "install": {
+    "source": "market",
+    "verified": true,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  }
+}

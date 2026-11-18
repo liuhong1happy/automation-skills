@@ -1,0 +1,101 @@
+{
+  "schemaVersion": 1,
+  "id": "autosandcartalk.collect",
+  "version": "0.1.0",
+  "name": "Autos and Car Talk 采集",
+  "summary": "用已登录的持久 Chrome 打开 Autos and Car Talk 版块或搜索结果页，抽取帖子标题、链接、作者、发帖时间与摘要。只读。",
+  "description": "Autos and Car Talk（autosandcartalk.com）是 XenForo 2 论坛，部分版块需要登录后才能浏览。本 skill 走 runner 注入的持久 Chrome profile（复用登录态与 Cloudflare 放行凭据），从版块页或搜索结果页抽取帖子列表。只读，不点赞、不回帖、不发帖。错误码：url_not_allowed（非站点主机/非法 URL）、not_a_board_page（传了分类页而非版块页）、account_not_logged_in（需要登录但未登录）、browser_launch_failed、page_load_timeout、selector_timeout（页面结构无法识别）、need_human（Cloudflare 挑战超过 15 秒）。空版块返回 count=0，与失败严格区分。",
+  "icon": "icon.svg",
+  "category": "collect",
+  "tags": [
+    "autosandcartalk",
+    "forum",
+    "只读",
+    "xenforo"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://www.autosandcartalk.com/",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": false,
+  "accountRef": "autosandcartalk-main",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 180000,
+    "maxMs": 600000
+  },
+  "params": [
+    {
+      "name": "boardUrl",
+      "type": "string(uri)",
+      "required": true,
+      "description": "版块页或搜索结果页地址，只允许 autosandcartalk.com / www.autosandcartalk.com"
+    },
+    {
+      "name": "maxPosts",
+      "type": "integer",
+      "required": false,
+      "default": 20,
+      "description": "抓取条数，默认 20，范围 1–50"
+    },
+    {
+      "name": "headless",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "默认 true；Cloudflare 拦截时改写 false 便于人工过挑战"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 180000,
+      "description": "默认 180000，范围 5000–600000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "site",
+      "type": "string",
+      "description": "固定 autosandcartalk.com"
+    },
+    {
+      "name": "boardUrl",
+      "type": "string(uri)",
+      "description": "实际采集的版块/搜索页地址"
+    },
+    {
+      "name": "posts",
+      "type": "array<{url,title,author,postedAt,excerpt}>",
+      "description": "帖子列表；抽不到的字段为 null"
+    },
+    {
+      "name": "count",
+      "type": "integer",
+      "description": "实际条数；0 表示页面正常但没有帖子"
+    }
+  ],
+  "permissions": [
+    "network:autosandcartalk.com",
+    "account:autosandcartalk-main"
+  ],
+  "sites": [
+    "autosandcartalk.com"
+  ],
+  "install": {
+    "source": "market",
+    "verified": false,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  }
+}

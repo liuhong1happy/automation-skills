@@ -1,0 +1,102 @@
+{
+  "schemaVersion": 1,
+  "id": "jiji.listing_collect",
+  "version": "0.1.0",
+  "name": "Jiji 车源采集",
+  "summary": "只读采集 jiji.ng 车辆列表/搜索结果页的车源：标题、价格、城市、卖家、发布时间与缩略图；最多 50 条，区分 0 条结果与失败。",
+  "description": "用本机 Chrome（可复用 jiji-main 持久 profile，headless 默认 true）打开 jiji.ng 车辆列表或搜索结果页，按 JSON-LD、车源卡片、车源链接三级策略抽取字段，滚动加载并跟随「下一页」，直到达到 maxItems 或没有新条目。只读，不登录、不发布。抽不到的字段给 null；0 条结果返回 count=0，页面结构异常或被拦截才抛错。错误码：url_not_allowed（非 jiji.ng / www.jiji.ng 主机）、page_load_timeout（导航超时或 HTTP 4xx/5xx）、selector_timeout（找不到车源卡片，疑似结构变化）、browser_launch_failed（Chrome 启动失败）、need_human（人机验证/访问受限）。",
+  "icon": "icon.svg",
+  "category": "collect",
+  "tags": [
+    "jiji",
+    "车源",
+    "采集",
+    "只读",
+    "尼日利亚"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://jiji.ng/cars",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": false,
+  "accountRef": "jiji-main",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 180000,
+    "maxMs": 600000
+  },
+  "params": [
+    {
+      "name": "url",
+      "type": "string(uri)",
+      "required": true,
+      "description": "jiji.ng / www.jiji.ng 的车辆列表或搜索结果页"
+    },
+    {
+      "name": "maxItems",
+      "type": "integer",
+      "required": false,
+      "default": 20,
+      "description": "最多采集条数，默认 20，范围 1–50"
+    },
+    {
+      "name": "headless",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "默认 true；与有头模式共用同一 profile"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 180000,
+      "description": "执行预算，默认 180000，范围 5000–600000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "site",
+      "type": "string",
+      "description": "固定 jiji.ng"
+    },
+    {
+      "name": "url",
+      "type": "string(uri)",
+      "description": "实际采集的页面地址"
+    },
+    {
+      "name": "listings",
+      "type": "array<{id,title,price,currency,location,sellerName,url,postedAt,thumbnailUrl}>",
+      "description": "车源条目；抽不到的字段为 null"
+    },
+    {
+      "name": "count",
+      "type": "integer",
+      "description": "条数；0 表示页面正常但没有车源"
+    }
+  ],
+  "permissions": [
+    "network:jiji.ng",
+    "account:jiji-main"
+  ],
+  "sites": [
+    "jiji.ng"
+  ],
+  "install": {
+    "source": "market",
+    "verified": true,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  }
+}

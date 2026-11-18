@@ -1,0 +1,121 @@
+{
+  "schemaVersion": 1,
+  "id": "autosandcartalk.post",
+  "version": "0.1.0",
+  "name": "Autos and Car Talk 发帖",
+  "summary": "在 Autos and Car Talk（XenForo）指定品牌子板发新帖，最多 4 张图片附件；默认只预览不提交。有副作用，提交后拿不到确认转人工。",
+  "description": "把车辆信息发到 Autos and Car Talk 的 Autos 区品牌子板。正文由服务端组装；图片先下载再作为附件上传，上传失败的图片地址追加到正文并计数，不中断发帖。dryRun 默认 true，只填表并截图；只有显式 dryRun=false 才点击提交。有副作用：提交后若 30 秒内拿不到 /threads/<slug>.<id>/ 确认页会抛 need_human 转人工复核，而不是 failed（避免自动重试重复发帖）。Cloudflare 挑战超过 15 秒同样 need_human。同一 VIN 的幂等由服务端唯一索引兜底。错误码：invalid_params / url_not_allowed / board_required / account_not_logged_in / browser_launch_failed / page_load_timeout / selector_timeout / post_failed / artifact_write_failed / need_human。",
+  "icon": "icon.svg",
+  "category": "publish",
+  "tags": [
+    "autosandcartalk",
+    "forum",
+    "发帖",
+    "有副作用"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://www.autosandcartalk.com/",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": true,
+  "accountRef": "autosandcartalk-main",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 180000,
+    "maxMs": 600000
+  },
+  "params": [
+    {
+      "name": "subject",
+      "type": "string",
+      "required": true,
+      "description": "标题，1–120 字符"
+    },
+    {
+      "name": "body",
+      "type": "string",
+      "required": true,
+      "description": "正文，1–5000 字符"
+    },
+    {
+      "name": "boardUrl",
+      "type": "string(uri)",
+      "required": false,
+      "description": "发帖版块地址，形如 https://www.autosandcartalk.com/forums/toyota.16/；缺省时从首页找 post-thread 入口"
+    },
+    {
+      "name": "imageUrls",
+      "type": "array<uri>",
+      "required": false,
+      "description": "远端图片地址，最多 4 条，必须 https"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "默认 true：只填表预览，不提交"
+    },
+    {
+      "name": "vin",
+      "type": "string",
+      "required": false,
+      "description": "发布幂等键，同一 VIN 只会成功发一次"
+    },
+    {
+      "name": "accountRef",
+      "type": "string",
+      "required": false,
+      "default": "autosandcartalk-main",
+      "description": "默认 autosandcartalk-main"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 180000,
+      "description": "默认 180000，范围 30000–600000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "site",
+      "type": "string",
+      "description": "固定 autosandcartalk.com"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "description": "是否只预览"
+    },
+    {
+      "name": "postUrl",
+      "type": "string(uri)",
+      "description": "帖子地址；仅 dryRun=false 且确认成功时返回，拿不到时任务转人工"
+    }
+  ],
+  "permissions": [
+    "network:autosandcartalk.com",
+    "disk:artifact",
+    "account:autosandcartalk-main"
+  ],
+  "sites": [
+    "autosandcartalk.com"
+  ],
+  "install": {
+    "source": "market",
+    "verified": false,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  }
+}

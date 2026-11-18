@@ -1,0 +1,108 @@
+{
+  "schemaVersion": 1,
+  "id": "nairaland.thread_collect",
+  "version": "0.1.0",
+  "name": "Nairaland 帖子采集",
+  "summary": "用真实 Chrome 打开 Nairaland 帖子页，采集主题与回复（作者、时间、正文），按 maxReplies 自动翻页。只读，0 条回复是有效结果。",
+  "description": "采集 https://www.nairaland.com/<数字>/<slug> 形式的帖子页：主题标题、作者、发帖时间、版块与正文，以及最多 maxReplies 条回复；回复不足时按 /<id>/<slug>/<n> 翻页。走 runner 注入的真 Chrome + 持久 profile。错误码：url_not_allowed（非 Nairaland 帖子页，例如版块列表 /autos）、invalid_param（maxReplies/includeText/headless 类型不对）、browser_launch_failed、page_load_timeout、selector_timeout（页面抽不到任何帖子）、need_human（Cloudflare 挑战超过 15 秒）。只读，不提交任何内容。",
+  "icon": "icon.svg",
+  "category": "collect",
+  "tags": [
+    "nairaland",
+    "forum",
+    "帖子",
+    "只读"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://www.nairaland.com/autos",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": false,
+  "accountRef": "nairaland-main",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 180000,
+    "maxMs": 600000
+  },
+  "params": [
+    {
+      "name": "url",
+      "type": "string(uri)",
+      "required": true,
+      "description": "帖子页地址 https://www.nairaland.com/<数字>/<slug>，只允许 nairaland.com"
+    },
+    {
+      "name": "maxReplies",
+      "type": "integer",
+      "required": false,
+      "default": 100,
+      "description": "最多采集回复数，默认 100，范围 1–500"
+    },
+    {
+      "name": "includeText",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "默认 true；false 时 thread.body 与 reply.text 不返回"
+    },
+    {
+      "name": "headless",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "默认 true；Cloudflare 挑战过不去时会转 need_human"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 180000,
+      "description": "默认 180000，范围 30000–600000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "site",
+      "type": "string",
+      "description": "固定 nairaland.com"
+    },
+    {
+      "name": "thread",
+      "type": "object<{url,title,author,postedAt,board,body?}>",
+      "description": "主题元信息；body 仅在 includeText=true 时出现"
+    },
+    {
+      "name": "replies",
+      "type": "array<{author,postedAt,text?}>",
+      "description": "回复列表；text 仅在 includeText=true 时出现"
+    },
+    {
+      "name": "count",
+      "type": "integer",
+      "description": "实际采集的回复条数，0 表示没有回复或已到 maxReplies 前的末页"
+    }
+  ],
+  "permissions": [
+    "network:nairaland.com",
+    "account:nairaland-main"
+  ],
+  "sites": [
+    "nairaland.com"
+  ],
+  "install": {
+    "source": "market",
+    "verified": false,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  }
+}

@@ -1,0 +1,114 @@
+{
+  "schemaVersion": 1,
+  "id": "facebook.group_collect",
+  "version": "0.1.0",
+  "name": "Facebook 群组采集",
+  "summary": "用已登录的 Chrome 打开 Facebook 群组，滚动采集帖子链接、作者、正文与发布时间，可选读取每条前 5 条评论；只读，不点赞、不加好友、不发消息。",
+  "description": "只读采集 Facebook 群组帖子流：滚动到 maxPosts 条，抽取 url / author / text / postedAt，includeComments=true 时额外读取每条帖子前 5 条一级评论。登录态必须由持久 profile 提供（accountRef=facebook-main），遇到登录墙或检查点直接抛 need_human，不自动登录、不绕过验证。Facebook 改版频繁，选择器只依赖 role=article、data-ad-preview=message、<time> 等相对稳定的结构，抽不到的字段返回 null 或 []，不会因此静默返回空结果：一条都没抽到时抛 no_posts_found。除契约内置错误码外还使用：invalid_params（参数校验失败）、no_posts_found（页面可访问但 0 条帖子，区别于成功）。本 skill 不执行任何写操作。",
+  "icon": "icon.svg",
+  "category": "collect",
+  "tags": [
+    "facebook",
+    "群组",
+    "采集",
+    "只读"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://www.facebook.com/groups/",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": false,
+  "accountRef": "facebook-main",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 180000,
+    "maxMs": 600000
+  },
+  "params": [
+    {
+      "name": "groupUrl",
+      "type": "string(uri)",
+      "required": true,
+      "description": "群组地址，仅允许 https://www.facebook.com/groups/<id> 或 /share/g/<id>"
+    },
+    {
+      "name": "maxPosts",
+      "type": "integer",
+      "required": false,
+      "default": 20,
+      "description": "最多采集条数，默认 20，范围 1–50"
+    },
+    {
+      "name": "includeComments",
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "是否读取每条帖子前 5 条评论，默认 false"
+    },
+    {
+      "name": "headless",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "默认 true；需要人工处理登录墙时改为 false"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 180000,
+      "description": "默认 180000，范围 30000–600000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "site",
+      "type": "string",
+      "description": "固定 facebook.com"
+    },
+    {
+      "name": "groupUrl",
+      "type": "string(uri)",
+      "description": "归一后的群组地址"
+    },
+    {
+      "name": "groupName",
+      "type": "string",
+      "description": "群组名，抽不到时为 null"
+    },
+    {
+      "name": "posts",
+      "type": "array<{url,author,text,postedAt,comments?}>",
+      "description": "帖子列表，最多 maxPosts 条"
+    },
+    {
+      "name": "count",
+      "type": "integer",
+      "description": "实际采集条数"
+    }
+  ],
+  "permissions": [
+    "network:facebook.com",
+    "disk:artifact",
+    "account:facebook-main"
+  ],
+  "sites": [
+    "facebook.com"
+  ],
+  "install": {
+    "source": "market",
+    "verified": false,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  }
+}

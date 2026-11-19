@@ -59,6 +59,12 @@
       "description": "默认 true，只预览不提交；显式 false 才发布"
     },
     {
+      "name": "sourceUrl",
+      "type": "string(uri)",
+      "required": false,
+      "description": "源站车辆详情页地址（仅记录，用于回溯发帖来源）"
+    },
+    {
       "name": "vin",
       "type": "string",
       "required": false,

@@ -76,3 +76,12 @@ curl -X POST -H "Authorization: Bearer <token>" \
 ```
 
 返回里的 `skipped`/`warnings` 必须为空（内置 skill 的重复副本会出现在 warnings 里）。
+
+## HTTP 同步索引
+
+生产服务端通过 Gitee raw 文件接口同步本仓库，读取根目录的 `repo-index.json`。
+新增/删除文件后运行：
+
+```bash
+node scripts/gen-repo-index.mjs
+```

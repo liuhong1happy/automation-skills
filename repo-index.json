@@ -2,7 +2,7 @@
   "files": [
     ".gitignore",
     "README.md",
-    "scripts-gen-index.tmp.mjs",
+    "scripts/gen-repo-index.mjs",
     "skills/africar.listing_publish/icon.svg",
     "skills/africar.listing_publish/manifest.json",
     "skills/africar.listing_publish/src/errors.mjs",

@@ -21,7 +21,8 @@
 //
 // 错误码：invalid_params / url_not_allowed / board_required / account_not_logged_in /
 //         browser_launch_failed / page_load_timeout / selector_timeout /
-//         post_failed / artifact_write_failed / need_human。
+//         post_failed / artifact_write_failed / need_human /
+//         rate_limited（发帖页命中限流/维护提示，本次确定未提交，可稍后重试）。
 //
 // 除 id/version/execute 外导出的纯函数只服务于 test/*.test.mjs（契约 §6），
 // 顶层没有任何副作用。
@@ -49,6 +50,62 @@ const MAX_TOTAL_IMAGE_BYTES = 60 * 1024 * 1024;
 const CHALLENGE_RE =
   /just a moment|checking your browser|verify you are human|attention required|pardon our interruption|ddos-guard/i;
 const THREAD_PATH_RE = /^\/threads\/[^/]+\.\d+\/?$/;
+
+// 站点实测（ops/promotion/channels/autosandcartalk.md）：单个附件超过约 2MB 会停在 0%
+// 永远传不完。超过这个大小的图片不再上传，只把地址追加到正文并计数。
+const MAX_UPLOAD_BYTES = 2 * 1024 * 1024;
+
+// XenForo 的限流/过载提示（含中文自动翻译）。命中说明本次一定没发出去，可稍后重试。
+const RATE_LIMIT_PATTERNS = [
+  /you must wait (?:at least )?\d+ seconds?/i,
+  /you (?:have to|need to) wait .{0,40}before (?:posting|submitting)/i,
+  /posting (?:too|so) (?:fast|frequently)/i,
+  /(?:too many|exceeded (?:the )?)(?: requests| posts| messages)/i,
+  /temporarily (?:blocked|restricted|unavailable)/i,
+  /(?:server|site) is (?:currently )?(?:too busy|overloaded|under (?:heavy|high) load)/i,
+  /(?:down for|under) maintenance|maintenance mode/i,
+  /please try again (?:in |after )?(?:a (?:few|short)|later|shortly)/i,
+  /请稍后再试/,
+  /操作(?:过于|太)频繁/,
+  /发帖(?:过于|太)频繁/,
+  /服务器(?:繁忙|负载过高)/,
+  /网站维护|系统维护/,
+];
+
+/**
+ * 从页面可见文字里识别限流/过载提示，命中时返回那一行（截断 200 字符）。
+ * 纯函数，便于单测。
+ * @param {string} text
+ * @returns {string | null}
+ */
+export function matchRateLimitNotice(text) {
+  if (typeof text !== 'string' || text.trim() === '') return null;
+  for (const pattern of RATE_LIMIT_PATTERNS) {
+    if (!pattern.test(text)) continue;
+    const line = text
+      .split(/\r?\n/)
+      .map((item) => item.trim())
+      .find((item) => item !== '' && pattern.test(item));
+    return (line ?? text.trim()).slice(0, 200);
+  }
+  return null;
+}
+
+/**
+ * 把下载好的图片分成可上传/超限两组。超过 2MB 的图会让 XenForo 附件上传卡死，
+ * 直接跳过并把地址退回正文，避免白等 UPLOAD_WAIT_TIMEOUT_MS。
+ * 纯函数，便于单测。
+ */
+export function partitionUploadable(images, maxBytes = MAX_UPLOAD_BYTES) {
+  const uploadable = [];
+  const oversized = [];
+  for (const image of Array.isArray(images) ? images : []) {
+    const bytes = Number(image?.bytes);
+    if (Number.isFinite(bytes) && bytes > maxBytes) oversized.push(image);
+    else uploadable.push(image);
+  }
+  return { uploadable, oversized };
+}
 
 class SkillParamError extends Error {
   constructor(code, message) {
@@ -139,14 +196,17 @@ export function buildPostBody(body, imageUrls = []) {
   return `${body.replace(/\s+$/, '')}\n\n${urls.join('\n')}`;
 }
 
-/** 输出形状固定为 { site, dryRun, postUrl? }；dryRun=true 时不含 postUrl。 */
-export function buildPostResult({ dryRun, postUrl = null } = {}) {
+/** 输出形状固定为 { site, dryRun, postUrl?, sourceUrl? }；dryRun=true 时不含 postUrl。 */
+export function buildPostResult({ dryRun, postUrl = null, sourceUrl = null } = {}) {
   const result = { site: SITE, dryRun: Boolean(dryRun) };
   if (!result.dryRun) {
     if (typeof postUrl !== 'string' || postUrl.trim() === '') {
       throw new TypeError('postUrl is required when dryRun is false');
     }
     result.postUrl = postUrl.trim();
+  }
+  if (typeof sourceUrl === 'string' && sourceUrl.trim() !== '') {
+    result.sourceUrl = sourceUrl.trim();
   }
   return result;
 }
@@ -184,6 +244,27 @@ function normalizeImageUrls(value, ErrorImpl) {
     if (!urls.includes(parsed.href)) urls.push(parsed.href);
   }
   return urls;
+}
+
+/** sourceUrl 只做记录，不访问；仍要求是 http(s) 绝对地址，避免把 javascript: 之类写进结果。 */
+function normalizeSourceUrl(value, ErrorImpl) {
+  if (value === undefined || value === null || value === '') return null;
+  if (typeof value !== 'string') {
+    fail(ErrorImpl, 'invalid_params', 'sourceUrl must be a string');
+  }
+  let url;
+  try {
+    url = new URL(value.trim());
+  } catch {
+    fail(ErrorImpl, 'invalid_params', 'sourceUrl must be a valid absolute URL');
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    fail(ErrorImpl, 'invalid_params', `sourceUrl must be http(s): ${value}`);
+  }
+  if (url.username !== '' || url.password !== '') {
+    fail(ErrorImpl, 'invalid_params', 'sourceUrl must not contain credentials');
+  }
+  return url.href;
 }
 
 function normalizeAbsoluteDir(value, name, ErrorImpl) {
@@ -237,6 +318,7 @@ export function normalizeParams(raw, ErrorImpl = SkillParamError) {
     imageUrls: normalizeImageUrls(input.imageUrls, ErrorImpl),
     dryRun: input.dryRun === undefined ? true : input.dryRun,
     vin,
+    sourceUrl: normalizeSourceUrl(input.sourceUrl, ErrorImpl),
     accountRef,
     timeoutMs: clamp(parseIntOr(input.timeoutMs, TIMEOUT_DEFAULT), TIMEOUT_MIN, TIMEOUT_MAX),
     artifactDir: normalizeAbsoluteDir(input.artifactDir, 'artifactDir', ErrorImpl),
@@ -326,12 +408,27 @@ async function readComposerState(page, sdk, signal) {
           .map((element) => (element.textContent || '').replace(/\s+/g, ' ').trim())
           .filter(Boolean)
           .slice(0, 3),
+        bodyText: (document.body?.innerText || '').slice(0, 4000),
       })),
       signal,
     );
   } catch (error) {
     if (isAbort(error, sdk)) throw error;
     throw new sdk.SkillError('page_load_timeout', `failed to read composer state: ${error?.message ?? error}`);
+  }
+}
+
+/** 读页面可见文字并判断限流提示；读不到就当没有。 */
+async function readPageNotice(page, sdk, signal) {
+  try {
+    const text = await sdk.abortable(
+      page.evaluate(() => (document.body?.innerText || '').slice(0, 4000)),
+      signal,
+    );
+    return matchRateLimitNotice(text);
+  } catch (error) {
+    if (isAbort(error, sdk)) throw error;
+    return null;
   }
 }
 
@@ -467,14 +564,19 @@ async function clickSubmit(page, sdk, signal) {
       signal,
     );
   } catch (error) {
+    // evaluate 里的 button.click() 是同步派发的：取消、跳转导致的上下文销毁等异常发生时，
+    // 点击可能已经生效。这里无法区分「没点下去」和「点完页面被导航」，一律转人工，
+    // 宁可多一次人工复核，也不能报成可重试的失败造成重复发帖。
     if (isAbort(error, sdk)) {
-      // click 已在 DOM 里派发过或正在派发：宁可交人工复核，也不要报成可重试的失败。
       throw new sdk.SkillError(
         'need_human',
         'submit click was interrupted; verify manually whether the thread was posted',
       );
     }
-    throw new sdk.SkillError('post_failed', `failed to click submit: ${error?.message ?? error}`);
+    throw new sdk.SkillError(
+      'need_human',
+      `submit click failed but may already have been dispatched; verify manually: ${error?.message ?? error}`,
+    );
   }
   if (!clicked) {
     throw new sdk.SkillError('selector_timeout', 'submit button not found');
@@ -521,6 +623,7 @@ async function confirmSubmitted(page, { sdk, signal, deadline }) {
           .map((element) => (element.textContent || '').replace(/\s+/g, ' ').trim())
           .filter(Boolean)
           .slice(0, 3),
+        bodyText: (document.body?.innerText || '').slice(0, 4000),
       })),
       signal,
     );
@@ -533,12 +636,15 @@ async function confirmSubmitted(page, { sdk, signal, deadline }) {
     }
   }
 
+  const notice = matchRateLimitNotice(state?.bodyText ?? '');
   const details = state?.errors?.length ? `; page errors: ${state.errors.join(' | ')}` : '';
+  const noticeDetail = notice ? `; page notice: ${notice}` : '';
   const reason = waitError ? `; wait error: ${waitError?.message ?? waitError}` : '';
   if (!state || state.composer || !THREAD_PATH_RE.test(state.path)) {
     throw new sdk.SkillError(
       'need_human',
-      `post was submitted but could not be confirmed (still on ${state?.url ?? page.url()})${details}${reason}`,
+      `post was submitted but could not be confirmed (still on ${state?.url ?? page.url()})`
+        + `${details}${noticeDetail}${reason}`,
     );
   }
   return state.url;
@@ -560,6 +666,7 @@ export async function execute({ params, ctx }) {
     imageUrls,
     dryRun,
     vin,
+    sourceUrl,
     accountRef,
     timeoutMs,
     artifactDir,
@@ -607,6 +714,7 @@ export async function execute({ params, ctx }) {
       downloadable = images.map((image) => ({
         path: path.join(artifactDir, image.name),
         sourceUrl: image.sourceUrl,
+        bytes: image.bytes,
       }));
       ctx.log('info', `images ready: ${downloadable.length}, download skipped: ${failedImageUrls.length}`);
     }
@@ -701,6 +809,13 @@ export async function execute({ params, ctx }) {
       );
     } catch (error) {
       if (isAbort(error, sdk)) throw error;
+      const notice = await readPageNotice(page, sdk, signal);
+      if (notice) {
+        throw new sdk.SkillError(
+          'rate_limited',
+          `Autos and Cart Talk 暂时不接受发帖（${notice}）；本次未提交，可稍后重试`,
+        );
+      }
       throw new sdk.SkillError('selector_timeout', `post-thread page did not load: ${error?.message ?? error}`);
     }
 
@@ -710,9 +825,17 @@ export async function execute({ params, ctx }) {
     }
     if (!composerState.composer) {
       const hint = composerState.errors.length > 0 ? `: ${composerState.errors.join(' | ')}` : '';
-      if (!composerState.loggedIn || /permission|confirm|awaiting|log in|sign up/i.test(hint)) {
-        throw new sdk.SkillError('account_not_logged_in', `account ${accountRef} cannot post${hint}`);
+      const notice = matchRateLimitNotice(composerState.bodyText);
+      if (notice) {
+        throw new sdk.SkillError(
+          'rate_limited',
+          `Autos and Cart Talk 限制了发帖频率（${notice}）；本次未提交，可稍后重试`,
+        );
       }
+      if (!composerState.loggedIn) {
+        throw new sdk.SkillError('account_not_logged_in', `account ${accountRef} is not logged in`);
+      }
+      // 已登录但发帖框没出现：权限/待审核是页面结构或账号状态问题，不要误报成未登录。
       throw new sdk.SkillError('selector_timeout', `post-thread composer did not appear${hint}`);
     }
 
@@ -720,12 +843,21 @@ export async function execute({ params, ctx }) {
     await fillTitle(page, subject, sdk, signal, deadline);
 
     ctx.progress(60, 'uploading attachments');
-    const upload = await uploadAttachments(page, downloadable, { sdk, signal, ctx, deadline });
-    for (const file of downloadable) {
+    // 站点实测单个附件 >2MB 会一直卡在 0%，这类图不上传，直接把地址退回正文。
+    const { uploadable, oversized } = partitionUploadable(downloadable);
+    for (const file of oversized) failedImageUrls.push(file.sourceUrl);
+    if (oversized.length > 0) {
+      ctx.log(
+        'warn',
+        `${oversized.length} image(s) over ${MAX_UPLOAD_BYTES} bytes were not uploaded; URLs appended to body`,
+      );
+    }
+    const upload = await uploadAttachments(page, uploadable, { sdk, signal, ctx, deadline });
+    for (const file of uploadable) {
       if (!upload.attached.has(file.sourceUrl)) failedImageUrls.push(file.sourceUrl);
     }
     if (upload.skipped > 0) {
-      ctx.log('warn', `attachments skipped: ${upload.skipped}/${downloadable.length}; URLs appended to body`);
+      ctx.log('warn', `attachments skipped: ${upload.skipped}/${uploadable.length}; URLs appended to body`);
     }
 
     ctx.progress(75, 'filling body');
@@ -750,7 +882,7 @@ export async function execute({ params, ctx }) {
         ctx.log('info', `dry run complete, preview at ${previewPath}`);
       }
       ctx.progress(100, 'dry run complete');
-      return buildPostResult({ dryRun: true });
+      return buildPostResult({ dryRun: true, sourceUrl });
     }
 
     ctx.progress(85, 'submitting');
@@ -760,7 +892,7 @@ export async function execute({ params, ctx }) {
     const postUrl = await confirmSubmitted(page, { sdk, signal, deadline });
     ctx.log('info', `post published at ${postUrl}`);
     ctx.progress(100, 'posted');
-    return buildPostResult({ dryRun: false, postUrl });
+    return buildPostResult({ dryRun: false, postUrl, sourceUrl });
   } finally {
     if (close) {
       try {

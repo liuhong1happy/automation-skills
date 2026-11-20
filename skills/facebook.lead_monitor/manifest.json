@@ -1,0 +1,135 @@
+{
+  "schemaVersion": 1,
+  "id": "facebook.lead_monitor",
+  "version": "0.1.0",
+  "name": "Facebook 线索监控",
+  "summary": "只读扫描关注的 Facebook 用户最近几天的汽车销售帖，抽取车型/价格/位置，并汇总每条帖子下回复用户的 ID、主页与购买意向。",
+  "description": "只读的买家线索监控：用已登录的持久 Chrome profile 打开 https://www.facebook.com/me/following（失败时退到当前账号主页的 Following 标签），滚动读取关注用户；再逐个打开用户主页，按 role=article、data-ad-preview=message、<time datetime> 等相对稳定的结构抽取帖子，只保留最近 windowDays 天内且含汽车销售信号的帖子；随后打开帖子永久链接，最多点击 4 次「查看更多评论」，读取一级评论作者的主页链接与正文，按多语言关键词把回复分成 buy / ask / other，并从帖子正文启发式抽取车型、价格、位置。登录态必须由持久 profile 提供（accountRef=facebook-main）：遇到登录墙、检查点、关注列表不可见时抛 need_human，不自动登录、不绕过验证。只读，不点赞、不评论、不关注、不加好友、不发消息、不提交表单。\n\n行为约定：\n- 帖子时间解析失败（无 <time> 且 permalink aria-label 不可读）的汽车帖会记入 skipped（posted_at_unknown），不会当作「最近」；非汽车帖静默忽略。\n- 同一卖家同一回复用户在多条帖子下出现时按主页去重，保留意向最强的一条（buy > ask > other）；卖家自己的回复会被排除，每条回复带 sourcePostUrl 与 car，注明来自哪条帖子。\n- 每个用户最多读取 60 条原始帖子（滚动上限），达到上限或连续 3 轮没有新帖就停止滚动。\n- 关注列表会先解析当前账号主页并从结果中排除自己；Following 标签按主页类型构造（vanity 用 /<user>/following，数字主页用 /profile.php?id=N&sk=following）。\n- 预算取 min(任务 timeoutMs, runner 注入的 ctx.timeoutMs) 并预留约 15s 给浏览器关闭与结果上报；预算耗尽但已分析到帖子时返回部分结果并在 skipped 记 deadline_reached，不再让 watchdog 直接杀掉整个 run。\n- 页面明确显示有评论、但一条都没抽出来时记 comments_unavailable，不会把「抽不到」伪装成「没人回复」。\n- totalLeads 是 intent 为 buy 或 ask 的回复用户数；skipped 最多保留 200 条。\n- 一个用户都没读到、或最近窗口内一条汽车销售帖都没有时抛 no_data_found，不静默返回空结果；执行预算耗尽但已有部分结果时返回部分结果并在 skipped 记 deadline_reached，一条都没扫到才抛 page_load_timeout。\n\n已知限制（Facebook 改版频繁，选择器均为 best-effort）：单段 vanity 路径无法与公共主页（Page）可靠区分，会按用户处理；关注列表依赖滚动加载，若改为分页/按钮则只读到首屏；关注列表被设为私密或需要验证时只能 need_human；评论若被渲染在帖子 article 之外（新式布局）可能读不到回复；价格/位置/车型是关键词启发式，抽不到时字段为 null，绝不臆造；中文与英文以外的语言关键词覆盖有限。\n\n错误码：除契约内置的 need_human / page_load_timeout / browser_launch_failed 外，还使用 invalid_params（参数校验失败）与 no_data_found（页面可访问但 0 个关注用户或 0 条窗口内汽车销售帖，区别于成功）。",
+  "icon": "icon.svg",
+  "category": "collect",
+  "tags": [
+    "facebook",
+    "线索",
+    "汽车销售",
+    "采集",
+    "只读",
+    "购买意向"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://www.facebook.com/me/following",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": false,
+  "accountRef": "facebook-main",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 600000,
+    "maxMs": 1800000
+  },
+  "params": [
+    {
+      "name": "accountRef",
+      "type": "string",
+      "required": false,
+      "default": "facebook-main",
+      "description": "已登录 Facebook 的持久 Chrome profile 名称，默认 facebook-main"
+    },
+    {
+      "name": "windowDays",
+      "type": "integer",
+      "required": false,
+      "default": 3,
+      "description": "只采集最近多少天内的帖子，默认 3，范围 1–7"
+    },
+    {
+      "name": "maxUsers",
+      "type": "integer",
+      "required": false,
+      "default": 20,
+      "description": "最多扫描多少个关注用户，默认 20，范围 1–100"
+    },
+    {
+      "name": "maxPostsPerUser",
+      "type": "integer",
+      "required": false,
+      "default": 10,
+      "description": "每个用户最多保留多少条窗口内的汽车销售帖，默认 10，范围 1–50"
+    },
+    {
+      "name": "includeRepliers",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "是否打开每条帖子读取回复用户与购买意向，默认 true；false 时只采集帖子"
+    },
+    {
+      "name": "headless",
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "默认 false（Facebook 有头模式更稳定，需要可用的图形界面；无显示环境请显式传 true）"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 600000,
+      "description": "执行预算，默认 600000，范围 60000–1800000；会访问多个用户主页，建议不要低于 600000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "users",
+      "type": "array<{name,profileUrl,posts,repliers}>",
+      "description": "有关注价值且至少有一条窗口内汽车销售帖的用户；posts[].car 为 {model,price,location}（抽不到为 null），repliers[] 为 {userId,profileUrl,name,comment,intent,matchedKeywords,sourcePostUrl,car}，userId 优先数字 Facebook ID，取不到时退回 vanity 用户名；卖家自己的回复不进入 repliers"
+    },
+    {
+      "name": "scannedUsers",
+      "type": "integer",
+      "description": "实际尝试扫描的关注用户数（含读取失败被跳过的主页）"
+    },
+    {
+      "name": "scannedPosts",
+      "type": "integer",
+      "description": "实际分析的窗口内汽车销售帖数（含读不到评论的帖子）"
+    },
+    {
+      "name": "totalLeads",
+      "type": "integer",
+      "description": "intent 为 buy 或 ask 的回复用户数，同一卖家下按主页去重，卖家自己的回复已排除"
+    },
+    {
+      "name": "skipped",
+      "type": "array<{stage,target,reason}>",
+      "description": "跳过的用户/帖子/评论读取，reason 如 outside_window、posted_at_unknown、profile_unavailable、comments_unavailable、deadline_reached；按 stage+target+reason 去重，非例行原因优先，最多 200 条"
+    },
+    {
+      "name": "tookMs",
+      "type": "integer",
+      "description": "总耗时（毫秒）"
+    }
+  ],
+  "permissions": [
+    "network:facebook.com",
+    "account:facebook-main"
+  ],
+  "sites": [
+    "facebook.com"
+  ],
+  "install": {
+    "source": "market",
+    "verified": false,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  }
+}

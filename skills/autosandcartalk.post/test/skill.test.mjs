@@ -9,6 +9,8 @@ import {
   buildPostBody,
   buildPostResult,
   normalizeParams,
+  matchRateLimitNotice,
+  partitionUploadable,
   execute,
 } from '../src/skill.mjs';
 
@@ -195,6 +197,72 @@ test('buildPostResult shape: publish includes postUrl', () => {
 test('buildPostResult requires postUrl when dryRun is false', () => {
   assert.throws(() => buildPostResult({ dryRun: false }), TypeError);
   assert.throws(() => buildPostResult({ dryRun: false, postUrl: '' }), TypeError);
+});
+
+test('matchRateLimitNotice detects XenForo throttling and maintenance notices', () => {
+  assert.ok(matchRateLimitNotice('You must wait at least 30 seconds before performing this action.'));
+  assert.ok(matchRateLimitNotice('You are posting too fast, please slow down.'));
+  assert.ok(matchRateLimitNotice('The server is currently under heavy load.'));
+  assert.ok(matchRateLimitNotice('The site is down for maintenance.'));
+  assert.ok(matchRateLimitNotice('操作过于频繁，请稍后再试'));
+  assert.equal(matchRateLimitNotice('Post thread'), null);
+  assert.equal(matchRateLimitNotice(''), null);
+  assert.equal(matchRateLimitNotice(null), null);
+});
+
+test('matchRateLimitNotice returns the matched line, not the whole page', () => {
+  const text = 'Autos\nYou have to wait 60 seconds before posting again.\nFooter';
+  assert.equal(matchRateLimitNotice(text), 'You have to wait 60 seconds before posting again.');
+});
+
+test('partitionUploadable separates files over the 2MB upload ceiling', () => {
+  const images = [
+    { sourceUrl: 'https://cdn.test/small.jpg', bytes: 1000 },
+    { sourceUrl: 'https://cdn.test/big.jpg', bytes: 3 * 1024 * 1024 },
+    { sourceUrl: 'https://cdn.test/unknown.jpg' },
+  ];
+  const { uploadable, oversized } = partitionUploadable(images);
+  assert.deepEqual(uploadable.map((image) => image.sourceUrl), [
+    'https://cdn.test/small.jpg',
+    'https://cdn.test/unknown.jpg',
+  ]);
+  assert.deepEqual(oversized.map((image) => image.sourceUrl), ['https://cdn.test/big.jpg']);
+  assert.deepEqual(partitionUploadable([]), { uploadable: [], oversized: [] });
+});
+
+test('normalizeParams records sourceUrl and rejects non-http(s) values', () => {
+  const source = 'https://www.sinoautocars.com/vehicle/LVG123';
+  assert.equal(normalizeParams({ subject: 's', body: 'b', sourceUrl: source }).sourceUrl, source);
+  assert.equal(normalizeParams({ subject: 's', body: 'b' }).sourceUrl, null);
+  assert.throws(
+    () => normalizeParams({ subject: 's', body: 'b', sourceUrl: 'javascript:alert(1)' }),
+    codeIs('invalid_params'),
+  );
+  assert.throws(
+    () => normalizeParams({ subject: 's', body: 'b', sourceUrl: 'not a url' }),
+    codeIs('invalid_params'),
+  );
+  assert.throws(
+    () => normalizeParams({ subject: 's', body: 'b', sourceUrl: 123 }),
+    codeIs('invalid_params'),
+  );
+});
+
+test('buildPostResult echoes sourceUrl without treating it as the post URL', () => {
+  const source = 'https://www.sinoautocars.com/vehicle/LVG123';
+  assert.deepEqual(buildPostResult({ dryRun: true, sourceUrl: source }), {
+    site: 'autosandcartalk.com',
+    dryRun: true,
+    sourceUrl: source,
+  });
+  const published = buildPostResult({
+    dryRun: false,
+    postUrl: 'https://www.autosandcartalk.com/threads/x.1520/',
+    sourceUrl: source,
+  });
+  assert.equal(published.postUrl, 'https://www.autosandcartalk.com/threads/x.1520/');
+  assert.equal(published.sourceUrl, source);
+  assert.equal('sourceUrl' in buildPostResult({ dryRun: true }), false);
 });
 
 test('execute rejects invalid params before touching the network', async () => {

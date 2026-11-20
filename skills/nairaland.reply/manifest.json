@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "name": "Nairaland 回帖",
   "summary": "在已有 Nairaland 帖子下回复；默认 dryRun=true 只预览不提交。提交后拿不到确认转人工，不自动重试。",
-  "description": "用已登录的 Chrome 打开帖子页，把正文填入 Nairaland 回复框；dryRun 默认 true，只填表（有 artifactDir 时截 preview.png）不提交，只有显式 dryRun=false 才点提交。有副作用：提交后最多等 30 秒确认，跳转异常、仍停留在回复表单或会话失效一律抛 need_human 转人工复核，绝不报 failed（否则服务端重试会重复回帖）。错误码：url_not_allowed（非 Nairaland 帖子页，例如版块列表）、invalid_param（正文为空或超过 5000 字符、dryRun 非布尔等）、browser_launch_failed、page_load_timeout、selector_timeout、account_not_logged_in、artifact_write_failed、need_human（Cloudflare 挑战超过 15 秒或提交结果不确定）。",
+  "description": "用已登录的 Chrome 打开帖子页，把正文填入 Nairaland 回复框；正文 1–5000 字符，无图片附件。dryRun 默认 true，只填表（有 artifactDir 时截 preview.png）不提交，只有显式 dryRun=false 才点提交。若回复框 20 秒内不出现且页面命中「请稍等片刻再提交 / 服务器负载过高」等限流提示，抛 rate_limited（本次确定未提交，可稍后重试）；若只是结构变化则抛 selector_timeout。有副作用：提交后最多等 30 秒确认，服务器返回限流页时抛 post_unknown，跳转异常、仍停留在回复表单或会话失效抛 need_human，一律转人工复核，绝不报 failed（否则服务端重试会重复回帖）。错误码：url_not_allowed（非 Nairaland 帖子页，例如版块列表）、invalid_param（正文为空或超过 5000 字符、dryRun 非布尔等）、browser_launch_failed、page_load_timeout、selector_timeout、account_not_logged_in、artifact_write_failed、rate_limited、need_human（Cloudflare 挑战超过 15 秒或提交结果不确定）、post_unknown（已提交但服务器返回限流页）。",
   "icon": "icon.svg",
   "category": "publish",
   "tags": [
@@ -99,6 +99,11 @@
       "name": "replyUrl",
       "type": "string(uri)",
       "description": "确认成功的回帖结果地址；dryRun=true 或未确认时不出现"
+    },
+    {
+      "name": "sourceUrl",
+      "type": "string(uri)",
+      "description": "回传的源站车辆详情页地址（仅记录，不发布）"
     }
   ],
   "permissions": [

@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "name": "Facebook 群组发帖",
   "summary": "用已登录的 Chrome 在 Facebook 群组发帖，支持最多 10 张图片；默认只预览不提交，有副作用，提交后未确认会转人工。",
-  "description": "把服务端组装好的正文与图片发到 Facebook 群组。默认 dryRun=true：打开编辑器、填写正文、上传图片并校验发布按钮可用，但不点提交。只有显式 dryRun=false 才发布；图片上传最多重试 1 次。提交后必须回查（URL 变为帖子页或 feed 出现新帖），30 秒内拿不到确认就抛 need_human，绝不报 failed —— 否则服务端自动重试会造成重复发布。同一 VIN 的幂等由服务端 (company, skill, accountRef, vin) 唯一索引兜底。不自动登录、不绕过验证码或检查点、不做批量私信/加好友。除契约内置错误码外还使用：invalid_params（参数校验失败）、post_failed（提交前的可重试失败，例如找不到编辑器或图片上传失败）。",
+  "description": "把服务端组装好的正文与图片发到 Facebook 群组。默认 dryRun=true：打开编辑器、填写正文、上传图片并校验发布按钮可用，但不点提交。只有显式 dryRun=false 才发布；图片上传最多重试 1 次。图片为远端 imageUrls，最多 10 条（保守上限；Facebook 群组单帖实际可挂更多图，未在文档中确认）。若发帖框因「你暂时被限制发帖 / 发帖太频繁 / 群组暂时不可用 / 维护中」不出现，抛 rate_limited（本次确定未提交，可稍后重试），不立刻报 post_failed。提交后必须回查（URL 变为帖子页或 feed 出现新帖），30 秒内拿不到确认就抛 need_human，并把页面提示写进原因，绝不报 failed —— 否则服务端自动重试会造成重复发布。同一 VIN 的幂等由服务端 (company, skill, accountRef, vin) 唯一索引兜底。不自动登录、不绕过验证码或检查点、不做批量私信/加好友。除契约内置错误码外还使用：invalid_params（参数校验失败）、selector_timeout（发帖框未出现且未识别出限流提示，例如账号无发帖权限）、post_failed（提交前的可重试失败，例如图片上传失败或发布按钮不可用）、rate_limited（提交前命中限流/临时限制/维护提示）。",
   "icon": "icon.svg",
   "category": "publish",
   "tags": [
@@ -49,7 +49,7 @@
       "name": "imageUrls",
       "type": "array<uri>",
       "required": false,
-      "description": "远端图片地址，最多 10 条，仅 https，会下载到 artifactDir"
+      "description": "远端图片地址，最多 10 条（保守上限），仅 https，会下载到 artifactDir"
     },
     {
       "name": "dryRun",
@@ -105,6 +105,11 @@
       "name": "postUrl",
       "type": "string(uri)",
       "description": "帖子地址；提交后拿不到时任务转 need_human"
+    },
+    {
+      "name": "sourceUrl",
+      "type": "string(uri)",
+      "description": "回传的源站车辆详情页地址（仅记录，不发布）"
     }
   ],
   "permissions": [

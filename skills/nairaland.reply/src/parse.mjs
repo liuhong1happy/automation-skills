@@ -42,6 +42,69 @@ function normalizeOptionalDir(value, name) {
   return value;
 }
 
+/** sourceUrl 只做记录，不访问；仍要求 http(s) 绝对地址。 */
+export function normalizeSourceUrl(value) {
+  if (value === undefined || value === null || value === '') return null;
+  if (typeof value !== 'string') fail('invalid_param', 'sourceUrl must be a string');
+  let url;
+  try {
+    url = new URL(value.trim());
+  } catch {
+    fail('invalid_param', 'sourceUrl must be a valid absolute URL');
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    fail('invalid_param', `sourceUrl must be http(s): ${value}`);
+  }
+  if (url.username || url.password) {
+    fail('invalid_param', 'sourceUrl must not contain credentials');
+  }
+  return url.href;
+}
+
+// 与内置 nairaland.post 一致的限流/过载提示（含 Chrome 自动翻译后的中文）。
+const RATE_LIMIT_PATTERNS = [
+  /before submitting this post/i,
+  /another post so soon/i,
+  /(?:server|site) is (?:currently )?(?:under (?:heavy|high) load|overloaded|experiencing (?:a )?(?:heavy|high) load)/i,
+  /请稍等片刻再提交此帖/,
+  /服务器目前负载过高/,
+  /服务器负载过高/,
+  /服务器目前(?:负载|压力)(?:过|较)高/,
+  /发帖(?:太|过)频/,
+  /回帖(?:太|过)频/,
+];
+
+/**
+ * 从页面可见文字里识别限流/过载提示，命中返回那一行（截断 200 字符）。
+ * 纯函数，便于单测。
+ * @param {string} text
+ * @returns {string | null}
+ */
+export function matchRateLimitNotice(text) {
+  if (typeof text !== 'string' || text.trim() === '') return null;
+  for (const pattern of RATE_LIMIT_PATTERNS) {
+    if (!pattern.test(text)) continue;
+    const line = text
+      .split(/\r?\n/)
+      .map((item) => item.trim())
+      .find((item) => item !== '' && pattern.test(item));
+    return (line ?? text.trim()).slice(0, 200);
+  }
+  return null;
+}
+
+/**
+ * 只在错误/提示容器里找限流文案；帖子页有回复（UGC）时忽略整页文本，
+ * 避免网友回复里的「before submitting this post」等文字被误判。
+ * 纯函数，便于单测。
+ */
+export function selectNoticeText({ alertText = '', bodyText = '', hasFormFields = true } = {}) {
+  const alerts = typeof alertText === 'string' ? alertText.trim() : '';
+  if (alerts !== '') return alerts.slice(0, 4000);
+  if (hasFormFields) return '';
+  return typeof bodyText === 'string' ? bodyText.slice(0, 4000) : '';
+}
+
 /**
  * 只接受 `https://www.nairaland.com/<数字>/<slug>` 形式的帖子页。
  * 版块列表页（`/autos`、`/autos/2`）与相似域名都会被拒绝。
@@ -164,6 +227,7 @@ export function normalizeParams(raw) {
     body: input.body,
     dryRun,
     vin,
+    sourceUrl: normalizeSourceUrl(input.sourceUrl),
     accountRef,
     timeoutMs: clamp(parseIntOr(input.timeoutMs, TIMEOUT_DEFAULT), TIMEOUT_MIN, TIMEOUT_MAX),
     profileDir: normalizeOptionalDir(input.profileDir, 'profileDir'),
@@ -171,14 +235,17 @@ export function normalizeParams(raw) {
   };
 }
 
-/** 入口返回值：replyUrl 只在 dryRun=false 且确认成功后出现。 */
-export function buildResult({ threadUrl, dryRun, replyUrl }) {
+/** 入口返回值：replyUrl 只在 dryRun=false 且确认成功后出现；sourceUrl 仅记录。 */
+export function buildResult({ threadUrl, dryRun, replyUrl, sourceUrl }) {
   if (typeof threadUrl !== 'string' || threadUrl.trim() === '') {
     fail('invalid_param', 'threadUrl is required');
   }
   const result = { site: SITE, threadUrl, dryRun: Boolean(dryRun) };
   if (typeof replyUrl === 'string' && replyUrl.trim() !== '') {
     result.replyUrl = replyUrl;
+  }
+  if (typeof sourceUrl === 'string' && sourceUrl.trim() !== '') {
+    result.sourceUrl = sourceUrl.trim();
   }
   return result;
 }

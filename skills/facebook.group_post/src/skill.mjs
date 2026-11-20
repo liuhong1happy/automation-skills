@@ -11,6 +11,7 @@
 //
 // 选择器只依赖稳定结构（role="dialog"、contenteditable、role="button" 与精确按钮文案），
 // Facebook 改版后如果抽不到，会在提交前以 post_failed 失败（可安全重试）；
+// 如果发帖框因限流/临时限制/维护不出现，报 rate_limited（确定未提交，稍后重试）；
 // 已经点过提交的路径只走 need_human。
 
 import path from 'node:path';
@@ -18,7 +19,9 @@ import path from 'node:path';
 import {
   InputError,
   buildPostResult,
+  matchRateLimitNotice,
   normalizeParams,
+  selectNoticeText,
 } from './params.mjs';
 
 export const id = 'facebook.group_post';
@@ -95,6 +98,37 @@ async function sleepAbortable(ctx, ms) {
   await ctx.sdk.abortable(ctx.sdk.sleep(ms), ctx.signal);
 }
 
+/** 只读错误/提示容器；有 feed/编辑器时不用整页文本，避免把群友帖子当限流。 */
+async function readPageNotice(page, ctx) {
+  try {
+    const state = await ctx.sdk.abortable(
+      page.evaluate(() => {
+        const alertText = [...document.querySelectorAll(
+          '[role="alert"], [role="alertdialog"], .blockMessage--error, [data-testid*="error" i]',
+        )]
+          .map((element) => element.innerText || '')
+          .join('\n')
+          .trim()
+          .slice(0, 4000);
+        return {
+          alertText,
+          bodyText: (document.body?.innerText || '').slice(0, 4000),
+          hasFormFields: Boolean(document.querySelector(
+            'div[role="feed"], div[role="dialog"] [contenteditable="true"], '
+              + 'div[role="button"][aria-label*="Write something" i], '
+              + 'div[role="button"][aria-label*="Create post" i]',
+          )),
+        };
+      }),
+      ctx.signal,
+    );
+    return matchRateLimitNotice(selectNoticeText(state));
+  } catch (error) {
+    if (isAbort(error, ctx.sdk)) throw error;
+    return null;
+  }
+}
+
 async function navigate(page, url, ctx, deadline) {
   try {
     await ctx.sdk.abortable(
@@ -128,8 +162,14 @@ async function assertGroupAccess(page, ctx, accountRef) {
 
   const state = await ctx.sdk.abortable(
     page.evaluate(() => {
-      const body = (document.body?.innerText || '').toLowerCase();
+      const rawBody = document.body?.innerText || '';
+      const body = rawBody.toLowerCase();
       const hasFeed = Boolean(document.querySelector('div[role="feed"], div[role="main"]'));
+      const hasComposer = Boolean(document.querySelector(
+        'div[role="feed"], div[role="dialog"] [contenteditable="true"], '
+          + 'div[role="button"][aria-label*="Write something" i], '
+          + 'div[role="button"][aria-label*="Create post" i]',
+      ));
       const checkpoint = Boolean(
         document.querySelector(
           'form[action*="checkpoint"], input[name="approvals_code"], #checkpoint, [data-testid="checkpoint"]',
@@ -140,7 +180,23 @@ async function assertGroupAccess(page, ctx, accountRef) {
       );
       const loginText = /log in to facebook|you must log in|登录 facebook|登录以继续|iniciar sesión|войти в facebook|connectez-vous à facebook/.test(body);
       const unavailable = /this content isn't available|content not available|该内容暂时无法显示|内容暂时无法显示/.test(body);
-      return { hasFeed, checkpoint, loginForm, loginText, unavailable };
+      const alertText = [...document.querySelectorAll(
+        '[role="alert"], [role="alertdialog"], .blockMessage--error, [data-testid*="error" i]',
+      )]
+        .map((element) => element.innerText || '')
+        .join('\n')
+        .trim()
+        .slice(0, 4000);
+      return {
+        hasFeed,
+        hasComposer,
+        checkpoint,
+        loginForm,
+        loginText,
+        unavailable,
+        alertText,
+        bodyText: rawBody.slice(0, 4000),
+      };
     }),
     ctx.signal,
   );
@@ -152,10 +208,23 @@ async function assertGroupAccess(page, ctx, accountRef) {
         + 'complete it in the persistent profile',
     );
   }
+  // 不可用/检查点必须先于 rate_limited，否则 need_human 会被限流码掩盖。
   if (state.unavailable) {
     throw new ctx.sdk.SkillError(
       'need_human',
       'group content is unavailable to this account; it may need joining or a checkpoint check',
+    );
+  }
+  // 只有错误/提示容器（或整页没有 feed 时）才算限流；群友帖子里的普通文字不算。
+  const notice = matchRateLimitNotice(selectNoticeText({
+    alertText: state.alertText,
+    bodyText: state.bodyText,
+    hasFormFields: state.hasComposer,
+  }));
+  if (notice) {
+    throw new ctx.sdk.SkillError(
+      'rate_limited',
+      `Facebook 暂时限制该账号在群组发帖（${notice}）；本次未提交，可稍后重试`,
     );
   }
 }
@@ -202,6 +271,14 @@ async function openComposer(page, ctx, deadline) {
   for (let attempt = 0; attempt < 3; attempt += 1) {
     checkDeadline(deadline, ctx.sdk);
 
+    const notice = await readPageNotice(page, ctx);
+    if (notice) {
+      throw new ctx.sdk.SkillError(
+        'rate_limited',
+        `Facebook 暂时限制该账号在群组发帖（${notice}）；本次未提交，可稍后重试`,
+      );
+    }
+
     const trigger = await firstVisible(page, COMPOSER_TRIGGERS);
     if (trigger) {
       try {
@@ -225,9 +302,18 @@ async function openComposer(page, ctx, deadline) {
     if (await editorVisible(page)) return;
   }
 
+  // 最后再看一眼限流/维护提示：命中时确定没提交，按可稍后重试处理。
+  const notice = await readPageNotice(page, ctx);
+  if (notice) {
+    throw new ctx.sdk.SkillError(
+      'rate_limited',
+      `Facebook 暂时限制该账号在群组发帖（${notice}）；本次未提交，可稍后重试`,
+    );
+  }
   throw new ctx.sdk.SkillError(
-    'post_failed',
-    'post composer was not found; the group may not allow posting for this account',
+    'selector_timeout',
+    'post composer did not appear and no rate-limit notice was detected; '
+      + 'the group may restrict posting for this account (check group rules / join status)',
   );
 }
 
@@ -367,26 +453,36 @@ async function waitPublishReady(page, ctx, deadline) {
 
 /** 点击发布按钮。返回 false 表示按钮不存在或不可用（此时尚未提交）。 */
 async function clickPublish(page, ctx) {
-  return ctx.sdk.abortable(
-    page.evaluate((labels) => {
-      const dialog = document.querySelector('div[role="dialog"]');
-      const scope = dialog || document;
-      for (const element of scope.querySelectorAll('[role="button"], button')) {
-        const text = (element.innerText || element.textContent || '')
-          .replace(/\s+/g, ' ')
-          .trim();
-        const label = (element.getAttribute('aria-label') || '').trim();
-        if (!labels.includes(text) && !labels.includes(label)) continue;
-        const disabled = element.getAttribute('aria-disabled') === 'true'
-          || element.disabled === true;
-        if (disabled) return false;
-        element.click();
-        return true;
-      }
-      return false;
-    }, PUBLISH_LABELS),
-    ctx.signal,
-  );
+  try {
+    return await ctx.sdk.abortable(
+      page.evaluate((labels) => {
+        const dialog = document.querySelector('div[role="dialog"]');
+        const scope = dialog || document;
+        for (const element of scope.querySelectorAll('[role="button"], button')) {
+          const text = (element.innerText || element.textContent || '')
+            .replace(/\s+/g, ' ')
+            .trim();
+          const label = (element.getAttribute('aria-label') || '').trim();
+          if (!labels.includes(text) && !labels.includes(label)) continue;
+          const disabled = element.getAttribute('aria-disabled') === 'true'
+            || element.disabled === true;
+          if (disabled) return false;
+          element.click();
+          return true;
+        }
+        return false;
+      }, PUBLISH_LABELS),
+      ctx.signal,
+    );
+  } catch (error) {
+    // evaluate 里的 element.click() 是同步派发的：取消或导航销毁上下文时，点击可能已生效。
+    // 无法区分「没点下去」和「点完被导航」，一律转人工，绝不报可重试的失败。
+    if (isAbort(error, ctx.sdk)) throw error;
+    throw new ctx.sdk.SkillError(
+      'need_human',
+      `publish click failed but may already have been dispatched; verify manually: ${error?.message ?? error}`,
+    );
+  }
 }
 
 function isPostUrl(raw) {
@@ -595,6 +691,7 @@ export async function execute({ params, ctx }) {
     imageUrls,
     dryRun,
     vin,
+    sourceUrl,
     accountRef,
     timeoutMs,
     artifactDir,
@@ -668,7 +765,7 @@ export async function execute({ params, ctx }) {
       log(ctx, 'info', 'dry run complete: form is filled and publishable, nothing submitted');
       log(ctx, 'info', `preview: body ${body.length} chars, ${imagePaths.length} image(s), group ${groupUrl}`);
       progress(ctx, 100, 'dry run complete');
-      return buildPostResult({ groupUrl, dryRun: true });
+      return buildPostResult({ groupUrl, dryRun: true, sourceUrl });
     }
 
     // 记录提交前的帖子 URL 集合，提交后用它判断是否出现了新帖。
@@ -692,16 +789,19 @@ export async function execute({ params, ctx }) {
     }
 
     if (!postUrl) {
+      // 提交后也可能落到限流/维护页：仍按「不确定」转人工，但把页面提示带上。
+      const notice = await readPageNotice(page, ctx);
       throw new sdk.SkillError(
         'need_human',
-        '已点击发布但未确认结果（URL 未变化且未发现新帖）。'
-          + '请人工检查群组，禁止自动重试以免重复发布。',
+        '已点击发布但未确认结果（URL 未变化且未发现新帖）'
+          + (notice ? `；页面提示: ${notice}` : '')
+          + '。请人工检查群组，禁止自动重试以免重复发布。',
       );
     }
 
     log(ctx, 'info', `post published: ${postUrl}`);
     progress(ctx, 100, 'published');
-    return buildPostResult({ groupUrl, dryRun: false, postUrl });
+    return buildPostResult({ groupUrl, dryRun: false, postUrl, sourceUrl });
   } finally {
     if (handle?.close) {
       try {

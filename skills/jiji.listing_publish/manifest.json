@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
   "id": "jiji.listing_publish",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "name": "Jiji 车源发布",
-  "summary": "用已登录的 jiji-main Chrome 发布 jiji.ng 车源；dryRun 默认 true，只填表校验不提交；提交后回查详情页确认，拿不到确认转人工。",
-  "description": "把服务端组装好的车辆标题、描述、价格、城市与图片发到 jiji.ng 车辆类目。有副作用：只有显式 dryRun=false 才点提交；提交后必须回查到详情页或「我的车源」列表里的 listingUrl，确认不了抛 need_human 交人工复核，绝不报 failed（failed 会被自动重试导致重复发布）。同一 VIN 的幂等由服务端 (company, skill, accountRef, vin) 唯一索引兜底，manifest 提供可选 vin 参数。图片下载失败只跳过并计数，不阻断发布。错误码：invalid_params（参数不合法）、artifact_write_failed（产物目录不可写）、account_not_logged_in（jiji-main 未登录）、selector_timeout（表单控件找不到）、publish_failed（提交前失败，可安全重试）、browser_launch_failed（Chrome 启动失败）、need_human（已提交但无法确认结果）。",
+  "summary": "用已登录的 jiji-main Chrome 走 jiji.ng 两页发布向导（位置/图片 + 车况/电话/价格）；dryRun 默认 true，只填两页不提交；提交后回查详情页，拿不到确认转人工。",
+  "description": "把服务端组装好的车辆信息发到 jiji.ng 车辆类目（入口 /add-free-ad.html），实现两页向导：第 1 页选类目 Cars、州/区、5–20 张图，并通过「Choose, how to sell your car」弹窗选择 Post advert（不是 Jiji 自己的收车服务）；第 2 页填 Make / Model / Year / Color / Condition / Transmission / 尼日利亚本地电话（0 + 10 位）/ Description / Price。站点实测限制：描述 ≤350 字符（超出自动截断并在结果里标记）、Cars 类目需 5–20 张图且单张 ≤10MB、电话只收本地格式；Make+Model+Year 会生成标题，表单标题通常只读，本 skill 用它们回查「我的车源」。有副作用：dryRun 默认 true，两页都填完并截图但不点最终提交；只有显式 dryRun=false 才提交，且 imageUrls 少于 5 张会在启动浏览器前以 invalid_params 拒绝。向导跳转用有界等待并按 DOM 字段判定步骤；某一步/字段没出现抛 selector_timeout 并带最后页面状态；命中限流/免费额度/维护提示抛 rate_limited（本次确定未提交，可稍后重试）。提交后必须回查到详情页或「我的车源」列表里的 listingUrl，确认不了抛 need_human 交人工复核并把页面提示写进原因，绝不报 failed（failed 会被自动重试导致重复发布）。图片下载失败或 >10MB 只跳过并计数，不阻断发布。同一 VIN 的幂等由服务端 (company, skill, accountRef, vin) 唯一索引兜底。错误码：invalid_params、artifact_write_failed、account_not_logged_in、selector_timeout、publish_failed、browser_launch_failed、rate_limited、need_human。已用代码与站点文档验证：入口 URL、两页结构、字段清单、描述/图片/电话/年份/价格等参数校验、sell-choice 弹窗存在性。仍需要有真实 jiji-main 登录态的环境人工确认：两级类目（Vehicles -> Cars）的实际控件类型与选择器、州/区二级下拉的实际 name/aria-label 与异步加载时机、弹窗触发时机与 Post advert 按钮、第 2 页各枚举的具体控件类型与选项文案（尤其 Condition/Transmission/Color，代码同时兼容原生 select 与 div[role=combobox]）、电话国家码控件、最终提交按钮；首次 dryRun=false 前必须先跑 dryRun 并核对截图。兼容性：0.2.0 用 state + area、make/model/year/color/condition/transmission/phone 取代 0.1.0 的 location 等旧参数，旧任务需要重建（开发库已确认没有存量 jiji 任务）。",
   "icon": "icon.svg",
   "category": "publish",
   "tags": [
@@ -38,13 +38,13 @@
       "name": "title",
       "type": "string",
       "required": true,
-      "description": "标题，1–120 字符"
+      "description": "标题，1–120 字符；Jiji 实际由 Make+Model+Year 自动生成且通常只读，本参数用于存在可写标题时回填及发布后在「我的车源」回查"
     },
     {
       "name": "description",
       "type": "string",
       "required": true,
-      "description": "正文，1–5000 字符"
+      "description": "正文，1–350 字符（站点实测上限 350，超出自动截断并在日志中提示）"
     },
     {
       "name": "price",
@@ -53,30 +53,78 @@
       "description": "价格，正数，单位 NGN"
     },
     {
+      "name": "make",
+      "type": "string",
+      "required": true,
+      "description": "品牌，如 Toyota（第 2 页 Make）"
+    },
+    {
+      "name": "model",
+      "type": "string",
+      "required": true,
+      "description": "车型，如 Highlander（第 2 页 Model）"
+    },
+    {
+      "name": "year",
+      "type": "integer",
+      "required": true,
+      "description": "出厂年份，1980–当前年份+1（第 2 页 Year of Manufacture）"
+    },
+    {
+      "name": "color",
+      "type": "string",
+      "required": true,
+      "description": "颜色，如 Black（第 2 页 Color）"
+    },
+    {
+      "name": "condition",
+      "type": "string",
+      "required": true,
+      "description": "车况：Brand New / Foreign Used / Nigerian Used / Salvaged；接受大小写与常见别名（new / foreign / locally used / salvage）"
+    },
+    {
+      "name": "transmission",
+      "type": "string",
+      "required": true,
+      "description": "变速箱：Automatic / Manual / CVT；接受别名 auto / at / mt"
+    },
+    {
+      "name": "phone",
+      "type": "string",
+      "required": true,
+      "description": "尼日利亚本地号码，0 + 10 位数字，如 08031234567；+234 格式会被站点拒绝"
+    },
+    {
+      "name": "state",
+      "type": "string",
+      "required": true,
+      "description": "州，如 Lagos State（第 1 页 Select Location 第一级）"
+    },
+    {
+      "name": "area",
+      "type": "string",
+      "required": true,
+      "description": "区/城市，如 Ikeja（第 1 页 Select Location 第二级）"
+    },
+    {
       "name": "category",
       "type": "string",
       "required": false,
       "default": "cars",
-      "description": "类目，默认 cars"
-    },
-    {
-      "name": "location",
-      "type": "string",
-      "required": true,
-      "description": "城市/地区，如 Lagos"
+      "description": "类目，默认 cars（Cars）"
     },
     {
       "name": "imageUrls",
       "type": "array<uri>",
       "required": false,
-      "description": "远端图片地址，最多 10 条，必须 https"
+      "description": "远端图片地址，必须 https；dryRun=false 时 5–20 条（站点要求至少 5 张、单张 ≤10MB），dryRun 预览可为空"
     },
     {
       "name": "dryRun",
       "type": "boolean",
       "required": false,
       "default": true,
-      "description": "默认 true：只填表 + 校验，不提交"
+      "description": "默认 true：填完两页并截图，但不点最终提交"
     },
     {
       "name": "sourceUrl",
@@ -102,7 +150,7 @@
       "type": "integer",
       "required": false,
       "default": 180000,
-      "description": "执行预算，默认 180000，范围 5000–600000"
+      "description": "执行预算，默认 180000，范围 5000–600000（两页向导需要更多时间）"
     }
   ],
   "outputs": [
@@ -120,6 +168,16 @@
       "name": "listingUrl",
       "type": "string(uri)",
       "description": "提交成功后的详情页地址；dryRun 时不返回"
+    },
+    {
+      "name": "sourceUrl",
+      "type": "string(uri)",
+      "description": "回传的源站车辆详情页地址（仅记录，不发布）"
+    },
+    {
+      "name": "descriptionTruncated",
+      "type": "boolean",
+      "description": "正文是否因超过 350 字符被截断；仅在截断时返回 true"
     }
   ],
   "permissions": [
@@ -133,7 +191,7 @@
   ],
   "install": {
     "source": "market",
-    "verified": true,
+    "verified": false,
     "sha256": null,
     "signature": null,
     "installedAt": null,

@@ -5,10 +5,13 @@ import {
   ParamError,
   buildResult,
   isReplyFormPath,
+  matchRateLimitNotice,
   normalizeParams,
   parseThreadUrl,
+  selectNoticeText,
   threadPathMatches,
 } from '../src/parse.mjs';
+import { id, version } from '../src/skill.mjs';
 
 const THREAD = 'https://www.nairaland.com/8784892/2022-toyota-rav4-2.0l-cvt';
 
@@ -19,6 +22,11 @@ function expectCode(fn, code) {
     return true;
   });
 }
+
+test('identity: id and version match the package', () => {
+  assert.equal(id, 'nairaland.reply');
+  assert.equal(version, '0.1.0');
+});
 
 test('parseThreadUrl accepts thread pages and normalizes the URL', () => {
   const parsed = parseThreadUrl(THREAD);
@@ -137,6 +145,77 @@ test('threadPathMatches accepts the same thread with page/hash and rejects other
   assert.equal(threadPathMatches('https://www.nairaland.com/999/other-slug', thread), false);
   assert.equal(threadPathMatches('https://evil.com/8784892/2022-toyota-rav4-2.0l-cvt', thread), false);
   assert.equal(threadPathMatches('not a url', thread), false);
+});
+
+test('sourceUrl is recorded and must be http(s)', () => {
+  const source = 'https://www.sinoautocars.com/vehicle/LVG123';
+  assert.equal(normalizeParams({ threadUrl: THREAD, body: 'hi', sourceUrl: source }).sourceUrl, source);
+  assert.equal(normalizeParams({ threadUrl: THREAD, body: 'hi' }).sourceUrl, null);
+  for (const bad of ['javascript:alert(1)', 'not a url', 123]) {
+    expectCode(
+      () => normalizeParams({ threadUrl: THREAD, body: 'hi', sourceUrl: bad }),
+      'invalid_param',
+    );
+  }
+});
+
+test('buildResult echoes sourceUrl without changing replyUrl semantics', () => {
+  const source = 'https://www.sinoautocars.com/vehicle/LVG123';
+  assert.deepEqual(buildResult({ threadUrl: THREAD, dryRun: true, sourceUrl: source }), {
+    site: 'nairaland.com',
+    threadUrl: THREAD,
+    dryRun: true,
+    sourceUrl: source,
+  });
+  const replied = buildResult({
+    threadUrl: THREAD,
+    dryRun: false,
+    replyUrl: `${THREAD}/2#141207457`,
+    sourceUrl: source,
+  });
+  assert.equal(replied.replyUrl, `${THREAD}/2#141207457`);
+  assert.equal(replied.sourceUrl, source);
+  assert.equal('sourceUrl' in buildResult({ threadUrl: THREAD, dryRun: true }), false);
+});
+
+test('matchRateLimitNotice detects Nairaland throttling pages (en + zh)', () => {
+  assert.ok(matchRateLimitNotice('Please wait a moment before submitting this post.'));
+  assert.ok(matchRateLimitNotice('Our server is currently under heavy load.'));
+  assert.ok(matchRateLimitNotice('You cannot make another post so soon.'));
+  assert.ok(matchRateLimitNotice('请稍等片刻再提交此帖'));
+  assert.ok(matchRateLimitNotice('服务器目前负载过高'));
+  assert.equal(matchRateLimitNotice('Reply to this topic'), null);
+  assert.equal(matchRateLimitNotice(''), null);
+  assert.equal(matchRateLimitNotice(null), null);
+});
+
+test('matchRateLimitNotice returns the matched line', () => {
+  const text = 'Nairaland Forum\nPlease wait a moment before submitting this post.\nBack to top';
+  assert.equal(matchRateLimitNotice(text), 'Please wait a moment before submitting this post.');
+});
+
+test('selectNoticeText: thread UGC body ignored, real error notice used', () => {
+  const ugc = selectNoticeText({
+    alertText: '',
+    bodyText: 'Reply: please wait a moment before submitting this post.',
+    hasFormFields: true,
+  });
+  assert.equal(ugc, '');
+  assert.equal(matchRateLimitNotice(ugc), null);
+
+  const alerted = selectNoticeText({
+    alertText: 'Please wait a moment before submitting this post.',
+    bodyText: '',
+    hasFormFields: true,
+  });
+  assert.ok(matchRateLimitNotice(alerted));
+
+  // 没有帖子/回复框的全页提示页才允许用 body。
+  assert.ok(matchRateLimitNotice(selectNoticeText({
+    alertText: '',
+    bodyText: 'Our server is currently under heavy load.',
+    hasFormFields: false,
+  })));
 });
 
 test('isReplyFormPath flags post/login paths and accepts thread pages', () => {

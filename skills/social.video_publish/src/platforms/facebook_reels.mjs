@@ -1,0 +1,93 @@
+// Facebook Reels 上传参数（best-effort）。
+//
+// Facebook 的 Reels 编辑器是内部组件，选择器随时会变。这里只依赖稳定结构
+// （input[type=file]、contenteditable、精确按钮文案），改版后优先只改本文件。
+// 账号需要已登录，并且是目标主页的管理员/编辑；当前 URL 是通用 reels/create，
+// 发到哪个主页/个人身份由 profile 里的当前身份决定。
+
+export const config = {
+  id: 'facebook_reels',
+  label: 'Facebook Reels',
+  uploadUrl: 'https://www.facebook.com/reels/create/',
+  captionMax: 2200,
+  videoExtensions: ['.mp4', '.mov', '.m4v', '.webm'],
+  maxAdvanceSteps: 4,
+  timings: {
+    afterNavMs: 5000,
+    uploadWaitMs: 20000,
+    captionWaitMs: 20000,
+    publishReadyMs: 15000,
+    confirmMs: 30000,
+  },
+  loginPathPatterns: [
+    /^\/(?:login|checkpoint|recover|two_step_verification)(?:[/?#]|$)/i,
+  ],
+  loginTextPatterns: [
+    /log in to facebook/i,
+    /you must log in/i,
+    /登录 facebook/i,
+    /登录以继续/i,
+  ],
+  selectors: {
+    fileInput: [
+      'div[role="dialog"] input[type="file"][accept*="video"]',
+      'input[type="file"][accept*="video"]',
+      'div[role="dialog"] input[type="file"]',
+      'input[type="file"]',
+    ],
+    uploadTrigger: [
+      'div[role="button"]:has-text("上传")',
+      'div[role="button"]:has-text("Upload")',
+      'button:has-text("上传")',
+      'text=添加视频',
+    ],
+    caption: [
+      'div[contenteditable="true"][aria-label*="描述"]',
+      'div[contenteditable="true"][aria-label*="description" i]',
+      'div[contenteditable="true"][aria-label*="Say something" i]',
+      'div[role="dialog"] div[contenteditable="true"][role="textbox"]',
+      'div[contenteditable="true"][role="textbox"]',
+    ],
+    advance: [
+      'div[role="button"]:has-text("下一页")',
+      'button:has-text("下一页")',
+      'div[role="button"]:has-text("Next")',
+      'button:has-text("Next")',
+    ],
+    publish: [
+      'div[role="button"]:has-text("发布")',
+      'button:has-text("发布")',
+      'div[role="button"]:has-text("Publish")',
+      'div[role="button"]:has-text("Post")',
+      'button:has-text("Publish")',
+    ],
+    publishConfirm: [],
+    // Facebook 目前没有稳定的封面上传入口；coverPath 会被忽略并记日志。
+    coverInput: [],
+    checkpoint: [
+      'form[action*="checkpoint"]',
+      'input[name="approvals_code"]',
+      '#checkpoint',
+      '[data-testid="checkpoint"]',
+    ],
+  },
+  successUrlPatterns: [
+    /^\/reel\/[^/]+/,
+    /^\/videos\/[^/]+/,
+    // 主页 Reels 可能是 /<page>/reels/<id> 或 /<page>/videos/<id>。
+    /^\/[^/]+\/reels?\/[^/]+/,
+    /^\/[^/]+\/videos\/[^/]+/,
+    /^\/share\/r\/[^/]+/,
+  ],
+  successTextPatterns: [
+    /reel (?:has been |was )?(?:published|shared)/i,
+    /已发布/,
+    /Reel 已发布/,
+  ],
+};
+
+/** Facebook 不需要额外的前置点击。 */
+export async function prepare() {}
+
+/** Facebook 点击发布后通常没有二次确认。 */
+export async function confirmPublish() {}

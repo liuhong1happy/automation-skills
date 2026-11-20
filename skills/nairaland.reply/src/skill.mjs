@@ -9,7 +9,9 @@
 // 只用 ctx.sdk，不 import sidecar 内部模块；浏览器句柄在 finally 里 close。
 //
 // 错误码：url_not_allowed / invalid_param / browser_launch_failed / page_load_timeout /
-//         selector_timeout / account_not_logged_in / artifact_write_failed / need_human。
+//         selector_timeout / account_not_logged_in / artifact_write_failed / need_human /
+//         rate_limited（回复框不出现且命中限流提示，本次未提交，可稍后重试）/
+//         post_unknown（已点击提交但服务器返回限流页，结果不确定）。
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -18,7 +20,9 @@ import {
   ParamError,
   buildResult,
   isReplyFormPath,
+  matchRateLimitNotice,
   normalizeParams,
+  selectNoticeText,
   threadPathMatches,
 } from './parse.mjs';
 
@@ -161,6 +165,60 @@ async function firstExisting(page, selectors, run) {
   return null;
 }
 
+/** 只读错误/提示容器；帖子页有回复（UGC）时不用整页文本，避免误判限流。 */
+async function readNotice(page, run) {
+  try {
+    const state = await run(page.evaluate(() => {
+      const alertText = [...document.querySelectorAll(
+        '[role="alert"], .blockMessage, .notice, #notice, .error, .errors',
+      )]
+        .map((element) => element.innerText || '')
+        .join('\n')
+        .trim()
+        .slice(0, 4000);
+      return {
+        alertText,
+        bodyText: (document.body?.innerText || '').slice(0, 4000),
+        hasFormFields: document.querySelectorAll('a[name]').length > 0
+          || Boolean(document.querySelector('textarea[name="body"], textarea[name="message"]')),
+      };
+    }));
+    return matchRateLimitNotice(selectNoticeText(state));
+  } catch (error) {
+    if (error?.name === 'AbortError') throw error;
+    return null;
+  }
+}
+
+/**
+ * 等回复框出现；期间每秒看一眼限流提示。
+ * Nairaland 限流时会直接返回提示页而不是回复框，提前报 rate_limited，
+ * 不再拖到 20s 后误报 selector_timeout（那会被当成页面结构问题）。
+ */
+async function waitForReplyFieldOrNotice(page, { fieldDeadline, signal, sdk }) {
+  const run = (promise) => sdk.abortable(promise, signal);
+  while (Date.now() < fieldDeadline) {
+    const notice = await readNotice(page, run);
+    if (notice) {
+      throw new sdk.SkillError(
+        'rate_limited',
+        `Nairaland 限制了回帖频率：${notice}；本次未提交，可稍后重试`,
+      );
+    }
+    try {
+      await run(page.waitForSelector(REPLY_FIELD_SELECTOR, { state: 'visible', timeout: 1000 }));
+      return;
+    } catch (error) {
+      if (isAbort(sdk, error)) throw error;
+      // 1s 内没等到：继续轮询（页面可能还在加载，也可能刚出现限流页）。
+    }
+  }
+  throw new sdk.SkillError(
+    'selector_timeout',
+    'reply form did not appear（登录态可能失效，或未识别出 Nairaland 的限流页）',
+  );
+}
+
 /** 页面上下文：只读头部判断登录态，不接触密码/输入框，也不把 HTML 写进日志。 */
 function readLoginState() {
   const clean = (value) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '');
@@ -220,7 +278,20 @@ function readReplyState(submittedBody) {
     && field.value.trim() !== ''
     && field.value.trim() === submittedBody.trim(),
   );
-  return { anchors, composing };
+  return {
+    anchors,
+    composing,
+    hasReplyField: Boolean(field),
+    hasPosts: anchors > 0,
+    alertText: [...document.querySelectorAll(
+      '[role="alert"], .blockMessage, .notice, #notice, .error, .errors',
+    )]
+      .map((element) => element.innerText || '')
+      .join('\n')
+      .trim()
+      .slice(0, 4000),
+    bodyText: (document.body?.innerText || '').slice(0, 4000),
+  };
 }
 
 async function readState(page, run, body) {
@@ -266,6 +337,19 @@ async function confirmReply(page, {
     }
     lastUrl = urlNow;
 
+    // 提交后落到限流/过载页：无法确认是否回帖，按「结果未知」转人工（绝不报可重试的失败）。
+    const notice = matchRateLimitNotice(selectNoticeText({
+      alertText: state.alertText,
+      bodyText: state.bodyText,
+      hasFormFields: state.hasPosts || state.hasReplyField,
+    }));
+    if (notice) {
+      throw new sdk.SkillError(
+        'post_unknown',
+        `已点击回复但服务器返回限流页（${notice}）；请人工核对是否已回帖 (${urlNow})`,
+      );
+    }
+
     if (isReplyFormPath(urlNow)) {
       throw new sdk.SkillError(
         'need_human',
@@ -307,7 +391,7 @@ export async function execute({ params, ctx }) {
     throw toSkillError(sdk, error);
   }
 
-  const { threadUrl, body, dryRun, accountRef } = normalized;
+  const { threadUrl, body, dryRun, sourceUrl, accountRef } = normalized;
   const deadline = Date.now() + normalized.timeoutMs;
 
   // SSRF 防护 + 主机白名单（parseThreadUrl 已先做主机白名单）。
@@ -384,17 +468,12 @@ export async function execute({ params, ctx }) {
 
     log(ctx, 'info', 'logged in, filling reply form');
     progress(ctx, 40, 'filling reply');
-    try {
-      await run(
-        page.waitForSelector(REPLY_FIELD_SELECTOR, {
-          state: 'visible',
-          timeout: Math.min(remainingMs(deadline, sdk), FIELD_WAIT_TIMEOUT_MS),
-        }),
-      );
-    } catch (error) {
-      if (isAbort(sdk, error)) throw error;
-      throw new sdk.SkillError('selector_timeout', `reply form did not appear: ${error?.message ?? error}`);
-    }
+    // 限流时 Nairaland 不返回回复框，helper 会报 rate_limited；否则超时报 selector_timeout。
+    await waitForReplyFieldOrNotice(page, {
+      fieldDeadline: Math.min(deadline, Date.now() + FIELD_WAIT_TIMEOUT_MS),
+      signal,
+      sdk,
+    });
 
     const field = await firstExisting(page, REPLY_FIELD_SELECTORS, run);
     if (!field) {
@@ -423,7 +502,7 @@ export async function execute({ params, ctx }) {
       }
       log(ctx, 'info', `dry run complete${previewPath ? `, preview at ${previewPath}` : ''}`);
       progress(ctx, 100, 'dry run complete');
-      return buildResult({ threadUrl, dryRun: true });
+      return buildResult({ threadUrl, dryRun: true, sourceUrl });
     }
 
     const submit = await firstExisting(page, SUBMIT_SELECTORS, run);
@@ -446,8 +525,12 @@ export async function execute({ params, ctx }) {
       await run(submit.locator.click({ timeout: remainingMs(deadline, sdk) }));
     } catch (error) {
       if (isAbort(sdk, error)) throw error;
-      // 点击未完成：提交尚未发生，可以安全报失败。
-      throw new sdk.SkillError('selector_timeout', `failed to submit reply: ${error?.message ?? error}`);
+      // 点击可能已经派发（例如 click 后被导航打断）；无法确定时交人工，
+      // 不报可重试的 selector_timeout，避免服务端重试造成重复回帖。
+      throw new sdk.SkillError(
+        'need_human',
+        `点击回复时出错，回帖可能已经发出；请人工核对帖子: ${error?.message ?? error}`,
+      );
     }
 
     // 从这一刻起提交可能已经发生：拿不到确认只能是 need_human，绝不能报失败。
@@ -463,7 +546,7 @@ export async function execute({ params, ctx }) {
 
     log(ctx, 'info', `reply submitted, landed at ${resultingUrl}`);
     progress(ctx, 100, 'replied');
-    return buildResult({ threadUrl, dryRun: false, replyUrl: resultingUrl });
+    return buildResult({ threadUrl, dryRun: false, replyUrl: resultingUrl, sourceUrl });
   } finally {
     if (launcher) {
       try {

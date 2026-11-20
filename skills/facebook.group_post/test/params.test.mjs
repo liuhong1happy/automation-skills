@@ -6,9 +6,12 @@ import {
   InputError,
   IMAGE_MAX,
   buildPostResult,
+  matchRateLimitNotice,
   normalizeParams,
   parseGroupUrl,
+  selectNoticeText,
 } from '../src/params.mjs';
+import { id, version } from '../src/skill.mjs';
 
 const GROUP = 'https://www.facebook.com/groups/123456';
 
@@ -19,6 +22,11 @@ function expectInputError(fn, code) {
     return true;
   });
 }
+
+test('identity: id and version match the package', () => {
+  assert.equal(id, 'facebook.group_post');
+  assert.equal(version, '0.1.0');
+});
 
 test('parseGroupUrl: accepts the facebook.com host whitelist', () => {
   assert.deepEqual(parseGroupUrl('https://www.facebook.com/groups/123456/'), {
@@ -176,4 +184,80 @@ test('buildPostResult: real result includes postUrl only when confirmed', () => 
   const unconfirmed = buildPostResult({ groupUrl: GROUP, dryRun: false });
   assert.equal('postUrl' in unconfirmed, false);
   assert.equal(unconfirmed.dryRun, false);
+});
+
+test('normalizeParams: sourceUrl is recorded and must be http(s)', () => {
+  const source = 'https://www.sinoautocars.com/vehicle/LVG123';
+  assert.equal(normalizeParams({ groupUrl: GROUP, body: 'x', sourceUrl: source }).sourceUrl, source);
+  assert.equal(normalizeParams({ groupUrl: GROUP, body: 'x' }).sourceUrl, null);
+  expectInputError(
+    () => normalizeParams({ groupUrl: GROUP, body: 'x', sourceUrl: 'javascript:alert(1)' }),
+    'invalid_params',
+  );
+  expectInputError(
+    () => normalizeParams({ groupUrl: GROUP, body: 'x', sourceUrl: 'not a url' }),
+    'invalid_params',
+  );
+  expectInputError(
+    () => normalizeParams({ groupUrl: GROUP, body: 'x', sourceUrl: 42 }),
+    'invalid_params',
+  );
+});
+
+test('buildPostResult: sourceUrl is echoed but never treated as postUrl', () => {
+  const source = 'https://www.sinoautocars.com/vehicle/LVG123';
+  assert.deepEqual(buildPostResult({ groupUrl: GROUP, dryRun: true, sourceUrl: source }), {
+    site: 'facebook.com',
+    groupUrl: GROUP,
+    dryRun: true,
+    sourceUrl: source,
+  });
+  const published = buildPostResult({
+    groupUrl: GROUP,
+    dryRun: false,
+    postUrl: 'https://www.facebook.com/groups/123456/posts/999',
+    sourceUrl: source,
+  });
+  assert.equal(published.postUrl, 'https://www.facebook.com/groups/123456/posts/999');
+  assert.equal(published.sourceUrl, source);
+  assert.equal('sourceUrl' in buildPostResult({ groupUrl: GROUP, dryRun: true }), false);
+});
+
+test('matchRateLimitNotice: detects group restrictions and ignores normal copy', () => {
+  assert.ok(matchRateLimitNotice("You're temporarily restricted from posting in this group."));
+  assert.ok(matchRateLimitNotice('You are posting too fast. Please slow down.'));
+  assert.ok(matchRateLimitNotice('We limit how often you can post in this group.'));
+  assert.ok(matchRateLimitNotice("You can't post in this group right now."));
+  assert.ok(matchRateLimitNotice('This group is temporarily unavailable.'));
+  assert.ok(matchRateLimitNotice('你暂时被限制发帖'));
+  assert.equal(matchRateLimitNotice('Please try again later'), null);
+  assert.equal(matchRateLimitNotice('Write something...'), null);
+  assert.equal(matchRateLimitNotice('Post'), null);
+  assert.equal(matchRateLimitNotice(''), null);
+  assert.equal(matchRateLimitNotice(undefined), null);
+});
+
+test('selectNoticeText: normal UGC body is ignored, real error alert is used', () => {
+  const ugc = selectNoticeText({
+    alertText: '',
+    bodyText: 'Seller: "This group is temporarily unavailable, please try again later."',
+    hasFormFields: true,
+  });
+  assert.equal(ugc, '');
+  assert.equal(matchRateLimitNotice(ugc), null);
+
+  const alerted = selectNoticeText({
+    alertText: "You're temporarily restricted from posting in this group.",
+    bodyText: '',
+    hasFormFields: true,
+  });
+  assert.equal(alerted, "You're temporarily restricted from posting in this group.");
+  assert.ok(matchRateLimitNotice(alerted));
+
+  // 整页没有 feed/编辑器时，才允许把 body 当提示页。
+  assert.ok(matchRateLimitNotice(selectNoticeText({
+    alertText: '',
+    bodyText: "You're temporarily restricted from posting in this group.",
+    hasFormFields: false,
+  })));
 });

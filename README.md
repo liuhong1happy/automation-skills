@@ -48,12 +48,17 @@ skills/<skill-id>/
 |---|---|---|---|
 | `facebook.group_collect` | collect | 否 | Facebook 群组帖子采集（含可选评论） |
 | `facebook.group_post` | publish | **是** | Facebook 群组发帖（默认只预览） |
+| `facebook.lead_monitor` | collect | 否 | 关注用户的汽车销售帖与回复线索采集（含购买意向识别） |
 | `jiji.listing_collect` | collect | 否 | Jiji 车源/询价线索采集 |
 | `jiji.listing_publish` | publish | **是** | Jiji 车源发布（默认只预览） |
 | `nairaland.thread_collect` | collect | 否 | Nairaland 单帖正文与回复采集 |
 | `nairaland.reply` | publish | **是** | Nairaland 回帖（默认只预览） |
 | `autosandcartalk.collect` | collect | 否 | Autos and Car Talk 版块采集 |
 | `autosandcartalk.post` | publish | **是** | Autos and Car Talk 发帖（默认只预览） |
+| `africar.listing_publish` | publish | **是** | AfriCar 五站（Gambia/Liberia/Angola/Benin/Congo-B）分类广告发布 |
+| `drccars.listing_publish` | publish | **是** | DRCCARS（刚果金）法语分类广告发布，提交后待审核 |
+| `video.promo` | transform | 否 | 车辆图片 + ffmpeg 生成竖版营销短视频（可选 BGM/字幕卡） |
+| `social.video_publish` | publish | **是** | 视频分发到 Facebook Reels / TikTok / Instagram（默认只预览） |
 
 ## 校验
 

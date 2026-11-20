@@ -189,6 +189,70 @@ function validateVin(value) {
   return trimmed;
 }
 
+/** sourceUrl 只做记录，不访问；仍要求 http(s) 绝对地址。 */
+function validateSourceUrl(value) {
+  if (value === undefined || value === null || value === '') return null;
+  if (typeof value !== 'string') throw invalid('sourceUrl must be a string');
+  let url;
+  try {
+    url = new URL(value.trim());
+  } catch {
+    throw invalid('sourceUrl must be a valid absolute URL');
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw invalid(`sourceUrl must be http(s): ${value}`);
+  }
+  if (url.username || url.password) {
+    throw invalid('sourceUrl must not contain credentials');
+  }
+  return url.href;
+}
+
+// 群组发帖被限流 / 临时限制 / 维护时的页面提示（含中文界面）。
+const RATE_LIMIT_PATTERNS = [
+  /temporarily (?:restricted|blocked) from posting/i,
+  /you(?:'| a)re posting too (?:fast|frequently)/i,
+  /we limit how often you can (?:post|comment)/i,
+  /you (?:can(?:'|no)t|are unable to) post (?:in this group )?(?:right now|at this time)/i,
+  /this group is temporarily unavailable/i,
+  /performing maintenance/i,
+  /你(?:暂时|已被)?被?限制发帖/,
+  /你发帖(?:太|过)频繁/,
+  /限制了?你可以发帖的频率/,
+  /此群组暂时不可用/,
+];
+
+/**
+ * 从页面可见文字里识别限流/限制/维护提示，命中返回那一行（截断 200 字符）。
+ * 纯函数，便于单测。
+ * @param {string} text
+ * @returns {string | null}
+ */
+export function matchRateLimitNotice(text) {
+  if (typeof text !== 'string' || text.trim() === '') return null;
+  for (const pattern of RATE_LIMIT_PATTERNS) {
+    if (!pattern.test(text)) continue;
+    const line = text
+      .split(/\r?\n/)
+      .map((item) => item.trim())
+      .find((item) => item !== '' && pattern.test(item));
+    return (line ?? text.trim()).slice(0, 200);
+  }
+  return null;
+}
+
+/**
+ * 只在错误/提示容器里找限流文案；有 feed/编辑器时忽略整页 UGC 文本，
+ * 避免群友帖子里的「temporarily unavailable」被误判成限流。
+ * 纯函数，便于单测。
+ */
+export function selectNoticeText({ alertText = '', bodyText = '', hasFormFields = true } = {}) {
+  const alerts = typeof alertText === 'string' ? alertText.trim() : '';
+  if (alerts !== '') return alerts.slice(0, 4000);
+  if (hasFormFields) return '';
+  return typeof bodyText === 'string' ? bodyText.slice(0, 4000) : '';
+}
+
 /** 归一参数并应用默认值。dryRun 默认 true，只有显式 false 才会提交。 */
 export function normalizeParams(raw) {
   const input = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
@@ -207,6 +271,7 @@ export function normalizeParams(raw) {
     imageUrls: validateImageUrls(input.imageUrls),
     dryRun: asBoolean(input.dryRun, true, 'dryRun'),
     vin: validateVin(input.vin),
+    sourceUrl: validateSourceUrl(input.sourceUrl),
     accountRef: asAccountRef(input.accountRef),
     timeoutMs,
     profileDir: asOptionalAbsoluteDir(input.profileDir, 'profileDir'),
@@ -218,7 +283,7 @@ export function normalizeParams(raw) {
  * 输出固定形状：dryRun 时只回 `{ site, groupUrl, dryRun }`，提交成功才带 postUrl。
  * 拿不到 postUrl 时调用方必须抛 need_human，而不是把结果当成失败。
  */
-export function buildPostResult({ groupUrl, dryRun, postUrl } = {}) {
+export function buildPostResult({ groupUrl, dryRun, postUrl, sourceUrl } = {}) {
   const result = {
     site: 'facebook.com',
     groupUrl: typeof groupUrl === 'string' ? groupUrl : null,
@@ -226,6 +291,9 @@ export function buildPostResult({ groupUrl, dryRun, postUrl } = {}) {
   };
   if (typeof postUrl === 'string' && postUrl !== '') {
     result.postUrl = postUrl;
+  }
+  if (typeof sourceUrl === 'string' && sourceUrl !== '') {
+    result.sourceUrl = sourceUrl;
   }
   return result;
 }

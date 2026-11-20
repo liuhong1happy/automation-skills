@@ -1,0 +1,269 @@
+{
+  "schemaVersion": 1,
+  "id": "drccars.listing_publish",
+  "version": "0.1.0",
+  "name": "DRCCARS 车源发布",
+  "summary": "用已登录的 drccars-main Chrome 在 DRCCARS（drccars.com，仅法语）发布车源；dryRun 默认 true 只填表截图不提交；提交后进入待审核（EN ATTENTE）即算成功，拿不到确认转人工。",
+  "description": "把服务端组装好的法语车辆信息发到 DRCCARS（drccars.com，刚果金 Kinshasa / Lubumbashi / Goma 等城市的独立 Next.js 分类站，界面只有法语）。入口 /dashboard/cars/new（店铺页「Ajouter un véhicule」同一页面）。表单分组：Type d'annonce（À vendre / À louer / Vente & location，本 skill 固定 À vendre）、图片（最多 4 张，每张 ≤3MB，也接受图片 URL，本 skill 下载后上传）、Titre、Description、Devise（USD / CDF）、État（Occasion / Neuf）、Réduction %（留空）、Prix de vente、Année、Marque、Modèle、Kilométrage、Type、Transmission（Automatique / Manuelle）、Carburant（Essence / Diesel / Électrique / Hybride）、配置与 Documents 勾选、Ville（Kinshasa / Lubumbashi / Goma / Bukavu / Kisangani / Beni / Butembo / Uvira）、Pays、Téléphone、WhatsApp、Adresse。表单控件没有 name/id，执行层按 Type d'annonce 文案、select 选项文字、input[type=number] 的 DOM 顺序（Réduction / Prix / Année / Kilométrage）、placeholder、label 定位；站点改版时需同步。\n\n有副作用：dryRun 默认 true，填完表单并截图到 artifactDir（preview.png），绝不提交；只有显式 dryRun=false 才点提交。DRCCARS 提交走 Supabase REST，成功即进入待审核：页面提示 Soumis pour validation，卖家中心显示 EN ATTENTE，公开 /cars/<id> 在审核前 404。因此 skill 把「卖家中心 EN ATTENTE」或「rest/v1/cars 2xx」视为成功并返回 status=pending_review、listingUrl=null；绝不以公开页 404 判定失败。确认结果后仍无法判定（既没有 EN ATTENTE 也没有 2xx）一律抛 post_unknown 交人工，绝不报 failed（failed 会被自动重试导致重复发布）。卖家中心偶发卡在 Chargement…：最多等/重载约 20s，不误报登录丢失；确认不是登录页后仍卡住抛 page_load_timeout。命中法语维护/限流提示（maintenance、trop de demandes、réessayer plus tard 等）抛 rate_limited，本次确定未提交。不自动登录：先打开 /dashboard 验证没有跳 /login，否则 account_not_logged_in。\n\n首次使用需准备已登录 profile：skill 用 ctx.sdk.ensureProfileDir('drccars-main')，即 $OPS_HOME/profiles/drccars-main（OPS_HOME 默认 ~/.ops）。本机旧脚本的登录态在 ~/Library/Application Support/sino-ops-pw/drccars；关闭 Chrome 后把整个目录复制为 ~/.ops/profiles/drccars-main 即可复用，或在该 profile 里手动登录一次。不要把用户名/密码写进任何参数或日志。\n\n描述不会自动追加营销文案；调用方需在 description 里写明「车在中国 / EXW / 运费关税买家自负」，缺失时只告警不拦截。价格按 currency 原样填写 USD 或 CDF，不做汇率换算；price 文本若带币种符号必须与 currency 一致。错误码：invalid_params、artifact_write_failed、account_not_logged_in、selector_timeout、page_load_timeout、browser_launch_failed、rate_limited、post_unknown（已提交但无法确认，必须人工核对）。\n\n已知未在真实环境验证的点（需要 drccars-main 登录态人工跑 dryRun）：配置 / Documents 勾选的完整文案列表、Marque 里没有目标品牌时「Autre」文本输入的实际 placeholder、Type d'annonce 控件是按钮还是 radio、提交后是否直接跳 /dashboard。首次 dryRun=false 前必须先跑 dryRun 核对截图。",
+  "icon": "icon.svg",
+  "category": "publish",
+  "tags": [
+    "drccars",
+    "刚果金",
+    "车源",
+    "发布",
+    "有副作用",
+    "法语",
+    "待审核"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://www.drccars.com",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": true,
+  "accountRef": "drccars-main",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 300000,
+    "maxMs": 900000
+  },
+  "params": [
+    {
+      "name": "title",
+      "type": "string",
+      "required": true,
+      "description": "法语标题，1–120 字符，如 Toyota Corolla 1.2T S-CVT Elite 2021 – 34 172 km – Blanche – LHD"
+    },
+    {
+      "name": "description",
+      "type": "string",
+      "required": true,
+      "description": "法语正文，1–8000 字符；必须向买家说明车在中国 / EXW、运费关税买家自负（缺失只告警，不自动追加营销文案）"
+    },
+    {
+      "name": "price",
+      "type": "integer",
+      "required": true,
+      "description": "Prix de vente，正数，按 currency 计价；接受 10263 / \"10 263\" / \"10,263\" / \"USD 10,263\" / \"CDF 6 014 000\""
+    },
+    {
+      "name": "currency",
+      "type": "enum(USD,CDF)",
+      "required": false,
+      "default": "USD",
+      "description": "Devise，默认 USD；price 文本里的币种符号必须与之一致"
+    },
+    {
+      "name": "condition",
+      "type": "enum(used,new)",
+      "required": false,
+      "default": "used",
+      "description": "État：used -> Occasion，new -> Neuf；默认 used（Occasion）"
+    },
+    {
+      "name": "make",
+      "type": "string",
+      "required": true,
+      "description": "Marque，品牌，如 Toyota；品牌不在下拉列表时选 Autre 并补填"
+    },
+    {
+      "name": "model",
+      "type": "string",
+      "required": true,
+      "description": "Modèle，车型，如 Corolla"
+    },
+    {
+      "name": "year",
+      "type": "integer",
+      "required": false,
+      "description": "Année，1980–当前年份+1"
+    },
+    {
+      "name": "mileageKm",
+      "type": "integer",
+      "required": false,
+      "description": "Kilométrage，0–2000000 公里"
+    },
+    {
+      "name": "bodyType",
+      "type": "string",
+      "required": false,
+      "description": "Type：Sedan / SUV / Hatchback / Pick-up / Van / Coupé / Cabriolet / Break；接受 berline / suv / pickup / coupe 等别名"
+    },
+    {
+      "name": "transmission",
+      "type": "enum(automatique,manuelle)",
+      "required": false,
+      "description": "Transmission：automatique（Automatique）或 manuelle（Manuelle）；接受 auto / AT / manual / MT"
+    },
+    {
+      "name": "fuel",
+      "type": "enum(essence,diesel,electrique,hybride)",
+      "required": false,
+      "description": "Carburant：essence / diesel / electrique / hybride；重音不敏感（électrique 也可）"
+    },
+    {
+      "name": "city",
+      "type": "enum(Kinshasa,Lubumbashi,Goma,Bukavu,Kisangani,Beni,Butembo,Uvira)",
+      "required": true,
+      "description": "Ville，必须是刚果金八城之一；大小写/空白不敏感"
+    },
+    {
+      "name": "phone",
+      "type": "string",
+      "required": false,
+      "default": "+8613648091632",
+      "description": "Téléphone，默认公司 +86 号码；接受国际格式（+86 136 4809 1632）与本地号码"
+    },
+    {
+      "name": "whatsapp",
+      "type": "string",
+      "required": false,
+      "description": "WhatsApp，可选；不填则留空"
+    },
+    {
+      "name": "images",
+      "type": "array<string>",
+      "required": false,
+      "description": "本地图片绝对路径，最多 4 张、每张 ≤3MB；与 imageUrls 合计不超过 4 张"
+    },
+    {
+      "name": "imageUrls",
+      "type": "array<uri>",
+      "required": false,
+      "description": "远端图片，必须 https，最多 4 张；下载后每张超过 3MB 会被跳过；与 images 合计不超过 4 张"
+    },
+    {
+      "name": "features",
+      "type": "array<string>",
+      "required": false,
+      "description": "配置勾选，如 sunroof / leather / AC / GPS；接受常见英文别名并归一到法语 label，未知项按原文字面匹配"
+    },
+    {
+      "name": "docs",
+      "type": "array<string>",
+      "required": false,
+      "description": "Documents 勾选，如 DGDA / Carte rose / Contrôle technique récent；接受 dgda / carte rose / controle technique 等别名"
+    },
+    {
+      "name": "address",
+      "type": "string",
+      "required": false,
+      "default": "Kinshasa, Gombe",
+      "description": "Adresse，可选；不填时用 Kinshasa, Gombe"
+    },
+    {
+      "name": "country",
+      "type": "string",
+      "required": false,
+      "default": "République démocratique du Congo",
+      "description": "Pays，默认 République démocratique du Congo"
+    },
+    {
+      "name": "sourceUrl",
+      "type": "string(uri)",
+      "required": false,
+      "description": "源站车辆详情页地址，仅记录用于回溯发帖来源"
+    },
+    {
+      "name": "vin",
+      "type": "string",
+      "required": false,
+      "description": "发布幂等键；同一 VIN 的幂等由服务端 (company, skill, accountRef, vin) 唯一索引兜底"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "默认 true：填完表单 + 截图到 artifactDir，绝不提交；只有 false 才提交"
+    },
+    {
+      "name": "accountRef",
+      "type": "string",
+      "required": false,
+      "default": "drccars-main",
+      "description": "登录 profile，默认 drccars-main（$OPS_HOME/profiles/drccars-main）"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 300000,
+      "description": "执行预算，默认 300000，范围 5000–900000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "description": "本次是否只预览"
+    },
+    {
+      "name": "listingId",
+      "type": "string",
+      "description": "车内 listing UUID；确认不到时为 null"
+    },
+    {
+      "name": "listingUrl",
+      "type": "string(uri)",
+      "description": "公开详情页 /cars/<id>；待审核（pending_review）时为 null，审核通过后才可访问"
+    },
+    {
+      "name": "status",
+      "type": "enum(pending_review,published)",
+      "description": "pending_review = 已提交待审核（正常结果）；published = 已上线；dryRun 时为 null"
+    },
+    {
+      "name": "title",
+      "type": "string",
+      "description": "本次发布的标题"
+    },
+    {
+      "name": "price",
+      "type": "integer",
+      "description": "本次发布的价格"
+    },
+    {
+      "name": "currency",
+      "type": "enum(USD,CDF)",
+      "description": "本次发布的币种"
+    },
+    {
+      "name": "attachments",
+      "type": "integer",
+      "description": "成功上传的图片数量（0–4）"
+    },
+    {
+      "name": "submittedAt",
+      "type": "string",
+      "description": "点击提交的时间（ISO8601）；dryRun 时为 null"
+    }
+  ],
+  "permissions": [
+    "network:drccars.com",
+    "network:supabase.co",
+    "network:public",
+    "disk:artifact",
+    "account:drccars-main"
+  ],
+  "sites": [
+    "drccars.com"
+  ],
+  "install": {
+    "source": "market",
+    "verified": true,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  }
+}

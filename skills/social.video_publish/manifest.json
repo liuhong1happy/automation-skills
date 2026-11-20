@@ -1,0 +1,158 @@
+{
+  "schemaVersion": 1,
+  "id": "social.video_publish",
+  "version": "0.1.0",
+  "name": "社交视频发布",
+  "summary": "把本地视频上传到 Facebook Reels、TikTok 或 Instagram Reels；默认只预览不提交，点击发布后未确认会转 post_unknown。",
+  "description": "用已登录的持久 Chrome profile 打开对应平台的上传页，setInputFiles 选择本地视频、填写文案，然后按 dryRun 决定是否点击发布。dryRun 默认 true：填完并校验发布按钮可用后截图到 artifactDir，不提交；只有显式 dryRun=false 才发布。点击发布后 30 秒内必须拿到帖子 URL 或成功提示，否则抛 post_unknown（绝不再报 post_failed，避免服务端重试造成重复发布）；登录墙/检查点抛 need_human。三个平台的选择器都是 best-effort，集中放在 src/platforms/<id>.mjs，平台改版时只改对应文件。accountRef 按平台取默认值：facebook_reels=facebook-main、tiktok=tiktok-main、instagram_reels=instagram-main；传入另一个平台的默认 profile 会被拒绝，需要时可用自定义 ref。每个 profile 都要先人工登录一次。TikTok 的默认可见性通常是「仅自己」，本 skill 不擅自修改隐私设置。coverPath 在 v0.1.0 只做校验与记录，不自动操作封面裁剪弹窗。除契约内置错误码外还使用：invalid_params（平台/路径/文案/账号校验失败）、url_not_allowed（sourceUrl 非 https 或带凭据）、post_failed（点击发布之前的可重试失败，例如找不到上传框或文案没写进去）、post_unknown（已点击发布但无法确认结果，必须人工核对）、need_human（未登录、检查点或验证码）。",
+  "icon": "icon.svg",
+  "category": "publish",
+  "tags": [
+    "视频",
+    "发布",
+    "Facebook Reels",
+    "TikTok",
+    "Instagram Reels",
+    "有副作用"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://www.facebook.com/reels/create/",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": true,
+  "accountRef": "facebook-main",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 300000,
+    "maxMs": 900000
+  },
+  "params": [
+    {
+      "name": "platform",
+      "type": "enum(facebook_reels,tiktok,instagram_reels)",
+      "required": true,
+      "description": "目标平台：facebook_reels / tiktok / instagram_reels"
+    },
+    {
+      "name": "videoPath",
+      "type": "string",
+      "required": true,
+      "description": "本地视频绝对路径（mp4/mov/m4v/webm），最大 4GB；通常用 video.promo 的 path 输出"
+    },
+    {
+      "name": "caption",
+      "type": "string",
+      "required": false,
+      "description": "文案/说明，最多 2200 字符（三个平台一致）；TikTok 会先清空文件名预填"
+    },
+    {
+      "name": "coverPath",
+      "type": "string",
+      "required": false,
+      "description": "可选封面图绝对路径（jpg/jpeg/png/webp）；v0.1.0 只记录不自动应用"
+    },
+    {
+      "name": "accountRef",
+      "type": "string",
+      "required": false,
+      "description": "持久 profile 名；默认按平台：facebook_reels=facebook-main、tiktok=tiktok-main、instagram_reels=instagram-main。传入其它平台的默认 profile 会被拒绝"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "默认 true，只预览并截图；显式 false 才点击发布"
+    },
+    {
+      "name": "sourceUrl",
+      "type": "string(uri)",
+      "required": false,
+      "description": "源站车辆详情页地址（仅记录，用于回溯发布来源）"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 300000,
+      "description": "执行预算，默认 300000，范围 60000–900000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "platform",
+      "type": "string",
+      "description": "实际发布的平台"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "description": "本次是否只预览"
+    },
+    {
+      "name": "status",
+      "type": "string",
+      "description": "dry_run / published"
+    },
+    {
+      "name": "videoPath",
+      "type": "string",
+      "description": "上传的本地视频路径"
+    },
+    {
+      "name": "captionLength",
+      "type": "integer",
+      "description": "文案字符数（按 code point）"
+    },
+    {
+      "name": "previewPath",
+      "type": "string",
+      "description": "dryRun 时的预览截图绝对路径（每次运行文件名唯一）"
+    },
+    {
+      "name": "coverPath",
+      "type": "string",
+      "description": "本次传入并校验过的封面图路径；v0.1.0 不自动应用"
+    },
+    {
+      "name": "postUrl",
+      "type": "string(uri)",
+      "description": "确认到的帖子地址；只有 toast 确认时可能没有"
+    },
+    {
+      "name": "verifiedBy",
+      "type": "string",
+      "description": "确认方式：url / link / toast"
+    }
+  ],
+  "permissions": [
+    "network:facebook.com",
+    "network:tiktok.com",
+    "network:instagram.com",
+    "disk:artifact",
+    "account:facebook-main",
+    "account:tiktok-main",
+    "account:instagram-main"
+  ],
+  "sites": [
+    "facebook.com",
+    "tiktok.com",
+    "instagram.com"
+  ],
+  "install": {
+    "source": "market",
+    "verified": false,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  }
+}

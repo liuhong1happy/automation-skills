@@ -1,0 +1,1236 @@
+// skill: africar.listing_publish@0.1.0
+//
+// 用已登录的持久 Chrome profile，在 AfriCar Group 的国家站发布一条车源：
+//   CarGambia / CarLiberia / AngolaCar / CarIsowo / CarMunu
+//   入口：/<lang>/ads/new（/<lang>/sales/new 会跳到这里），两步表单：
+//     第 1 步 radio/燃料/里程/描述/价格/照片 + 品牌→车型→车身三级联动；
+//     第 2 步 姓名/邮箱/城市/电话（intl-tel-input）。
+//   提交：POST /<lang>/vehicle_listings → /<lang>/congratulation?id=<id>，
+//         公开页 /<lang>/vehicle_listings/<id>（实测提交即公开）。
+//
+// 关键约束（来自 ops/promotion/channels/africar-group-sites.md 与 cg-*.mjs 实测）：
+//   - dryRun 默认 true：全部字段填完、进入第 2 步、截图，但绝不点提交。
+//   - 不自动登录：先在 /dashboard 看 sign_out 链接，不在登录态就抛 account_not_logged_in。
+//     （游客也能打开 /ads/new，所以「跳登录页」不能作为登录判断。）
+//   - 级联下拉必须最后填：先填所有不参与级联的字段，再 品牌 → 等车型 → 车型 → 车身，
+//     并每轮复查三个 select 是否被重渲染清空（历史上的 Next.js 提交阻塞点）。
+//   - 燃料/颜色/车身/驱动/车况/变速箱一律按标签文字匹配，绝不按 id 顺序；
+//     车型名可能用 en dash（CR–V），比较时归一。
+//   - 照片用 Dropzone 的动态隐藏 input（input.dz-hidden-input），单张 ≤5MB。
+//   - 价格只收该站本币，不换算；填完读回 #price-input，被 autoNumeric 截断即 invalid_params。
+//   - 电话填 intl-tel-input 后读回，显示值与原号不一致（国码重复）即 invalid_params。
+//   - Cloudflare/Turnstile 最多等 15s 自动过 + 点一次；仍被拦抛 need_human（不绕过）。
+//   - 点提交之后任何不确定都是 post_unknown（服务端 park，人工核对），绝不报 post_failed。
+//   - 账号/login wall 抛 need_human；表单始终不出现且有维护/限流提示抛 rate_limited。
+//
+// 错误码：invalid_params / url_not_allowed / account_not_logged_in /
+//         browser_launch_failed / page_load_timeout / artifact_write_failed /
+//         rate_limited（表单没出现且命中限流/维护提示，本次确定未提交）/
+//         post_failed（点击提交之前的失败，可安全重试）/
+//         post_unknown（已点击提交但拿不到确认，必须人工核对）/
+//         need_human（登录墙、Cloudflare/Turnstile 超过等待时间）。
+
+import fs from 'node:fs/promises';
+import path from 'node:path';
+
+import {
+  IMAGE_MAX_BYTES,
+  InputError,
+  buildResult,
+  checkRenderedPhone,
+  classifySubmitOutcome,
+  matchLoginWallNotice,
+  matchRateLimitNotice,
+  modelNameMatches,
+  normalizeParams,
+  optionAliases,
+  parseCongratulationUrl,
+  parseDisplayedPrice,
+  parseListingUrl,
+} from './lib.mjs';
+import { buildSiteUrls, SIGN_OUT_HREF_PATTERN } from './sites.mjs';
+
+export const id = 'africar.listing_publish';
+export const version = '0.1.0';
+
+const NAV_TIMEOUT_MAX = 45000;
+const FORM_WAIT_MS = 25000;
+const STEP2_WAIT_MS = 20000;
+const UPLOAD_WAIT_MS = 45000;
+const SELECT_READY_MS = 15000;
+const CONFIRM_WAIT_MS = 45000;
+const SUBMIT_RESPONSE_TIMEOUT_MS = 60000;
+const CF_GRACE_MS = 15000;
+const CF_CLICK_WAIT_MS = 12000;
+const CASCADE_ROUNDS = 4;
+const LINKED_SELECTS = Object.freeze([
+  'listing[brand_id]',
+  'listing[model_id]',
+  'listing[body_id]',
+]);
+const PLAIN_SELECTS = Object.freeze(['listing[year]', 'listing[color_id]']);
+const ALL_SELECTS = Object.freeze([...LINKED_SELECTS, ...PLAIN_SELECTS, 'listing[city_id]']);
+const IMAGE_TOTAL_BYTES = 4 * IMAGE_MAX_BYTES + 8 * 1024 * 1024;
+
+// 我们源站（export / 后端静态化）在用的图片主机。远端 imageUrls 先过
+// assertPublicHttpUrl，再把这些主机与已校验 URL 的主机合并成下载白名单。
+const KNOWN_SOURCE_IMAGE_HOSTS = Object.freeze([
+  'china-usedcar.com',
+  'www.china-usedcar.com',
+  'static.aispeak.com.cn',
+  'assets-dfc.souche.com',
+  'pic.chaboshi.cn',
+]);
+
+const CHALLENGE_RE =
+  /just a moment|checking your browser|verify you are human|vérification|verificação|安全验证|请稍候/i;
+const CHALLENGE_FRAME_RE = /challenges\.cloudflare\.com|turnstile/i;
+
+// ---------------------------------------------------------------------------
+// 小工具
+// ---------------------------------------------------------------------------
+
+function isAbort(error, sdk) {
+  return (typeof sdk.AbortError === 'function' && error instanceof sdk.AbortError)
+    || error?.name === 'AbortError';
+}
+
+function toSkillError(error, sdk, { submitted = false, fallback = 'post_failed' } = {}) {
+  if (error instanceof InputError) return new sdk.SkillError(error.code, error.message);
+  if (error?.name === 'SkillError') return error;
+  if (isAbort(error, sdk)) return error;
+  if (submitted) {
+    return new sdk.SkillError(
+      'post_unknown',
+      `已点击提交但确认过程出错：${error?.message ?? error}；`
+        + '请人工核对站点广告，禁止自动重试以免重复发布',
+    );
+  }
+  return new sdk.SkillError(fallback, error?.message ?? String(error));
+}
+
+function log(ctx, level, message) {
+  try {
+    ctx.log(level, message);
+  } catch {
+    // 日志失败不影响主流程。
+  }
+}
+
+function progress(ctx, pct, note) {
+  try {
+    ctx.progress(pct, note);
+  } catch {
+    // 进度上报失败不影响主流程。
+  }
+}
+
+async function sleep(ctx, ms) {
+  await ctx.sdk.abortable(ctx.sdk.sleep(ms), ctx.signal);
+}
+
+function remainingMs(deadline, cap = NAV_TIMEOUT_MAX) {
+  return Math.max(1000, Math.min(deadline - Date.now(), cap));
+}
+
+function checkDeadline(deadline, sdk) {
+  if (Date.now() >= deadline) {
+    throw new sdk.SkillError('post_failed', 'run timed out before submit; nothing was posted');
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 页面内探针（纯 DOM，不依赖按钮文案）
+// ---------------------------------------------------------------------------
+
+/** 读出表单/第 2 步的关键状态。names 是 select 的 name 列表。 */
+function readStateInPage(names) {
+  const clean = (el) => (el?.innerText || el?.textContent || '').replace(/\s+/g, ' ').trim();
+  const selectState = (name) => {
+    const select = document.querySelector(`select[name="${name}"]`);
+    if (!select) return null;
+    return {
+      value: select.value,
+      text: clean(select.selectedOptions?.[0]),
+      disabled: Boolean(select.disabled),
+      optionCount: select.options.length,
+      sample: [...select.options].filter((option) => option.value)
+        .slice(0, 20).map((option) => clean(option)),
+    };
+  };
+  const checkedByPrefix = (prefix) => {
+    const input = [...document.querySelectorAll(`input[id^="${prefix}"]`)]
+      .find((item) => item.checked);
+    if (!input) return null;
+    return {
+      id: input.id,
+      label: clean(document.querySelector(`label[for="${input.id}"]`)) || input.value || null,
+    };
+  };
+  const fuel = [...document.querySelectorAll('input[name="listing[fuel_id]"]')]
+    .find((item) => item.checked);
+  const priceInput = document.querySelector('#price-input');
+  const phoneInput = document.querySelector('input[name="listing[phone_numbers_attributes][0][phone]"]');
+  return {
+    url: location.href,
+    title: document.title,
+    hasForm: Boolean(document.querySelector('#listing-form-with-dropzone')),
+    step2: Boolean(document.querySelector('#nav-contact.active'))
+      || Boolean(phoneInput && phoneInput.getClientRects().length > 0),
+    selects: Object.fromEntries(names.map((name) => [name, selectState(name)])),
+    fuel: fuel
+      ? clean(document.querySelector(`label[for="${fuel.id}"]`)) || fuel.value || null
+      : null,
+    condition: checkedByPrefix('listing_condition_'),
+    gear: checkedByPrefix('listing_gear_type_'),
+    wheel: checkedByPrefix('listing_wheel_'),
+    price: priceInput?.value ?? null,
+    descriptionLength: document.querySelector('textarea[name="listing[description]"]')?.value?.length ?? 0,
+    previews: document.querySelectorAll('.dropzone-previews .dz-preview').length,
+    errors: [...document.querySelectorAll(
+      '.customErrorText, .parsley-errors-list li, .alert, .flash, .notice',
+    )].map((el) => clean(el)).filter(Boolean).slice(0, 10),
+    bodyText: (document.body?.innerText || '').slice(0, 4000),
+  };
+}
+
+async function readState(page, ctx) {
+  return ctx.sdk.abortable(page.evaluate(readStateInPage, [...ALL_SELECTS]), ctx.signal);
+}
+
+/** 导航中的 Execution context destroyed 很常见；读状态失败就当「还没到位」。 */
+async function readStateSafe(page, ctx) {
+  try {
+    return await readState(page, ctx);
+  } catch (error) {
+    if (isAbort(error, ctx.sdk)) throw error;
+    return null;
+  }
+}
+
+/**
+ * 选单选框：优先用实测 id，找不到再按 label / value 的文字匹配。
+ * payload: { ids, aliases }
+ */
+function setRadioInPage({ ids, aliases }) {
+  const norm = (value) => String(value || '')
+    .replace(/[‐-―−]/g, '-')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+  const wanted = (aliases || []).map(norm).filter(Boolean);
+  const fire = (element) => {
+    if (window.jQuery) {
+      window.jQuery(element).prop('checked', true).trigger('change');
+    }
+    element.checked = true;
+    element.dispatchEvent(new Event('change', { bubbles: true }));
+    element.dispatchEvent(new Event('input', { bubbles: true }));
+    return element.checked;
+  };
+  for (const elementId of ids || []) {
+    const element = document.getElementById(elementId);
+    if (!element) continue;
+    fire(element);
+    return { ok: element.checked, by: 'id', id: elementId };
+  }
+  const radios = [...document.querySelectorAll('input[type="radio"]')];
+  const labelText = (element) => norm(
+    element.id ? (document.querySelector(`label[for="${element.id}"]`)?.innerText || '') : '',
+  );
+  const valueText = (element) => norm(element.value || '');
+  let hit = radios.find(
+    (element) => wanted.includes(labelText(element)) || wanted.includes(valueText(element)),
+  );
+  if (!hit) {
+    hit = radios.find((element) => {
+      const text = `${labelText(element)} ${valueText(element)}`;
+      return wanted.some((alias) => text.includes(alias));
+    });
+  }
+  if (!hit) return { ok: false, by: 'none' };
+  fire(hit);
+  return { ok: hit.checked, by: 'label', id: hit.id, label: labelText(hit) };
+}
+
+/** 在某个 name 的 <select> 里按别名选一项（规范化全等 → 去标点 → 词边界包含）。 */
+function chooseSelectInPage({ name, aliases, contains }) {
+  const norm = (value) => String(value || '')
+    .replace(/[‐-―−]/g, '-')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+  const strip = (value) => norm(value).replace(/[^a-z0-9]+/g, '');
+  const escapeRe = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const select = document.querySelector(`select[name="${name}"]`);
+  if (!select) return { ok: false, reason: 'missing' };
+  if (select.disabled) return { ok: false, reason: 'disabled' };
+  const options = [...select.options].filter((option) => option.value);
+  const wanted = (aliases || []).map(norm).filter(Boolean);
+  if (wanted.length === 0) return { ok: false, reason: 'no_aliases' };
+
+  let hit = options.find((option) => wanted.includes(norm(option.text)));
+  if (!hit) {
+    const strippedWanted = wanted.map(strip).filter(Boolean);
+    hit = options.find((option) => strippedWanted.includes(strip(option.text)));
+  }
+  if (!hit && contains) {
+    hit = options.find((option) => wanted.some(
+      (alias) => new RegExp(`(^|[^a-z0-9])${escapeRe(alias)}([^a-z0-9]|$)`).test(norm(option.text)),
+    ));
+  }
+  if (!hit) {
+    return {
+      ok: false,
+      reason: 'nooption',
+      sample: [...select.options].map((option) => norm(option.text)).filter(Boolean).slice(0, 20),
+    };
+  }
+
+  if (window.jQuery) {
+    window.jQuery(select).val(hit.value).trigger('change');
+    window.jQuery(select).trigger('chosen:updated');
+  }
+  select.value = hit.value;
+  select.dispatchEvent(new Event('change', { bubbles: true }));
+  return {
+    ok: select.value === hit.value,
+    value: hit.value,
+    text: norm(hit.text),
+    sample: [],
+  };
+}
+
+function readQuantityInPage() {
+  return document.querySelectorAll('.dropzone-previews .dz-preview').length;
+}
+
+/** intl-tel-input 回显 + 原生校验状态。 */
+function readPhoneInPage() {
+  const input = document.querySelector('input[name="listing[phone_numbers_attributes][0][phone]"]');
+  const iti = input?.closest('.iti');
+  return {
+    found: Boolean(input),
+    value: input?.value ?? '',
+    valid: input ? input.checkValidity() : false,
+    message: input?.validationMessage ?? '',
+    iso: iti?.querySelector('.iti__selected-flag')?.getAttribute('data-country-code') ?? null,
+    country: iti?.querySelector('.iti__selected-flag')?.getAttribute('title') ?? null,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 浏览器步骤
+// ---------------------------------------------------------------------------
+
+async function settleChallenge(page, ctx, deadline) {
+  const started = Date.now();
+  let clicked = false;
+  for (;;) {
+    let title = '';
+    let body = '';
+    try {
+      title = await ctx.sdk.abortable(page.title(), ctx.signal);
+      body = await ctx.sdk.abortable(
+        page.evaluate(() => (document.body?.innerText || '').slice(0, 400)),
+        ctx.signal,
+      );
+    } catch (error) {
+      if (isAbort(error, ctx.sdk)) throw error;
+      if (Date.now() >= deadline) {
+        throw new ctx.sdk.SkillError('need_human', '页面持续导航，Cloudflare 验证状态无法确认');
+      }
+      // 导航中的 Execution context destroyed：继续等。
+      await sleep(ctx, 500);
+      continue;
+    }
+    const challenged = CHALLENGE_RE.test(title) || CHALLENGE_RE.test(body);
+    if (!challenged) return;
+
+    const elapsed = Date.now() - started;
+    if (!clicked && elapsed >= CF_GRACE_MS) {
+      clicked = true;
+      log(ctx, 'info', 'Cloudflare/Turnstile still challenging, trying one click');
+      try {
+        const frames = page.frames().filter((frame) => CHALLENGE_FRAME_RE.test(frame.url()));
+        for (const frame of frames) {
+          const box = await frame.locator('body').boundingBox().catch(() => null);
+          if (box) {
+            await ctx.sdk.abortable(
+              page.mouse.click(box.x + box.width / 2, box.y + box.height / 2),
+              ctx.signal,
+            ).catch(() => {});
+          }
+        }
+        if (frames.length === 0) {
+          await ctx.sdk.abortable(page.mouse.click(640, 400), ctx.signal).catch(() => {});
+        }
+      } catch (error) {
+        if (isAbort(error, ctx.sdk)) throw error;
+        log(ctx, 'warn', `Turnstile click failed: ${error?.message ?? error}`);
+      }
+    }
+
+    if (clicked && elapsed >= CF_GRACE_MS + CF_CLICK_WAIT_MS) {
+      throw new ctx.sdk.SkillError(
+        'need_human',
+        'Cloudflare/Turnstile 验证超过等待时间；请在有头 Chrome 里手动完成验证后重跑'
+          + '（skill 不会绕过验证）',
+      );
+    }
+    if (Date.now() >= deadline) {
+      throw new ctx.sdk.SkillError('need_human', 'Cloudflare/Turnstile 验证未通过（执行预算耗尽）');
+    }
+    await sleep(ctx, 1000);
+  }
+}
+
+async function goto(page, url, ctx, deadline) {
+  try {
+    await ctx.sdk.abortable(
+      page.goto(url, { waitUntil: 'domcontentloaded', timeout: remainingMs(deadline) }),
+      ctx.signal,
+    );
+  } catch (error) {
+    if (isAbort(error, ctx.sdk)) throw error;
+    throw new ctx.sdk.SkillError(
+      'page_load_timeout',
+      `failed to open ${url}: ${error?.message ?? error}`,
+    );
+  }
+  await settleChallenge(page, ctx, deadline);
+}
+
+/** 登录态只看 /dashboard 的 sign_out 链接：游客也能打开 /ads/new。 */
+async function assertLoggedIn(page, { config, urls, accountRef, ctx, deadline }) {
+  await goto(page, urls.dashboard, ctx, deadline);
+
+  // dashboard 是服务端渲染，但偶有慢响应；给 10s 让 sign_out 链接出现。
+  const end = Math.min(deadline, Date.now() + 10000);
+  let state = null;
+  for (;;) {
+    state = await ctx.sdk.abortable(
+      page.evaluate((patternSource) => {
+        const pattern = new RegExp(patternSource, 'i');
+        const hrefs = [...document.querySelectorAll('a[href]')]
+          .map((anchor) => anchor.getAttribute('href') || '');
+        return {
+          url: location.href,
+          signOut: hrefs.some((href) => pattern.test(href)),
+          loginForm: Boolean(document.querySelector('input[name="user[password]"]')),
+        };
+      }, SIGN_OUT_HREF_PATTERN.source),
+      ctx.signal,
+    );
+    if (state.signOut || state.loginForm || Date.now() >= end) break;
+    await sleep(ctx, 700);
+  }
+
+  if (!state.signOut || state.loginForm) {
+    throw new ctx.sdk.SkillError(
+      'account_not_logged_in',
+      `profile ${accountRef} 未登录 ${config.site}（打开 /dashboard 没看到退出链接，当前 ${state.url}）；`
+        + '请在该站点自己的持久 profile 里人工登录一次，skill 不会代登录或提交游客广告',
+    );
+  }
+}
+
+async function openForm(page, { config, urls, ctx, deadline }) {
+  await goto(page, urls.form, ctx, deadline);
+  const end = Math.min(deadline, Date.now() + FORM_WAIT_MS);
+  let state = await readStateSafe(page, ctx);
+  while (Date.now() < end && !state?.hasForm) {
+    if (state) {
+      const notice = matchRateLimitNotice(state.bodyText);
+      if (notice) {
+        throw new ctx.sdk.SkillError(
+          'rate_limited',
+          `${config.site} 暂时不能发布（${notice}）；本次未提交，可稍后重试`,
+        );
+      }
+      if (/\/users\/sign_in/.test(state.url)) {
+        throw new ctx.sdk.SkillError(
+          'account_not_logged_in',
+          `${config.site} 的表单页跳到了登录页；登录态已失效，本次未提交`,
+        );
+      }
+    }
+    await sleep(ctx, 700);
+    state = await readStateSafe(page, ctx);
+  }
+  if (!state?.hasForm) {
+    if (!state) {
+      throw new ctx.sdk.SkillError(
+        'post_failed',
+        `${config.site} 的发布表单没有渲染出来（页面持续导航或执行上下文被销毁）`,
+      );
+    }
+    const notice = matchRateLimitNotice(state.bodyText);
+    if (notice) {
+      throw new ctx.sdk.SkillError(
+        'rate_limited',
+        `${config.site} 暂时不能发布（${notice}）；本次未提交，可稍后重试`,
+      );
+    }
+    throw new ctx.sdk.SkillError(
+      'post_failed',
+      `${config.site} 的发布表单（#listing-form-with-dropzone）没有出现；`
+        + `当前页面 ${state.url} / ${state.title}`,
+    );
+  }
+  return state;
+}
+
+async function setRadio(page, { ids, aliases, label }, ctx) {
+  const result = await ctx.sdk.abortable(
+    page.evaluate(setRadioInPage, { ids, aliases }),
+    ctx.signal,
+  );
+  if (!result.ok) {
+    throw new ctx.sdk.SkillError('post_failed', `找不到可选的 ${label} 单选项`);
+  }
+  log(ctx, 'info', `${label} selected: ${result.id ?? result.label ?? result.by}`);
+  return result;
+}
+
+async function setSelect(page, { name, aliases, label, contains = true }, ctx) {
+  const result = await ctx.sdk.abortable(
+    page.evaluate(chooseSelectInPage, { name, aliases, contains }),
+    ctx.signal,
+  );
+  if (!result.ok) {
+    const sample = Array.isArray(result.sample) && result.sample.length > 0
+      ? `；可选项：${result.sample.join(' | ')}`
+      : '';
+    throw new ctx.sdk.SkillError(
+      'post_failed',
+      `选不到 ${label}（${name}，${result.reason}）${sample}`,
+    );
+  }
+  log(ctx, 'info', `${label} selected: ${result.text}`);
+  return result;
+}
+
+async function waitSelectReady(page, name, ctx, timeoutMs = SELECT_READY_MS) {
+  const end = Date.now() + timeoutMs;
+  let last = null;
+  while (Date.now() < end) {
+    last = await ctx.sdk.abortable(
+      page.evaluate((selectName) => {
+        const select = document.querySelector(`select[name="${selectName}"]`);
+        return select ? { disabled: select.disabled, count: select.options.length } : null;
+      }, name),
+      ctx.signal,
+    );
+    if (last && !last.disabled && last.count > 1) return true;
+    await sleep(ctx, 600);
+  }
+  return false;
+}
+
+async function fillPrice(page, price, ctx) {
+  const input = page.locator('#price-input').first();
+  if ((await input.count()) === 0) {
+    throw new ctx.sdk.SkillError('post_failed', 'price field (#price-input) not found');
+  }
+  await ctx.sdk.abortable(input.click({ clickCount: 3, timeout: 15000 }), ctx.signal);
+  await ctx.sdk.abortable(page.keyboard.type(String(price), { delay: 30 }), ctx.signal);
+  await ctx.sdk.abortable(
+    page.locator('textarea[name="listing[description]"]').first().click({ timeout: 5000 }),
+    ctx.signal,
+  ).catch(() => {});
+  await sleep(ctx, 900);
+
+  const rendered = await ctx.sdk.abortable(input.inputValue(), ctx.signal);
+  const shownAmount = parseDisplayedPrice(rendered);
+  if (shownAmount !== price) {
+    throw new ctx.sdk.SkillError(
+      'invalid_params',
+      `price ${price} 被站点改写/截断成 "${rendered}"；`
+        + '请确认是本币整数且在站点允许区间内（skill 不会换算货币）',
+    );
+  }
+  log(ctx, 'info', `price entered: ${rendered}`);
+}
+
+async function attachPhotos(page, files, ctx) {
+  const input = page.locator('input.dz-hidden-input').first();
+  if ((await input.count()) === 0) {
+    throw new ctx.sdk.SkillError(
+      'post_failed',
+      '照片上传控件 input.dz-hidden-input 不存在（Dropzone 未初始化）',
+    );
+  }
+  await ctx.sdk.abortable(
+    input.setInputFiles(files, { timeout: UPLOAD_WAIT_MS }),
+    ctx.signal,
+  );
+
+  const end = Date.now() + UPLOAD_WAIT_MS;
+  let count = 0;
+  while (Date.now() < end) {
+    count = await ctx.sdk.abortable(page.evaluate(readQuantityInPage), ctx.signal);
+    if (count >= files.length) break;
+    await sleep(ctx, 1000);
+  }
+  if (count === 0) {
+    throw new ctx.sdk.SkillError(
+      'post_failed',
+      '照片上传后没有任何预览（.dz-preview）；可能超过 5 MB 或被站点拒绝',
+    );
+  }
+  if (count < files.length) {
+    log(ctx, 'warn', `only ${count}/${files.length} photo previews appeared`);
+  }
+  log(ctx, 'info', `photos attached: ${count}`);
+  return count;
+}
+
+/** 当前下拉的选中项是否已经是目标（车型名允许 en dash 差异）。 */
+function selectionMatches(target, selectState) {
+  if (!selectState?.value) return false;
+  const text = selectState.text ?? '';
+  if (target.name === LINKED_SELECTS[2]) {
+    const haystack = text.toLowerCase();
+    return target.aliases.some((alias) => haystack.includes(alias.toLowerCase()));
+  }
+  return modelNameMatches(text, target.aliases[0]);
+}
+
+async function fillCascading(page, normalized, ctx) {
+  const targets = [
+    { name: LINKED_SELECTS[0], aliases: [normalized.make], label: 'brand', contains: false },
+    { name: LINKED_SELECTS[1], aliases: [normalized.model], label: 'model', contains: false },
+    { name: LINKED_SELECTS[2], aliases: normalized.bodyAliases, label: 'body', contains: true },
+  ];
+
+  for (let round = 0; round < CASCADE_ROUNDS; round += 1) {
+    for (const target of targets) {
+      const state = await readStateSafe(page, ctx);
+      // 重渲染可能清空、也可能留下旧值：只有文案对得上才跳过。
+      if (state && selectionMatches(target, state.selects?.[target.name])) continue;
+      if (!(await waitSelectReady(page, target.name, ctx))) {
+        throw new ctx.sdk.SkillError(
+          'post_failed',
+          `${target.label} 下拉（${target.name}）在 ${SELECT_READY_MS}ms 内没有加载出选项`,
+        );
+      }
+      await setSelect(page, { ...target }, ctx);
+      await sleep(ctx, 1800);
+    }
+
+    const state = await readStateSafe(page, ctx);
+    if (state && targets.every((target) => selectionMatches(target, state.selects?.[target.name]))) {
+      return state;
+    }
+    log(ctx, 'warn', `cascade round ${round + 1}: linked selects were reset, re-applying`);
+    await sleep(ctx, 1000);
+  }
+
+  const state = await readStateSafe(page, ctx);
+  throw new ctx.sdk.SkillError(
+    'post_failed',
+    `品牌/车型/车身三个级联下拉在 ${CASCADE_ROUNDS} 轮后仍不完整（表单重渲染会清空它们）：`
+      + JSON.stringify({
+        brand: state?.selects?.[LINKED_SELECTS[0]] ?? null,
+        model: state?.selects?.[LINKED_SELECTS[1]] ?? null,
+        body: state?.selects?.[LINKED_SELECTS[2]] ?? null,
+      }),
+  );
+}
+
+async function fillStepOne(page, normalized, ctx) {
+  // 1. 不参与级联的单选框。
+  await setRadio(page, { ids: ['listing_car_type_car'], aliases: ['car'], label: 'car type' }, ctx);
+  await setRadio(page, {
+    ids: normalized.condition === 'import'
+      ? ['listing_condition_import_listing']
+      : normalized.condition === 'used'
+        ? ['listing_condition_used_listing']
+        : ['listing_condition_new_listing'],
+    aliases: normalized.condition === 'import'
+      ? ['import', 'importation', 'importado']
+      : normalized.condition === 'used'
+        ? ['used', 'occasion', 'usado']
+        : ['new', 'neuf', 'novo'],
+    label: 'condition',
+  }, ctx);
+  await setRadio(page, {
+    ids: normalized.transmission === 'automatic'
+      ? ['listing_gear_type_automatic']
+      : ['listing_gear_type_manual'],
+    aliases: optionAliases('transmission', normalized.transmission),
+    label: 'transmission',
+  }, ctx);
+  await setRadio(page, {
+    ids: normalized.drive === 'left' ? ['listing_wheel_left'] : ['listing_wheel_right'],
+    aliases: optionAliases('drive', normalized.drive),
+    label: 'drive',
+  }, ctx);
+
+  // 2. 燃料必须按标签选（fuel_id_2 在 Liberia/Angola/Isowo 是 Diesel）。
+  const fuelResult = await setRadio(page, {
+    ids: [],
+    aliases: optionAliases('fuel', normalized.fuel),
+    label: 'fuel',
+  }, ctx);
+  log(ctx, 'info', `fuel selected: ${fuelResult.label ?? fuelResult.id ?? normalized.fuel}`);
+
+  // 3. 自由文本。
+  await ctx.sdk.abortable(
+    page.locator('input[name="listing[mileage]"]').first().fill(String(normalized.mileageKm), { timeout: 15000 }),
+    ctx.signal,
+  );
+  await ctx.sdk.abortable(
+    page.locator('textarea[name="listing[description]"]').first().fill(normalized.description, { timeout: 20000 }),
+    ctx.signal,
+  );
+
+  // 可选标题：站点多半自动生成，有可写输入框就填。
+  const titleInput = page.locator('input[name="listing[title]"], input[name*="title" i]').first();
+  if ((await titleInput.count()) > 0) {
+    await ctx.sdk.abortable(titleInput.fill(normalized.title, { timeout: 5000 }), ctx.signal)
+      .catch(() => log(ctx, 'info', 'title input exists but is not writable; site will generate it'));
+  }
+
+  // 4. 价格（autoNumeric，必须逐字输入并读回）。
+  await fillPrice(page, normalized.price, ctx);
+}
+
+/**
+ * 照片之后才填的普通下拉：照片上传与级联加载都会触发 Next 重渲染，
+ * 先填这些字段会被清空。顺序与 cg-fill8.mjs 一致。
+ */
+async function fillPlainSelects(page, normalized, ctx) {
+  await setSelect(page, {
+    name: 'listing[year]',
+    aliases: [String(normalized.year)],
+    label: 'year',
+    contains: false,
+  }, ctx);
+  await setSelect(page, {
+    name: 'listing[color_id]',
+    aliases: normalized.colorAliases,
+    label: 'color',
+  }, ctx);
+  if (normalized.drivetrain) {
+    await setSelect(page, {
+      name: 'listing[drive_wheel_configuration]',
+      aliases: optionAliases('drivetrain', normalized.drivetrain),
+      label: 'drivetrain',
+    }, ctx);
+  }
+}
+
+async function fillStepTwo(page, normalized, ctx) {
+  const contact = await ctx.sdk.abortable(
+    page.evaluate(() => ({
+      hasName: Boolean(document.querySelector('input[name="listing[name]"]')),
+      hasEmail: Boolean(document.querySelector('input[name="listing[email]"]')),
+      name: document.querySelector('input[name="listing[name]"]')?.value ?? '',
+      email: document.querySelector('input[name="listing[email]"]')?.value ?? '',
+    })),
+    ctx.signal,
+  );
+
+  if (contact.hasName && contact.name.trim() === '') {
+    await ctx.sdk.abortable(
+      page.locator('input[name="listing[name]"]').first().fill(normalized.contactName, { timeout: 10000 }),
+      ctx.signal,
+    );
+  }
+  if (contact.hasEmail && contact.email.trim() === '') {
+    if (!normalized.contactEmail) {
+      throw new ctx.sdk.SkillError(
+        'post_failed',
+        '第 2 步邮箱为空，且未提供 contactEmail；'
+          + '请传登录该站点账号的邮箱（站点不会预填时使用）',
+      );
+    }
+    await ctx.sdk.abortable(
+      page.locator('input[name="listing[email]"]').first().fill(normalized.contactEmail, { timeout: 10000 }),
+      ctx.signal,
+    );
+  }
+
+  await setSelect(page, {
+    name: 'listing[city_id]',
+    aliases: [normalized.city],
+    label: 'city',
+    contains: true,
+  }, ctx);
+
+  const phoneInput = page.locator(
+    'input[name="listing[phone_numbers_attributes][0][phone]"]',
+  ).first();
+  if ((await phoneInput.count()) === 0) {
+    throw new ctx.sdk.SkillError('post_failed', 'phone field not found on step 2');
+  }
+  await ctx.sdk.abortable(phoneInput.click({ timeout: 15000 }), ctx.signal);
+  await ctx.sdk.abortable(phoneInput.click({ clickCount: 3, timeout: 5000 }), ctx.signal).catch(() => {});
+  await ctx.sdk.abortable(phoneInput.fill('', { timeout: 5000 }), ctx.signal).catch(() => {});
+  await ctx.sdk.abortable(page.keyboard.type(normalized.phone, { delay: 60 }), ctx.signal);
+  await sleep(ctx, 1800);
+
+  const phone = await ctx.sdk.abortable(page.evaluate(readPhoneInPage), ctx.signal);
+  const check = checkRenderedPhone(normalized.phone, phone.value);
+  if (!check.ok) {
+    const detail = check.reason === 'prefixed'
+      ? `页面在前面多加了国码 ${check.extra}`
+      : check.reason;
+    throw new ctx.sdk.SkillError(
+      'invalid_params',
+      `电话回显不一致（${detail}）：输入 ${normalized.phone}，页面显示 "${phone.value}"；`
+        + '本次未提交，请换一个国际号码或先在站点上确认国家码',
+    );
+  }
+  if (!phone.valid) {
+    throw new ctx.sdk.SkillError(
+      'invalid_params',
+      `电话字段校验未通过（${phone.message || 'invalid'}）；本次未提交`,
+    );
+  }
+  log(ctx, 'info', `phone verified (${phone.iso || '?'}, ${phone.country || '?'})`);
+}
+
+// ---------------------------------------------------------------------------
+// 图片
+// ---------------------------------------------------------------------------
+
+async function prepareImages(normalized, artifactDir, ctx) {
+  const files = [];
+  const safeUrls = [];
+  let skipped = 0;
+
+  for (const item of normalized.imageUrls) {
+    if (item.kind === 'path') {
+      let stat;
+      try {
+        stat = await fs.stat(item.path);
+      } catch {
+        throw new ctx.sdk.SkillError('invalid_params', `本地图片不存在：${item.path}`);
+      }
+      if (!stat.isFile() || stat.size === 0) {
+        skipped += 1;
+        log(ctx, 'warn', `skip empty image: ${item.path}`);
+        continue;
+      }
+      if (stat.size > IMAGE_MAX_BYTES) {
+        skipped += 1;
+        log(ctx, 'warn', `skip image >5MB: ${item.path}（${stat.size} bytes）`);
+        continue;
+      }
+      files.push(item.path);
+      continue;
+    }
+
+    try {
+      await ctx.sdk.abortable(ctx.sdk.assertPublicHttpUrl(item.url), ctx.signal);
+      safeUrls.push(item.url);
+    } catch (error) {
+      if (isAbort(error, ctx.sdk)) throw error;
+      skipped += 1;
+      log(ctx, 'warn', `skip image (address rejected): ${item.url}`);
+    }
+  }
+
+  if (safeUrls.length > 0) {
+    const hosts = new Set([
+      ...KNOWN_SOURCE_IMAGE_HOSTS,
+      ...safeUrls.map((raw) => new URL(raw).hostname.toLowerCase()),
+    ]);
+    let downloaded;
+    try {
+      downloaded = await ctx.sdk.downloadImages({
+        urls: safeUrls,
+        artifactDir,
+        maxTotalBytes: IMAGE_TOTAL_BYTES,
+        signal: ctx.signal,
+        allowedImageHosts: hosts,
+        onDownloaded: (entry) => log(ctx, 'info', `downloaded ${entry.name} (${entry.bytes} bytes)`),
+        onSkipped: (reason, url) => log(ctx, 'warn', `image skipped (${reason}): ${url}`),
+      });
+    } catch (error) {
+      if (isAbort(error, ctx.sdk)) throw error;
+      throw new ctx.sdk.SkillError(
+        'artifact_write_failed',
+        `image download failed: ${error?.message ?? error}`,
+      );
+    }
+
+    skipped += downloaded.skipped ?? 0;
+    for (const entry of downloaded.images ?? []) {
+      if (!entry?.name) continue;
+      if (Number(entry.bytes) > IMAGE_MAX_BYTES) {
+        skipped += 1;
+        log(ctx, 'warn', `skip image >5MB (site limit): ${entry.sourceUrl ?? entry.name}`);
+        continue;
+      }
+      files.push(path.join(artifactDir, entry.name));
+    }
+  }
+
+  if (files.length === 0) {
+    throw new ctx.sdk.SkillError(
+      'post_failed',
+      `没有可用图片（${normalized.imageUrls.length} 项全部跳过/下载失败）；`
+        + '站点要求至少 1 张、单张 ≤5MB',
+    );
+  }
+  if (skipped > 0) log(ctx, 'info', `images: ${files.length} usable, ${skipped} skipped`);
+  return files;
+}
+
+/** 提交后回查公开页是否已 200（CarIsowo 需要带 Cloudflare clearance，用页面上下文请求）。 */
+async function isPublicListingReachable(page, config, listingId, ctx) {
+  const urls = buildSiteUrls(config);
+  try {
+    const response = await ctx.sdk.abortable(
+      page.request.get(urls.publicListing(listingId), {
+        maxRedirects: 5,
+        timeout: 15000,
+      }),
+      ctx.signal,
+    );
+    return response.status() === 200;
+  } catch (error) {
+    if (isAbort(error, ctx.sdk)) throw error;
+    log(ctx, 'warn', `public listing check failed: ${error?.message ?? error}`);
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// execute
+// ---------------------------------------------------------------------------
+
+export async function execute({ params, ctx }) {
+  const { sdk, signal } = ctx;
+  let launcher = null;
+  let submitted = false;
+
+  try {
+    let normalized;
+    try {
+      normalized = normalizeParams(params);
+    } catch (error) {
+      throw toSkillError(error, sdk);
+    }
+
+    const { config } = normalized;
+    const urls = buildSiteUrls(config);
+    const artifactDir = normalized.artifactDir;
+    if (!artifactDir) {
+      throw new sdk.SkillError(
+        'artifact_write_failed',
+        'artifactDir is required (runner-injected absolute path)',
+      );
+    }
+    try {
+      await fs.mkdir(artifactDir, { recursive: true });
+    } catch (error) {
+      throw new sdk.SkillError(
+        'artifact_write_failed',
+        `failed to create ${artifactDir}: ${error?.message ?? error}`,
+      );
+    }
+
+    const budget = Number.isFinite(ctx.timeoutMs) && ctx.timeoutMs > 0
+      ? Math.min(normalized.timeoutMs, ctx.timeoutMs)
+      : normalized.timeoutMs;
+    const deadline = Date.now() + budget;
+
+    log(
+      ctx,
+      'info',
+      `${normalized.site} publish start dryRun=${normalized.dryRun} `
+        + `vehicle=${normalized.year} ${normalized.make} ${normalized.model} `
+        + `price=${normalized.price} ${normalized.currency} city=${normalized.city} `
+        + `images=${normalized.imageUrls.length}`,
+    );
+    if (normalized.priceWarning) log(ctx, 'warn', normalized.priceWarning);
+    if (!normalized.cityKnown) {
+      log(ctx, 'warn', `city "${normalized.city}" is not in the known list for ${normalized.site}; will match by label`);
+    }
+
+    progress(ctx, 5, '准备图片');
+    const imageFiles = await prepareImages(normalized, artifactDir, ctx);
+
+    const profileDir = normalized.profileDir ?? sdk.ensureProfileDir(normalized.accountRef);
+
+    progress(ctx, 15, '启动浏览器');
+    let launchPromise = null;
+    launchPromise = sdk.launchChrome({ profileDir, headless: false }).then((late) => {
+      launcher = late;
+      if (signal?.aborted) Promise.resolve(late.close?.()).catch(() => {});
+      return late;
+    });
+    try {
+      launcher = await sdk.abortable(launchPromise, signal);
+    } catch (error) {
+      if (isAbort(error, sdk)) throw error;
+      throw new sdk.SkillError('browser_launch_failed', `failed to launch Chrome: ${error?.message ?? error}`);
+    }
+
+    const page = launcher.page
+      ?? launcher.context?.pages?.()[0]
+      ?? await sdk.abortable(launcher.context.newPage(), signal);
+
+    progress(ctx, 25, '校验登录态');
+    await assertLoggedIn(page, {
+      config,
+      urls,
+      accountRef: normalized.accountRef,
+      ctx,
+      deadline,
+    });
+
+    progress(ctx, 35, '打开发布表单');
+    await openForm(page, { config, urls, ctx, deadline });
+
+    progress(ctx, 45, '填写第 1 步');
+    checkDeadline(deadline, sdk);
+    await fillStepOne(page, normalized, ctx);
+
+    progress(ctx, 58, '上传照片');
+    let attached = 0;
+    if (imageFiles.length > 0) {
+      attached = await attachPhotos(page, imageFiles, ctx);
+    }
+
+    progress(ctx, 62, '填写年份/颜色');
+    await fillPlainSelects(page, normalized, ctx);
+
+    progress(ctx, 66, '补品牌/车型/车身级联');
+    const cascade = await fillCascading(page, normalized, ctx);
+    log(
+      ctx,
+      'info',
+      `cascade ok: ${cascade.selects[LINKED_SELECTS[0]].text} → `
+        + `${cascade.selects[LINKED_SELECTS[1]].text} → ${cascade.selects[LINKED_SELECTS[2]].text}`,
+    );
+
+    // 第 1 步截图（不管 dryRun 都留档，失败时用来定位）。
+    try {
+      await sdk.abortable(
+        page.screenshot({ path: path.join(artifactDir, 'step1.png'), fullPage: true }),
+        signal,
+      );
+    } catch (error) {
+      if (isAbort(error, sdk)) throw error;
+    }
+
+    progress(ctx, 70, '进入第 2 步');
+    checkDeadline(deadline, sdk);
+    const next = page.locator('#listing-next-step').first();
+    if ((await next.count()) === 0) {
+      throw new sdk.SkillError('post_failed', 'next-step button (#listing-next-step) not found');
+    }
+    await sdk.abortable(next.click({ timeout: 20000 }), signal);
+
+    const stepEnd = Math.min(deadline, Date.now() + STEP2_WAIT_MS);
+    let state = await readStateSafe(page, ctx);
+    while (Date.now() < stepEnd && !state?.step2) {
+      if (state) {
+        const notice = matchRateLimitNotice(state.bodyText);
+        if (notice) {
+          throw new sdk.SkillError(
+            'rate_limited',
+            `${config.site} 暂时不能发布（${notice}）；本次未提交，可稍后重试`,
+          );
+        }
+      }
+      await sleep(ctx, 700);
+      state = await readStateSafe(page, ctx);
+    }
+    if (!state?.step2) {
+      const errors = state && state.errors.length > 0
+        ? `；表单错误：${state.errors.join(' | ')}`
+        : '';
+      throw new sdk.SkillError(
+        'post_failed',
+        `点击下一步后没有进入第 2 步（联系方式）${errors}`,
+      );
+    }
+
+    progress(ctx, 78, '填写联系方式');
+    await fillStepTwo(page, normalized, ctx);
+
+    try {
+      await sdk.abortable(
+        page.screenshot({ path: path.join(artifactDir, 'step2.png'), fullPage: true }),
+        signal,
+      );
+    } catch (error) {
+      if (isAbort(error, sdk)) throw error;
+    }
+
+    if (normalized.dryRun) {
+      progress(ctx, 90, 'dry run 预览');
+      const previewPath = path.join(artifactDir, 'preview.png');
+      try {
+        await sdk.abortable(page.screenshot({ path: previewPath, fullPage: true }), signal);
+        log(ctx, 'info', `dry run complete, preview at ${previewPath}`);
+      } catch (error) {
+        if (isAbort(error, sdk)) throw error;
+        log(ctx, 'warn', `preview screenshot failed: ${error?.message ?? error}`);
+      }
+      progress(ctx, 100, 'dry run 完成');
+      return buildResult({
+        site: config.site,
+        dryRun: true,
+        status: 'dry_run',
+        listingUrl: null,
+        listingId: null,
+        title: normalized.title,
+        price: normalized.price,
+        currency: normalized.currency,
+        attachments: attached || imageFiles.length,
+        postedAt: null,
+        sourceUrl: normalized.sourceUrl,
+        previewPath,
+      });
+    }
+
+    checkDeadline(deadline, sdk);
+    progress(ctx, 85, '提交');
+    const submitButton = page.locator('#send-report-button').first();
+    if ((await submitButton.count()) === 0) {
+      throw new sdk.SkillError('post_failed', 'submit button (#send-report-button) not found');
+    }
+
+    const responsePromise = sdk.abortable(
+      page
+        .waitForResponse(
+          (response) => response.request().method() === 'POST'
+            && /\/(?:vehicle_listings|users\/listings)$/.test(new URL(response.url()).pathname),
+          { timeout: Math.min(remainingMs(deadline, SUBMIT_RESPONSE_TIMEOUT_MS), SUBMIT_RESPONSE_TIMEOUT_MS) },
+        )
+        .catch(() => null),
+      signal,
+    );
+    const navigationPromise = sdk.abortable(
+      page
+        .waitForURL(
+          (url) => /\/[a-z]{2}\/(?:congratulation|vehicle_listings\/\d+)/i.test(url.pathname)
+            || /\/(?:users\/sign_in|login)/i.test(url.pathname),
+          { timeout: Math.min(remainingMs(deadline, CONFIRM_WAIT_MS), CONFIRM_WAIT_MS) },
+        )
+        .catch(() => null),
+      signal,
+    );
+
+    await sdk.abortable(submitButton.click({ timeout: 20000 }), signal);
+    submitted = true;
+
+    const response = await responsePromise;
+    let responseBody = '';
+    let responseUrl = '';
+    let guestPath = false;
+    if (response) {
+      responseUrl = response.url();
+      guestPath = /\/users\/listings$/.test(new URL(responseUrl).pathname);
+      responseBody = await response.text().catch(() => '');
+      log(ctx, 'info', `submit response: ${response.status()} ${new URL(responseUrl).pathname}`);
+    } else {
+      log(ctx, 'warn', 'no submit POST response captured');
+    }
+
+    await navigationPromise;
+    await sleep(ctx, 1500);
+
+    progress(ctx, 92, '确认发布结果');
+    const currentState = (await readStateSafe(page, ctx)) ?? { bodyText: '' };
+    const currentUrl = page.url();
+
+    if (/\/users\/sign_in|\/login(?:[/?#]|$)/i.test(currentUrl)) {
+      throw new sdk.SkillError(
+        'need_human',
+        '提交后落到了登录页，登录态可能在提交过程中失效；广告可能已创建，请人工核对',
+      );
+    }
+    const loginNotice = matchLoginWallNotice(currentState.bodyText);
+    if (loginNotice) {
+      throw new sdk.SkillError(
+        'need_human',
+        `提交后页面提示「${loginNotice}」，疑似登录态失效；请人工核对站点广告`,
+      );
+    }
+
+    const congratulation = parseCongratulationUrl(config, currentUrl);
+    const listing = parseListingUrl(config, currentUrl);
+    const notice = matchRateLimitNotice(currentState.bodyText)
+      ?? matchRateLimitNotice(responseBody);
+    const listingId = listing?.id ?? congratulation?.id ?? null;
+
+    let publicReachable = false;
+    if (listingId) {
+      publicReachable = await isPublicListingReachable(page, config, listingId, ctx);
+    }
+
+    const outcome = classifySubmitOutcome({
+      clicked: true,
+      listingId,
+      viaCongratulation: Boolean(congratulation) && !listing,
+      publicReachable,
+      guestPath,
+      notice,
+    });
+
+    try {
+      await sdk.abortable(
+        page.screenshot({ path: path.join(artifactDir, 'after-submit.png'), fullPage: true }),
+        signal,
+      );
+    } catch (error) {
+      if (isAbort(error, sdk)) throw error;
+    }
+
+    if (outcome === 'post_unknown') {
+      const details = [
+        guestPath ? '提交打到了游客接口 /users/listings（登录态可能失效）' : '',
+        notice ? `页面提示：${notice}` : '',
+        responseBody ? `响应：${responseBody.replace(/\s+/g, ' ').slice(0, 300)}` : '',
+      ].filter(Boolean).join('；');
+      throw new sdk.SkillError(
+        'post_unknown',
+        `已点击提交但无法确认结果（当前 ${currentUrl}）${details ? `；${details}` : ''}；`
+          + '请人工核对站点广告，禁止自动重试以免重复发布',
+      );
+    }
+
+    const publicUrl = congratulation
+      ? urls.publicListing(congratulation.id)
+      : listing.listingUrl;
+
+    log(
+      ctx,
+      'info',
+      `submit confirmed: status=${outcome} listing=${listingId ?? '-'} public=${publicReachable}`,
+    );
+    progress(ctx, 100, outcome === 'published' ? '发布成功' : '已提交，待审核');
+    return buildResult({
+      site: config.site,
+      dryRun: false,
+      status: outcome,
+      listingUrl: publicUrl,
+      listingId,
+      title: normalized.title,
+      price: normalized.price,
+      currency: normalized.currency,
+      attachments: attached || imageFiles.length,
+      postedAt: new Date().toISOString(),
+      sourceUrl: normalized.sourceUrl,
+    });
+  } catch (error) {
+    throw toSkillError(error, sdk, { submitted });
+  } finally {
+    if (launcher?.close) {
+      try {
+        await launcher.close();
+      } catch {
+        // close 失败不影响结果；sidecar 退出前还会兜底清理。
+      }
+    }
+  }
+}

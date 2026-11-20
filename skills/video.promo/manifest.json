@@ -1,0 +1,139 @@
+{
+  "schemaVersion": 1,
+  "id": "video.promo",
+  "version": "0.1.0",
+  "name": "车辆图集短视频",
+  "summary": "把车辆图片在本地用 ffmpeg 生成为竖版营销短视频：Ken Burns 运镜、交叉淡入、可选片头片尾卡与价格角标，输出 video.mp4。",
+  "description": "纯本地 ffmpeg 渲染，不依赖 AI 视频模型、不上传素材：按顺序接收本地绝对路径或 https 图片地址（远端图片先用 assertPublicHttpUrl 做 SSRF 校验，再交给 downloadImages），逐张做 zoompan 运镜，用 xfade 交叉淡入串联，可选生成片头/片尾品牌卡与图片上的标题/价格角标。文案一律写入 textfile 再交给 drawtext，用户文本不会进入 ffmpeg argv；图片、音乐、输出路径都以 argv 数组传递，不经过 shell。字体探测失败时自动降级为无文字版本（跳过纯文字卡片）。输出固定写入 runner 注入的 artifactDir/video.mp4（不接受任意 outDir 路径，避免覆盖 artifactDir 之外的文件）。除契约内置错误码外还使用：invalid_params（参数或本地文件校验失败）、url_not_allowed（图片地址非 https、带凭据或被 SSRF 校验拒绝）、ffmpeg_not_found（PATH、VIDEO_PROMO_FFMPEG_BIN、python3 的 imageio-ffmpeg 与常见 venv 都找不到 ffmpeg）、render_failed（ffmpeg 非零退出或超时）、artifact_write_failed（没有可用图片或输出文件为空）。",
+  "icon": "icon.svg",
+  "category": "transform",
+  "tags": [
+    "视频",
+    "营销短视频",
+    "ffmpeg",
+    "车辆图集",
+    "Reels",
+    "TikTok"
+  ],
+  "author": "ops-platform",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": false,
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "ffmpeg"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 300000,
+    "maxMs": 900000
+  },
+  "params": [
+    {
+      "name": "images",
+      "type": "array<string>",
+      "required": true,
+      "description": "车辆图片，1–20 张，按顺序出场；每项是 https 绝对地址或本地绝对路径（jpg/jpeg/png/webp/bmp/gif/tif/tiff）"
+    },
+    {
+      "name": "title",
+      "type": "string",
+      "required": false,
+      "description": "车型标题，最多 200 字符；出现时生成片头卡并叠加在图片上"
+    },
+    {
+      "name": "price",
+      "type": "string",
+      "required": false,
+      "description": "价格文案（如 USD 12,800 FOB），最多 60 字符；作为红色角标显示"
+    },
+    {
+      "name": "location",
+      "type": "string",
+      "required": false,
+      "description": "所在地/交车地，最多 120 字符；显示在片头/片尾卡底部"
+    },
+    {
+      "name": "brand",
+      "type": "string",
+      "required": false,
+      "description": "品牌名，最多 80 字符；出现时生成片头/片尾品牌卡"
+    },
+    {
+      "name": "music",
+      "type": "string",
+      "required": false,
+      "description": "可选的本地背景音乐绝对路径（mp3/m4a/aac/wav/ogg/opus/flac），循环并做淡入淡出"
+    },
+    {
+      "name": "aspect",
+      "type": "enum(9:16,1:1,16:9)",
+      "required": false,
+      "default": "9:16",
+      "description": "画幅：9:16=1080x1920（默认），1:1=1080x1080，16:9=1920x1080"
+    },
+    {
+      "name": "durationPerImageSec",
+      "type": "number",
+      "required": false,
+      "default": 2.5,
+      "description": "每张图片的时长（秒），1–5，默认 2.5"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 300000,
+      "description": "执行预算，默认 300000，范围 10000–900000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "path",
+      "type": "string",
+      "description": "生成的视频绝对路径（artifactDir/video.mp4）"
+    },
+    {
+      "name": "durationMs",
+      "type": "integer",
+      "description": "成片时长（毫秒）"
+    },
+    {
+      "name": "width",
+      "type": "integer",
+      "description": "视频宽度"
+    },
+    {
+      "name": "height",
+      "type": "integer",
+      "description": "视频高度"
+    },
+    {
+      "name": "imagesUsed",
+      "type": "integer",
+      "description": "实际参与渲染的图片张数"
+    },
+    {
+      "name": "ffmpeg",
+      "type": "string",
+      "description": "本次使用的 ffmpeg 可执行文件路径"
+    }
+  ],
+  "permissions": [
+    "disk:artifact"
+  ],
+  "sites": [
+    "*"
+  ],
+  "install": {
+    "source": "market",
+    "verified": false,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  }
+}

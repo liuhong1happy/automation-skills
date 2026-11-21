@@ -97,5 +97,9 @@
     "signature": null,
     "installedAt": null,
     "previousVersion": null
-  }
+  },
+  "files": [
+    "icon.svg",
+    "src/skill.mjs"
+  ]
 }

@@ -154,5 +154,14 @@
     "signature": null,
     "installedAt": null,
     "previousVersion": null
-  }
+  },
+  "files": [
+    "icon.svg",
+    "src/params.mjs",
+    "src/platforms/facebook_reels.mjs",
+    "src/platforms/index.mjs",
+    "src/platforms/instagram_reels.mjs",
+    "src/platforms/tiktok.mjs",
+    "src/skill.mjs"
+  ]
 }

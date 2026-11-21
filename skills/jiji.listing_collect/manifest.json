@@ -98,5 +98,10 @@
     "signature": null,
     "installedAt": null,
     "previousVersion": null
-  }
+  },
+  "files": [
+    "icon.svg",
+    "src/lib.mjs",
+    "src/skill.mjs"
+  ]
 }

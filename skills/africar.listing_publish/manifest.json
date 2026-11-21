@@ -282,5 +282,12 @@
     "signature": null,
     "installedAt": null,
     "previousVersion": null
-  }
+  },
+  "files": [
+    "icon.svg",
+    "src/errors.mjs",
+    "src/lib.mjs",
+    "src/sites.mjs",
+    "src/skill.mjs"
+  ]
 }

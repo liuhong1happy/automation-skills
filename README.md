@@ -68,20 +68,18 @@ node --check skills/*/src/skill.mjs       # 语法检查
 python3 -m json.tool skills/*/manifest.json > /dev/null
 ```
 
-服务端同步：
+## 注册到 Skill 市场
 
-```bash
-curl -X POST -H "Authorization: Bearer <token>" \
-  http://127.0.0.1:8080/api/admin/v1/skills/sync
-```
+服务端不再镜像整个仓库，而是按 **manifest.json 地址** 抓包：
 
-返回里的 `skipped`/`warnings` 必须为空（内置 skill 的重复副本会出现在 warnings 里）。
+1. 每个 `skills/<id>/manifest.json` 都有 `files` 字段，列出运行期需要的文件
+   （`icon.svg` 与 `src/**`），路径相对 manifest.json。改动源码或增删模块后运行
+   `node scripts/gen-manifest-files.mjs` 重新生成；`--check` 用于 CI 校验。
+2. 运营后台「Skill 市场 → 添加 Skill」填该 manifest 的 https 地址，例如
+   `https://raw.giteeusercontent.com/<owner>/automation-skills/raw/master/skills/africar.listing_publish/manifest.json`
+3. 需要更新时点「按来源更新」（或卡片上的「刷新」），服务端会按同一地址重新抓取
+   manifest 与 `files` 声明的文件，版本号变化会新增一条版本记录。
 
-## HTTP 同步索引
-
-生产服务端通过 Gitee raw 文件接口同步本仓库，读取根目录的 `repo-index.json`。
-新增/删除文件后运行：
-
-```bash
-node scripts/gen-repo-index.mjs
-```
+抓取规则：只接受 https；单文件 ≤1 MiB、整包 ≤4 MiB、最多 200 个文件；`files` 里
+不允许绝对路径或 `..`；`icon` 可以是相对文件，也可以是 https 地址。第三方 skill
+只要满足这些条件即可被注册，不要求放在本仓库。

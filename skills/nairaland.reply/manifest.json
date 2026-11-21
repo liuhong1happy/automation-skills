@@ -121,5 +121,10 @@
     "signature": null,
     "installedAt": null,
     "previousVersion": null
-  }
+  },
+  "files": [
+    "icon.svg",
+    "src/parse.mjs",
+    "src/skill.mjs"
+  ]
 }

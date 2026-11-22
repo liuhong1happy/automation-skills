@@ -1,0 +1,118 @@
+{
+  "schemaVersion": 1,
+  "id": "lead.normalize",
+  "version": "0.1.0",
+  "name": "线索清洗去重",
+  "summary": "把原始线索里的电话/邮箱/用户名归一，按站点+账号+身份生成稳定 sha256 指纹并分组去重，输出 canonical lead、重复组与显式无效计数。",
+  "description": "纯 Node 的线索清洗 skill，不启动浏览器、不联网。电话按 E.164-ish 归一：支持 +、00、国家码、本地前导 0、+234(0)803 写法与 ext 后缀；给了 defaultCountryCode 时把本地号码补成国际格式，没给且无法推断时明确标 missing_country_code，不猜国家；没有 defaultCountryCode 时也会识别已知国家码后的中继 0（如 +2340803 → +234803），避免同一号码生成两个指纹。邮箱只 trim + lowercase（不做 gmail 去点/去加号这类会改变身份的裁剪）；用户名为 trim、去前导 @、小写，缺 username 时可从 profileUrl 推导，纯数字末段（/people/Name/123）统一写成 id:123。每条有效记录生成稳定指纹：输入用 JSON 数组编码（避免 site/account 中含分隔符造成碰撞），有 fingerprintSecret（参数或 runner 的 sdk.tenantSecret / sdk.fingerprintSecret）时用 HMAC-SHA-256，否则退回 SHA-256。注意：普通 SHA-256 对电话/邮箱这类低熵身份可被离线枚举，指纹若单独导出或共享应始终配置租户密钥；输出 fingerprintScheme 标明实际算法。身份优先级 phone > email > username > external_user_id > source。同指纹合并为一个 canonical lead（取首条），保留 indexes、sources 与 duplicateCount；duplicateGroups 给出 canonicalIndex 与 duplicateIndexes。所有输入都会出现在 records 里：无效记录不丢弃，逐条带 reasons（not_an_object / phone_* / email_* / username_* / missing_identity / countryCode_invalid），并在 counts 里分别统计 invalid、invalidPhone、invalidEmail、invalidUsername、missingIdentity。默认保留未消费字段到 extra（includeExtra=false 可关闭）。错误码：invalid_params（参数形状错误、默认国家码非 1–3 位数字、记录数超过 10000、fingerprintSecret 非字符串或超过 512 字符）。",
+  "icon": "icon.svg",
+  "category": "transform",
+  "tags": [
+    "线索",
+    "清洗",
+    "去重",
+    "归一",
+    "E.164",
+    "指纹"
+  ],
+  "author": "ops-platform",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": false,
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": []
+  },
+  "timeout": {
+    "defaultMs": 120000,
+    "maxMs": 600000
+  },
+  "params": [
+    {
+      "name": "records",
+      "type": "array<object>",
+      "required": true,
+      "description": "原始线索数组；每条可含 site/platform、account、source、phone、email、username、profileUrl、name 等字段，最多 10000 条"
+    },
+    {
+      "name": "defaultSite",
+      "type": "string",
+      "required": false,
+      "description": "记录缺 site/platform 时使用的站点；会去掉协议、路径、www 并小写"
+    },
+    {
+      "name": "defaultAccount",
+      "type": "string",
+      "required": false,
+      "description": "记录缺 account 时使用的渠道账号名，只做 trim"
+    },
+    {
+      "name": "defaultCountryCode",
+      "type": "string",
+      "required": false,
+      "description": "本地电话号码的默认国家码，纯数字 1–3 位，如 234；不传则本地号码标记 missing_country_code"
+    },
+    {
+      "name": "includeExtra",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "是否把未被消费的原始字段放进 extra，默认 true"
+    },
+    {
+      "name": "fingerprintSecret",
+      "type": "string",
+      "required": false,
+      "description": "可选租户密钥；提供时用 HMAC-SHA-256 生成指纹，否则用普通 SHA-256。runner 也可通过 ctx.sdk.tenantSecret / ctx.sdk.fingerprintSecret 注入"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "leads",
+      "type": "array<object>",
+      "description": "去重后的 canonical lead；含 fingerprint、identity、phone/email/username、indexes、sources、duplicateCount"
+    },
+    {
+      "name": "records",
+      "type": "array<object>",
+      "description": "与输入等长的逐条归一结果；无效记录 valid=false 并带 reasons，不丢弃"
+    },
+    {
+      "name": "duplicateGroups",
+      "type": "array<{fingerprint,canonicalIndex,duplicateIndexes,count,sources}>",
+      "description": "有重复的指纹组；canonicalIndex 为首条，duplicateIndexes 为其余下标"
+    },
+    {
+      "name": "counts",
+      "type": "object",
+      "description": "total / valid / invalid / unique / duplicates / duplicateGroups / invalidPhone / invalidEmail / invalidUsername / missingIdentity"
+    },
+    {
+      "name": "invalidReasons",
+      "type": "object",
+      "description": "按原因聚合的计数，如 phone_missing_country_code、email_invalid_format、missing_identity"
+    },
+    {
+      "name": "fingerprintScheme",
+      "type": "string",
+      "description": "实际指纹算法：hmac-sha256（提供了租户密钥）或 sha256"
+    }
+  ],
+  "permissions": [],
+  "sites": [],
+  "install": {
+    "source": "market",
+    "verified": false,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  },
+  "files": [
+    "icon.svg",
+    "src/normalize.mjs",
+    "src/skill.mjs"
+  ]
+}

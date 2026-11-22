@@ -1,0 +1,24 @@
+{
+  "personal": {
+    "status": "ok",
+    "url": "https://www.facebook.com/profile.php?id=100000000001",
+    "name": "Sino Auto Cars"
+  },
+  "pages": {
+    "status": "ok",
+    "items": [
+      {
+        "target": "page:100000000002",
+        "pageId": "100000000002",
+        "url": "https://www.facebook.com/pages/Sino-Auto-Cars-Lagos/100000000002",
+        "name": "Sino Auto Cars Lagos"
+      },
+      {
+        "target": "page:sinoautocarsabuja",
+        "pageId": "sinoautocarsabuja",
+        "url": "https://www.facebook.com/sinoautocarsabuja",
+        "name": "Sino Auto Cars Abuja"
+      }
+    ]
+  }
+}

@@ -1,0 +1,82 @@
+[
+  {
+    "site": "facebook.com",
+    "account": "facebook-main",
+    "source": "https://facebook.com/groups/1/posts/100",
+    "name": "Ada",
+    "phone": "0803 123 4567",
+    "email": " Ada@Example.COM ",
+    "username": "@Ada_Cars",
+    "profileUrl": "https://facebook.com/ada.cars",
+    "dealer_tier": "gold"
+  },
+  {
+    "site": "Facebook.com",
+    "account": "facebook-main",
+    "source": "https://facebook.com/groups/1/posts/101",
+    "name": "Ada N",
+    "phone": "+234 (0)803-123-4567"
+  },
+  {
+    "site": "facebook.com",
+    "account": "facebook-main",
+    "source": "https://facebook.com/groups/2/posts/200",
+    "name": "Ada Another Post",
+    "phone": "002348031234567"
+  },
+  {
+    "site": "jiji.ng",
+    "account": "jiji-main",
+    "source": "https://jiji.ng/cars/1",
+    "name": "Ada Jiji",
+    "phone": "08031234567"
+  },
+  {
+    "site": "facebook.com",
+    "account": "other-account",
+    "source": "https://facebook.com/groups/3/posts/300",
+    "name": "Ada Other Account",
+    "phone": "08031234567"
+  },
+  {
+    "site": "facebook.com",
+    "account": "facebook-main",
+    "source": "https://facebook.com/groups/1/posts/102",
+    "name": "Email Only",
+    "email": "BUYER@Example.com"
+  },
+  {
+    "site": "facebook.com",
+    "account": "facebook-main",
+    "source": "https://facebook.com/groups/1/posts/103",
+    "name": "User Only",
+    "username": " @buyer_ng "
+  },
+  {
+    "site": "facebook.com",
+    "account": "facebook-main",
+    "source": "https://facebook.com/profile.php?id=10001",
+    "profileUrl": "https://facebook.com/profile.php?id=10001",
+    "name": "Profile Id Only"
+  },
+  {
+    "site": "facebook.com",
+    "account": "facebook-main",
+    "source": "https://facebook.com/groups/1/posts/104",
+    "name": "Bad Phone",
+    "phone": "123"
+  },
+  {
+    "site": "facebook.com",
+    "account": "facebook-main",
+    "source": "https://facebook.com/groups/1/posts/105",
+    "name": "Bad Email",
+    "email": "not-an-email"
+  },
+  {
+    "site": "facebook.com",
+    "account": "facebook-main",
+    "name": "No Identity"
+  },
+  "not an object"
+]

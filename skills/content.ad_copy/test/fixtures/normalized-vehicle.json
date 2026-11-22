@@ -1,0 +1,31 @@
+{
+  "vehicle": {
+    "brand": "Toyota",
+    "model": "Corolla",
+    "trim": "LE",
+    "year": 2021,
+    "title": "2021 Toyota Corolla LE",
+    "price": {
+      "amount": 12800,
+      "currency": "USD",
+      "exponent": 2,
+      "minor": 1280000,
+      "text": "USD 12,800.00"
+    },
+    "mileage": {
+      "value": 71440,
+      "unit": "km",
+      "km": 71440,
+      "miles": 44396
+    },
+    "transmission": "automatic",
+    "fuelType": "petrol",
+    "bodyType": "sedan",
+    "drivetrain": "fwd",
+    "color": "white",
+    "condition": "used",
+    "vin": "LVGBE40K8MG123456"
+  },
+  "location": "Lagos",
+  "website": "https://example.com/cars"
+}

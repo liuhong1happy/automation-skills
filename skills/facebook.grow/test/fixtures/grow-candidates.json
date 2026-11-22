@@ -1,0 +1,65 @@
+{
+  "note": "Deterministic analyzed candidates + prior ledger for facebook.grow tests.",
+  "now": "2026-11-22T12:00:00.000Z",
+  "candidates": [
+    {
+      "uid": "alpha",
+      "profileUrl": "https://www.facebook.com/alpha",
+      "name": "Alpha Motors",
+      "leadType": "dealer",
+      "confidence": 0.88,
+      "source": "following"
+    },
+    {
+      "uid": "bravo",
+      "profileUrl": "https://www.facebook.com/bravo",
+      "name": "Bravo Autos",
+      "leadType": "dealer",
+      "confidence": 0.72,
+      "source": "friends",
+      "state": "request_pending"
+    },
+    {
+      "uid": "charlie",
+      "profileUrl": "https://www.facebook.com/charlie",
+      "name": "Charlie Imports",
+      "leadType": "importer",
+      "confidence": 0.66,
+      "source": "following"
+    },
+    {
+      "uid": "dana",
+      "profileUrl": "https://www.facebook.com/dana",
+      "name": "Dana Buyer",
+      "leadType": "buyer_intent",
+      "confidence": 0.64,
+      "source": "following"
+    },
+    {
+      "uid": "echo",
+      "profileUrl": "https://www.facebook.com/echo",
+      "name": "Echo Motors",
+      "leadType": "dealer",
+      "confidence": 0.42,
+      "source": "following"
+    }
+  ],
+  "ledger": [
+    {
+      "action": "follow",
+      "scope": "following",
+      "status": "performed",
+      "target": "charlie",
+      "url": "https://www.facebook.com/charlie",
+      "at": "2026-11-10T00:00:00.000Z"
+    },
+    {
+      "action": "add_friend",
+      "scope": "bot_added",
+      "status": "performed",
+      "target": "bravo",
+      "url": "https://www.facebook.com/bravo",
+      "at": "2026-10-01T00:00:00.000Z"
+    }
+  ]
+}

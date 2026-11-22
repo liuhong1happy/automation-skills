@@ -1,0 +1,225 @@
+{
+  "schemaVersion": 1,
+  "id": "facebook.grow",
+  "version": "0.1.0",
+  "name": "Facebook 关注与加好友",
+  "summary": "按画像条件（dealer / importer / buyer_intent + 置信度 + 来源 + 关键词）关注或加好友：小配额、随机间隔、按 uid/主页去重、台账回传；dryRun 默认只做计划，命中风控立即 need_human。",
+  "description": "按 facebook.audience_analyze 的画像结果扩展关系。必须显式提供 criteria，且至少包含一个正向条件（显式 types、keywords、sources 或 minConfidence>0），且 candidates[] 每个人必须带 leadType 与 confidence；缺少条件的任意名单会被 invalid_params 拒绝。dryRun 默认 true：只产出 planned / skipped 计划与配额预演，不启动浏览器、不点任何按钮；只有显式 dryRun=false 才执行写操作。\n\n执行约束：\n- 关注 40/天、10/小时；加好友 20/天、5/小时。参数 dailyQuota / hourlyQuota 只能调低（可调到 0 停用），超过建议上限会被截断。配额状态持久化在 runner 注入 artifactDir 派生的可信目录（文件锁 + O_NOFOLLOW），quotaUsed 只能作为下界，不能重置。\n- 动作之间随机等待：关注 15–40 秒、加好友 30–90 秒。\n- 已在关注/好友/待处理请求中的关系跳过；同一 profile 的 uid 与 profileUrl（含解析后的 userId）双键去重；与 ledger 中 lookbackDays（默认 30 天）内的同类 performed/done/unknown/failed 动作去重。\n- 好友请求只发给 dealer / importer；buyer_intent 只关注、不加好友。\n- 单次 candidates 最多 500 人；严格按配额执行，不做超出配额的批量操作。\n- Follow / Add friend 只在目标 profile 头部的操作栏里查找；找不到目标头部记 target_not_verified，不会点侧边栏推荐或 feed。点击后立即写入 status=unknown 回执与台账，再做风控检查；风控或校验读取失败时抛 need_human 并附 result/state，绝不重试。\n- 命中检查点、登录墙、限流或风控提示立即停止全部后续写操作并抛 need_human；建议人工处理并停跑 24 小时。不自动登录、不绕过验证码、不批量私信。\n- 每个实际尝试的目标都有回执 {target,status,errorCode}；status=performed / unknown / failed。点击后无法确认结果时记 unknown，不重试。\n\n台账：actions[] 固定为 {action,scope,status,target,url,at}。follow 的 scope=following；add_friend 的 scope=bot_added（供 facebook.friend_review 只清理机器人加上的好友）。status 统一映射到 server 允许值 observed/planned/done/failed/skipped（performed→done，unknown/blocked→failed）；dryRun 时 status=planned。\n\n错误码：除契约内置的 need_human / page_load_timeout / browser_launch_failed 外，还使用 invalid_params（参数/条件校验失败）、url_not_allowed（主页地址不合规）、selector_timeout（页面结构变化或按钮不可点，且非风控）。",
+  "icon": "icon.svg",
+  "category": "publish",
+  "tags": [
+    "facebook",
+    "关注",
+    "加好友",
+    "画像",
+    "配额",
+    "有副作用",
+    "dryRun"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://www.facebook.com/me/following",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": true,
+  "accountRef": "facebook-main",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 900000,
+    "maxMs": 1800000
+  },
+  "params": [
+    {
+      "name": "candidates",
+      "type": "array<{uid,profileUrl,name?,headline?,leadType,confidence,source?,state?,keywords?}>",
+      "required": true,
+      "description": "已分析的人，1–500 条；每人必须有 profileUrl、leadType（dealer/importer/buyer_intent）与 confidence（0–1）"
+    },
+    {
+      "name": "criteria",
+      "type": "object<{types,minConfidence,sources,keywords}>",
+      "required": true,
+      "description": "画像条件，至少给出一个正向条件（显式 types、keywords、sources 或 minConfidence>0）。types 默认全部；minConfidence 默认 0.6；sources 取 following/friends；keywords 匹配姓名/简介/候选人关键词，至少命中一个"
+    },
+    {
+      "name": "actions",
+      "type": "object<{follow,addFriend}>",
+      "required": false,
+      "default": {
+        "follow": true,
+        "addFriend": false
+      },
+      "description": "要执行的动作；默认只关注，加好友需显式开启"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "默认 true：只做计划与配额预演，不启动浏览器、不产生任何写操作"
+    },
+    {
+      "name": "dailyQuota",
+      "type": "object<{follow,addFriend}>",
+      "required": false,
+      "description": "每日上限，默认 follow=40、addFriend=20；只能调低"
+    },
+    {
+      "name": "hourlyQuota",
+      "type": "object<{follow,addFriend}>",
+      "required": false,
+      "description": "每小时上限，默认 follow=10、addFriend=5；只能调低"
+    },
+    {
+      "name": "quotaUsed",
+      "type": "object<{followDaily,followHourly,addFriendDaily,addFriendHourly}>",
+      "required": false,
+      "description": "调用方带入的本次运行前已用次数；只能作为下界，不能重置 runner 注入 artifactDir 下持久化的可信配额"
+    },
+    {
+      "name": "ledger",
+      "type": "array<{action,scope,status,target,url,at}>",
+      "required": false,
+      "description": "近期动作台账，用于 30 天内去重；只认 performed/unknown"
+    },
+    {
+      "name": "lookbackDays",
+      "type": "integer",
+      "required": false,
+      "default": 30,
+      "description": "台账去重回看天数，默认 30，范围 1–180"
+    },
+    {
+      "name": "accountRef",
+      "type": "string",
+      "required": false,
+      "default": "facebook-main",
+      "description": "已登录 Facebook 的持久 Chrome profile 名称"
+    },
+    {
+      "name": "headless",
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "写操作默认 false（有头，便于人工接管）"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 900000,
+      "description": "执行预算，默认 900000，范围 60000–1800000（sidecar 外层上限）"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "site",
+      "type": "string",
+      "description": "固定 facebook.com"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "description": "本次是否只做计划"
+    },
+    {
+      "name": "accountRef",
+      "type": "string",
+      "description": "持久 profile 名称"
+    },
+    {
+      "name": "criteria",
+      "type": "object<{types,minConfidence,sources,keywords}>",
+      "description": "本次使用的画像条件"
+    },
+    {
+      "name": "requestedActions",
+      "type": "object<{follow,addFriend}>",
+      "description": "本次请求的动作开关"
+    },
+    {
+      "name": "quota",
+      "type": "object<{follow,addFriend}>",
+      "description": "配额计数：dailyUsed/dailyLimit/hourlyUsed/hourlyLimit/remaining"
+    },
+    {
+      "name": "counts",
+      "type": "object<{planned,performed,unknown,failed,skipped}>",
+      "description": "结果计数"
+    },
+    {
+      "name": "planned",
+      "type": "array<{action,target,uid,url,name,leadType,confidence,source,reason}>",
+      "description": "计划执行的目标；dryRun 时即最终建议清单"
+    },
+    {
+      "name": "performed",
+      "type": "array<{target,action,url,status,errorCode,at}>",
+      "description": "实际尝试过的目标回执；status=performed/unknown/failed"
+    },
+    {
+      "name": "skipped",
+      "type": "array<{target,url,action,reason,errorCode}>",
+      "description": "未执行的目标及原因：criteria_not_met / already_connected / recent_ledger_action / duplicate_candidate / buyer_intent_follow_only / quota_exceeded / selector_not_found / deadline_reached"
+    },
+    {
+      "name": "actions",
+      "type": "array<{action,scope,status,target,url,at}>",
+      "description": "服务端台账；follow scope=following，add_friend scope=bot_added；status 映射到 observed/planned/done/failed/skipped（performed→done，unknown/blocked→failed）"
+    },
+    {
+      "name": "state",
+      "type": "object",
+      "description": "更新后的可信配额状态（按 UTC 日/小时），持久化在 runner 注入 artifactDir 派生目录下"
+    },
+    {
+      "name": "quotaScope",
+      "type": "string",
+      "description": "server = 使用 artifactDir 派生的跨运行可信状态；per_run = 没有可信状态目录，仅本次运行内限额"
+    },
+    {
+      "name": "warnings",
+      "type": "array<string>",
+      "description": "降级提示，例如 quotaScope=per_run"
+    },
+    {
+      "name": "stateSaveError",
+      "type": "string",
+      "description": "可信状态落盘失败时的错误信息（正常情况下为 null）"
+    },
+    {
+      "name": "tookMs",
+      "type": "integer",
+      "description": "总耗时（毫秒）"
+    }
+  ],
+  "permissions": [
+    "network:facebook.com",
+    "account:facebook-main",
+    "disk:artifact"
+  ],
+  "sites": [
+    "facebook.com"
+  ],
+  "install": {
+    "source": "market",
+    "verified": false,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  },
+  "files": [
+    "icon.svg",
+    "src/params.mjs",
+    "src/skill.mjs",
+    "src/state.mjs"
+  ]
+}

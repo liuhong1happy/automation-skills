@@ -1,0 +1,174 @@
+{
+  "note": "Deterministic friend requests / friends / ledger for facebook.friend_review tests. Relative post times are resolved against the runtime clock.",
+  "requests": [
+    {
+      "uid": "req-dealer",
+      "profileUrl": "https://www.facebook.com/req-dealer",
+      "name": "Req Dealer",
+      "headline": "Car dealer in Lagos | Tokunbo cars",
+      "posts": [
+        {
+          "url": "https://www.facebook.com/req-dealer/posts/1",
+          "text": "2019 Toyota Camry for sale, price N8,500,000",
+          "postedAt": "2 hours ago"
+        }
+      ]
+    },
+    {
+      "uid": "req-buyer",
+      "profileUrl": "https://www.facebook.com/req-buyer",
+      "name": "Req Buyer",
+      "headline": "Looking for a car",
+      "posts": [
+        {
+          "url": "https://www.facebook.com/req-buyer/posts/1",
+          "text": "I want to buy a Toyota Camry, my budget is 5m",
+          "postedAt": "1 hour ago"
+        }
+      ]
+    },
+    {
+      "uid": "req-noise",
+      "profileUrl": "https://www.facebook.com/req-noise",
+      "name": "Req Noise",
+      "headline": "Software engineer",
+      "posts": []
+    },
+    {
+      "uid": "req-low",
+      "profileUrl": "https://www.facebook.com/req-low",
+      "name": "Req Low",
+      "headline": "Auto sales",
+      "posts": []
+    }
+  ],
+  "friends": [
+    {
+      "uid": "old-dealer",
+      "profileUrl": "https://www.facebook.com/old-dealer",
+      "name": "Old Dealer",
+      "headline": "Car dealer in Lagos | Tokunbo cars",
+      "posts": [
+        {
+          "url": "https://www.facebook.com/old-dealer/posts/1",
+          "text": "Toyota Camry for sale, price N8,500,000",
+          "postedAt": "3 hours ago"
+        }
+      ],
+      "friendSinceDays": 90,
+      "interacted": false
+    },
+    {
+      "uid": "old-buyer",
+      "profileUrl": "https://www.facebook.com/old-buyer",
+      "name": "Old Buyer",
+      "headline": "Looking for a car, my budget is N5m",
+      "posts": [],
+      "friendSinceDays": null,
+      "interacted": false
+    },
+    {
+      "uid": "old-buyer-interacted",
+      "profileUrl": "https://www.facebook.com/old-buyer-interacted",
+      "name": "Old Buyer Interacted",
+      "headline": "Looking for a car, my budget is N5m",
+      "posts": [],
+      "friendSinceDays": 60,
+      "interacted": true
+    },
+    {
+      "uid": "old-buyer-new",
+      "profileUrl": "https://www.facebook.com/old-buyer-new",
+      "name": "Old Buyer New",
+      "headline": "Looking for a car, my budget is N5m",
+      "posts": [],
+      "friendSinceDays": 5,
+      "interacted": false
+    },
+    {
+      "uid": "old-buyer-unknown",
+      "profileUrl": "https://www.facebook.com/old-buyer-unknown",
+      "name": "Old Buyer Unknown",
+      "headline": "Looking for a car, my budget is N5m",
+      "posts": [],
+      "friendSinceDays": null,
+      "interacted": false
+    },
+    {
+      "uid": "human-buyer",
+      "profileUrl": "https://www.facebook.com/human-buyer",
+      "name": "Human Buyer",
+      "headline": "Looking for a car, my budget is N5m",
+      "posts": [],
+      "friendSinceDays": 100,
+      "interacted": false
+    },
+    {
+      "uid": "planned-buyer",
+      "profileUrl": "https://www.facebook.com/planned-buyer",
+      "name": "Planned Buyer",
+      "headline": "Looking for a car, my budget is N5m",
+      "posts": [],
+      "friendSinceDays": 100,
+      "interacted": false
+    }
+  ],
+  "ledger": [
+    {
+      "action": "add_friend",
+      "scope": "bot_added",
+      "status": "performed",
+      "target": "old-dealer",
+      "url": "https://www.facebook.com/old-dealer",
+      "at": "2026-08-01T00:00:00.000Z"
+    },
+    {
+      "action": "add_friend",
+      "scope": "bot_added",
+      "status": "performed",
+      "target": "old-buyer",
+      "url": "https://www.facebook.com/old-buyer",
+      "at": "2026-09-01T00:00:00.000Z"
+    },
+    {
+      "action": "add_friend",
+      "scope": "bot_added",
+      "status": "performed",
+      "target": "old-buyer-interacted",
+      "url": "https://www.facebook.com/old-buyer-interacted",
+      "at": "2026-09-01T00:00:00.000Z"
+    },
+    {
+      "action": "add_friend",
+      "scope": "bot_added",
+      "status": "performed",
+      "target": "old-buyer-new",
+      "url": "https://www.facebook.com/old-buyer-new",
+      "at": "2026-11-18T00:00:00.000Z"
+    },
+    {
+      "action": "add_friend",
+      "scope": "bot_added",
+      "status": "performed",
+      "target": "old-buyer-unknown",
+      "url": "https://www.facebook.com/old-buyer-unknown",
+      "at": null
+    },
+    {
+      "action": "add_friend",
+      "scope": "human",
+      "status": "performed",
+      "target": "human-buyer",
+      "url": "https://www.facebook.com/human-buyer",
+      "at": "2026-08-01T00:00:00.000Z"
+    },
+    {
+      "action": "add_friend",
+      "scope": "bot_added",
+      "status": "planned",
+      "target": "planned-buyer",
+      "url": "https://www.facebook.com/planned-buyer",
+      "at": "2026-11-20T00:00:00.000Z"
+    }
+  ]
+}

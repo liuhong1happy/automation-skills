@@ -1,0 +1,199 @@
+{
+  "schemaVersion": 1,
+  "id": "vehicle.normalize",
+  "version": "0.1.0",
+  "name": "车辆字段归一",
+  "summary": "把来源各异的品牌/车型/年款/价格/里程/变速箱/币种/单位归一成稳定 JSON；缺失字段返回 null 并记 warning。",
+  "description": "纯计算 skill，无网络、无浏览器、不写盘：输入一条从站点或 Excel 拿到的原始车辆字段，输出固定形状的 vehicle 对象。\n\n归一内容：品牌别名与大小写（merc/benz -> Mercedes-Benz，vw -> Volkswagen，byd -> BYD）；车型破折号（CR–V -> CR-V）；年款从 \"2021年\" / \"2019/2020\" 中提取；价格支持千分位、欧洲式小数、k/m/万 后缀，并识别 USD/$ /₦/€ 等符号；里程支持 km / miles / 公里 / 万公里，同时给出取整后的 km 与 miles；变速箱、燃料、车身、驱动形式、车况、颜色按多语言别名归一成固定枚举；VIN 转大写并做 17 位校验（不合法只 warning，不丢弃）。\n\n币种换算只使用调用方显式传入的 exchangeRates（{base, rates}，rates[X] = 每 1 base 折合多少 X），绝不内置或联网查询汇率；没给汇率时保留原价并记 missing_exchange_rate。里程换算用固定常数 1 mi = 1.609344 km。\n\n缺失字段不报错：输出 null，并在 missing 里列出 brand/model/year/price/mileage 中缺失的项；无法解析的值（价格、里程、年份、未知枚举）写 warnings 后置 null。可识别字段包括品牌、车型、配置、年款、价格/币种、里程（mileage/odometer/km/miles）、VIN、标题、变速箱、燃料、车身、驱动、车况、颜色；只给 color/trim/condition/drivetrain/km/miles 也算有可识别字段，不会误报 invalid_params。只有输入里完全没有可识别车辆字段时才抛 invalid_params。\n\n除契约内置错误码外使用：invalid_params（输入不是对象、完全没有可识别字段、显式传入非法数值）。",
+  "icon": "icon.svg",
+  "category": "transform",
+  "tags": [
+    "车辆",
+    "字段归一",
+    "数据清洗",
+    "币种换算",
+    "里程换算"
+  ],
+  "author": "ops-platform",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": false,
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": []
+  },
+  "timeout": {
+    "defaultMs": 30000,
+    "maxMs": 120000
+  },
+  "params": [
+    {
+      "name": "brand",
+      "type": "string",
+      "required": false,
+      "description": "品牌/厂商，如 Toyota、merc、vw、byd；按别名表归一"
+    },
+    {
+      "name": "model",
+      "type": "string",
+      "required": false,
+      "description": "车型，如 Corolla、CR–V、Song Plus；统一破折号与空白"
+    },
+    {
+      "name": "trim",
+      "type": "string",
+      "required": false,
+      "description": "配置/版本，如 LE、2.0T 4WD"
+    },
+    {
+      "name": "year",
+      "type": "integer",
+      "required": false,
+      "description": "年款；也接受 \"2021年\" / \"2019/2020\" 文本，取第一个四位数"
+    },
+    {
+      "name": "price",
+      "type": "string",
+      "required": false,
+      "description": "价格，如 \"USD 12,800\"、\"₦8,500,000\"、\"12.5万\"、\"12.5k\"；缺 currency 时从文本识别"
+    },
+    {
+      "name": "currency",
+      "type": "string",
+      "required": false,
+      "description": "币种代码或符号，如 USD / NGN / XOF / $ / ₦；与价格文本冲突时以本参数为准"
+    },
+    {
+      "name": "mileage",
+      "type": "string",
+      "required": false,
+      "description": "里程，如 \"71,440 km\"、\"44,000 miles\"、\"4.5万公里\"；同时输出 km 与 miles"
+    },
+    {
+      "name": "mileageUnit",
+      "type": "enum(km,mi)",
+      "required": false,
+      "description": "mileage 是纯数字时的单位，默认 km"
+    },
+    {
+      "name": "transmission",
+      "type": "string",
+      "required": false,
+      "description": "变速箱：automatic/manual/cvt/dct/amt/other，支持 auto/AT/自动挡/DSG 等别名"
+    },
+    {
+      "name": "fuelType",
+      "type": "string",
+      "required": false,
+      "description": "燃料：petrol/diesel/hybrid/electric/lpg/cng/other，支持 gasoline/插电混动 等别名"
+    },
+    {
+      "name": "bodyType",
+      "type": "string",
+      "required": false,
+      "description": "车身：suv/sedan/hatchback/pickup/coupe/mpv/wagon/convertible/crossover"
+    },
+    {
+      "name": "drivetrain",
+      "type": "string",
+      "required": false,
+      "description": "驱动形式：fwd/rwd/awd/4wd，支持 2wd/前驱/4x4 等别名"
+    },
+    {
+      "name": "color",
+      "type": "string",
+      "required": false,
+      "description": "颜色：white/black/silver/grey/red/blue/brown/green/beige/gold/orange/yellow/purple，支持多语言别名"
+    },
+    {
+      "name": "condition",
+      "type": "string",
+      "required": false,
+      "description": "车况：new/used/import/demo/salvage/certified，支持 tokunbo / 二手 等别名"
+    },
+    {
+      "name": "vin",
+      "type": "string",
+      "required": false,
+      "description": "VIN/车架号；转大写，非 17 位只 warning 不丢弃"
+    },
+    {
+      "name": "title",
+      "type": "string",
+      "required": false,
+      "description": "已有标题；不传时用 year brand model trim 拼接"
+    },
+    {
+      "name": "targetCurrency",
+      "type": "string",
+      "required": false,
+      "description": "可选目标币种；必须同时给 exchangeRates，否则只记 warning 保留原价"
+    },
+    {
+      "name": "targetMileageUnit",
+      "type": "enum(km,mi)",
+      "required": false,
+      "description": "可选目标里程单位；换算结果放在 conversions.mileage"
+    },
+    {
+      "name": "exchangeRates",
+      "type": "object",
+      "required": false,
+      "description": "汇率表 {base:'USD', rates:{USD:1, NGN:1600}}；rates[X] 表示 1 base 折合多少 X，绝不联网查询"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "ok",
+      "type": "boolean",
+      "description": "归一成功固定为 true"
+    },
+    {
+      "name": "vehicle",
+      "type": "object",
+      "description": "固定形状：brand/model/trim/year/title/price/mileage/transmission/fuelType/bodyType/drivetrain/color/condition/vin"
+    },
+    {
+      "name": "vehicle.price",
+      "type": "object|null",
+      "description": "{amount, currency, exponent, minor, text}；无价格时为 null"
+    },
+    {
+      "name": "vehicle.mileage",
+      "type": "object|null",
+      "description": "{value, unit, km, miles}；无里程时为 null"
+    },
+    {
+      "name": "conversions",
+      "type": "object",
+      "description": "{price, mileage}；未请求或缺少汇率时为 null"
+    },
+    {
+      "name": "missing",
+      "type": "array<string>",
+      "description": "brand/model/year/price/mileage 中缺失的字段名"
+    },
+    {
+      "name": "warnings",
+      "type": "array<{field,code,message}>",
+      "description": "无法解析、未知枚举、缺汇率、币种冲突等非致命问题"
+    }
+  ],
+  "permissions": [],
+  "sites": [],
+  "install": {
+    "source": "market",
+    "verified": false,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  },
+  "files": [
+    "icon.svg",
+    "src/params.mjs",
+    "src/skill.mjs"
+  ]
+}

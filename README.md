@@ -46,6 +46,11 @@ skills/<skill-id>/
 
 | skill | 分类 | 副作用 | 说明 |
 |---|---|---|---|
+| `facebook.audience_analyze` | collect | 否 | Facebook 关注/好友逐人画像（dealer/importer/buyer_intent + 证据链接，只读） |
+| `facebook.post` | publish | **是** | 个人主页 + 全部自有 Page 发图文帖（默认只预览，3 帖/天，逐目标回执） |
+| `facebook.feed_watch` | collect | 否 | 关注源近 X 天帖子按关键词筛选；可选小配额点赞（默认只读） |
+| `facebook.grow` | publish | **是** | 按画像关注/加好友（配额 + 去重 + 随机间隔，默认只预览） |
+| `facebook.friend_review` | publish | **是** | 好友请求按条件同意；仅清理台账 `bot_added` 范围内不符条件的好友（默认只出清单） |
 | `facebook.group_collect` | collect | 否 | Facebook 群组帖子采集（含可选评论） |
 | `facebook.group_post` | publish | **是** | Facebook 群组发帖（默认只预览） |
 | `facebook.lead_monitor` | collect | 否 | 关注用户的汽车销售帖与回复线索采集（含购买意向识别） |
@@ -59,6 +64,12 @@ skills/<skill-id>/
 | `drccars.listing_publish` | publish | **是** | DRCCARS（刚果金）法语分类广告发布，提交后待审核 |
 | `video.promo` | transform | 否 | 车辆图片 + ffmpeg 生成竖版营销短视频（可选 BGM/字幕卡） |
 | `social.video_publish` | publish | **是** | 视频分发到 Facebook Reels / TikTok / Instagram（默认只预览） |
+| `vehicle.normalize` | transform | 否 | 品牌/车型/年款/价格/里程/变速箱/币种/单位归一 |
+| `vehicle.images` | transform | 否 | 下载/缩放/压缩/水印车辆图片，输出有序产物 |
+| `content.ad_copy` | transform | 否 | 按渠道生成标题/正文/话题标签（模板优先，LLM 可选） |
+| `content.translate` | transform | 否 | 字段级中→英（预留 ru/fr/es），VIN/URL/价格占位保护 |
+| `lead.normalize` | transform | 否 | 电话/邮箱/用户名归一，稳定指纹与重复分组 |
+| `lead.export` | transform | 否 | 导出 CSV（XLSX 无依赖时显式回退 CSV），固定表头 |
 
 ## 校验
 

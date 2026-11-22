@@ -1,0 +1,55 @@
+[
+  {
+    "name": "us-toyota",
+    "input": {
+      "make": "TOYOTA",
+      "model": "Corolla",
+      "year": "2021",
+      "price": "USD 12,800",
+      "mileage": "71,440 km",
+      "transmission": "Automatic",
+      "fuelType": "Gasoline",
+      "bodyType": "Sedan",
+      "condition": "second hand",
+      "vin": "LVGBE40K8MG123456"
+    }
+  },
+  {
+    "name": "ngn-honda",
+    "input": {
+      "brand": "honda",
+      "model": "CR–V",
+      "year": "2019/2020",
+      "price": "₦8,500,000",
+      "mileage": "44,000 miles",
+      "transmission": "CVT",
+      "fuelType": "petrol",
+      "bodyType": "SUV",
+      "condition": "tokunbo",
+      "color": "Branco"
+    }
+  },
+  {
+    "name": "china-mileage",
+    "input": {
+      "brand": "byd",
+      "model": "song plus",
+      "year": 2022,
+      "price": "12.5万",
+      "currency": "CNY",
+      "mileage": "4.5万公里",
+      "transmission": "自动挡",
+      "fuelType": "插电混动",
+      "bodyType": "SUV",
+      "drivetrain": "前驱",
+      "condition": "used"
+    }
+  },
+  {
+    "name": "missing-fields",
+    "input": {
+      "brand": "Kia",
+      "price": ""
+    }
+  }
+]

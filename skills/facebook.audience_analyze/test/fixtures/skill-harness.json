@@ -1,0 +1,31 @@
+{
+  "note": "Deterministic list/profile fixture for skill.mjs execute() coverage. postedAgoHours is converted to an ISO timestamp at test time.",
+  "following": [
+    { "href": "/alpha", "text": "Alpha Motors" },
+    { "href": "/bravo", "text": "Bravo Autos" }
+  ],
+  "friends": [
+    { "href": "/bravo", "text": "Bravo Autos" },
+    { "href": "/charlie", "text": "Charlie Imports" }
+  ],
+  "profiles": {
+    "alpha": {
+      "name": "Alpha Motors",
+      "headline": "Car dealer in Lagos | Tokunbo cars",
+      "postedAgoHours": 2,
+      "postText": "2019 Toyota Camry for sale, price N8,500,000"
+    },
+    "bravo": {
+      "name": "Bravo Autos",
+      "headline": "Auto dealer | cars for sale",
+      "postedAgoHours": 3,
+      "postText": "Honda Accord available, price N6,200,000"
+    },
+    "charlie": {
+      "name": "Charlie Imports",
+      "headline": "Vehicle importer | clearing and forwarding",
+      "postedAgoHours": 4,
+      "postText": "Container arriving next week, import and customs clearance"
+    }
+  }
+}

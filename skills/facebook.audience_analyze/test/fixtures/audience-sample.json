@@ -1,0 +1,101 @@
+{
+  "now": "2026-11-22T12:00:00.000Z",
+  "xDays": 30,
+  "people": [
+    {
+      "uid": "1001",
+      "name": "John Autos",
+      "profileUrl": "https://www.facebook.com/johnautosltd",
+      "source": "following",
+      "headline": "Car dealer in Lagos | Tokunbo & new cars | showroom in Ikeja",
+      "posts": [
+        {
+          "url": "https://www.facebook.com/johnautosltd/posts/100",
+          "text": "2019 Toyota Camry for sale, price N8,500,000, Lagos",
+          "postedAt": "2026-11-18T10:00:00.000Z"
+        },
+        {
+          "url": "https://www.facebook.com/johnautosltd/posts/101",
+          "text": "Clean foreign used Lexus RX 350 2018 available, selling fast",
+          "postedAt": "2026-11-10T09:00:00.000Z"
+        }
+      ],
+      "expected": {
+        "leadType": "dealer",
+        "minConfidence": 0.8
+      }
+    },
+    {
+      "uid": "1002",
+      "name": "Lagos Import Hub",
+      "profileUrl": "https://www.facebook.com/lagosimporthub",
+      "source": "friends",
+      "headline": "Vehicle importer & clearing agent | RORO container shipments",
+      "posts": [
+        {
+          "url": "https://www.facebook.com/lagosimporthub/posts/200",
+          "text": "New shipment arriving next week, container of Tokunbo cars, clearing available",
+          "postedAt": "2026-11-19T08:00:00.000Z"
+        }
+      ],
+      "expected": {
+        "leadType": "importer",
+        "minConfidence": 0.75
+      }
+    },
+    {
+      "uid": "1003",
+      "name": "Amaka Okafor",
+      "profileUrl": "https://www.facebook.com/amaka.okafor",
+      "source": "friends",
+      "headline": "Teacher and mum",
+      "posts": [
+        {
+          "url": "https://www.facebook.com/amaka.okafor/posts/300",
+          "text": "Looking for a clean Corolla 2016, budget 8m, DM me if you have one",
+          "postedAt": "2026-11-20T15:00:00.000Z"
+        }
+      ],
+      "expected": {
+        "leadType": "buyer_intent",
+        "minConfidence": 0.6
+      }
+    },
+    {
+      "uid": "1004",
+      "name": "Sunset Lover",
+      "profileUrl": "https://www.facebook.com/sunset.lover",
+      "source": "following",
+      "headline": "Beautiful sunsets and good food",
+      "posts": [
+        {
+          "url": "https://www.facebook.com/sunset.lover/posts/400",
+          "text": "Nice weather today at the beach",
+          "postedAt": "2026-11-21T07:00:00.000Z"
+        }
+      ],
+      "expected": {
+        "leadType": "",
+        "reason": "no_signal"
+      }
+    },
+    {
+      "uid": "1005",
+      "name": "Old Buyer",
+      "profileUrl": "https://www.facebook.com/old.buyer",
+      "source": "following",
+      "headline": "Just a person",
+      "posts": [
+        {
+          "url": "https://www.facebook.com/old.buyer/posts/500",
+          "text": "Looking for a clean Corolla, budget 8m",
+          "postedAt": "2026-09-01T07:00:00.000Z"
+        }
+      ],
+      "expected": {
+        "leadType": "",
+        "reason": "outside_window"
+      }
+    }
+  ]
+}

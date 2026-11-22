@@ -1,0 +1,49 @@
+[
+  {
+    "site": "facebook.com",
+    "account": "facebook-main",
+    "source": "https://facebook.com/groups/1/posts/100",
+    "display_name": "Ada, \"The\" Boss",
+    "phone": {
+      "raw": "0803 123 4567",
+      "e164": "+2348031234567"
+    },
+    "email": {
+      "normalized": "ada@example.com"
+    },
+    "username": {
+      "normalized": "ada_cars"
+    },
+    "kind": "b2c",
+    "region": "NG",
+    "language": "en",
+    "intentScore": 80,
+    "grade": "A",
+    "status": "new",
+    "firstSeenAt": "2026-01-01T00:00:00Z",
+    "lastSeenAt": "2026-01-02T00:00:00Z",
+    "fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "duplicateCount": 2
+  },
+  {
+    "site": "jiji.ng",
+    "account": "jiji-main",
+    "source": "line1\nline2",
+    "name": "Bob",
+    "phone": "0812 000 0000",
+    "email": "bob@example.com",
+    "username": "@bob",
+    "intent_score": 55
+  },
+  {
+    "site": "facebook.com",
+    "account": "facebook-main",
+    "source": "https://facebook.com/groups/2/posts/200",
+    "external_user_id": "10001",
+    "profile_url": "https://facebook.com/ada",
+    "displayName": "Cara",
+    "phone_e164": "+15550109999",
+    "fingerprint": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "duplicate_count": 0
+  }
+]

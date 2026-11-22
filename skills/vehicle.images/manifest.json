@@ -1,0 +1,200 @@
+{
+  "schemaVersion": 1,
+  "version": "0.1.0",
+  "id": "vehicle.images",
+  "name": "车辆图片处理",
+  "summary": "把车辆图片下载后统一缩放/压缩/加水印，按输入顺序写入任务产物目录，返回路径清单、成功数与逐张错误。",
+  "description": "输入必须是 https 图片地址或本地路径：远端地址先逐个 assertPublicHttpUrl 做 SSRF 校验，再交给 runner 注入的 ctx.sdk.downloadImages 下载，并传入 allowedImageHosts；下载返回的文件名必须是无路径的图片扩展名，realpath 必须仍在下载目录内。本地路径必须位于 runner 注入的 artifactDir 内（调用方传入的 inputRoot 等参数不参与 containment）：参数阶段做词法 containment，执行阶段用 realpath + O_NOFOLLOW 打开并复核，然后复制到私有工作目录再解码，避免任意本地文件读取与 symlink/TOCTOU 攻击。本 skill 不自己发网络请求；没有 ctx.sdk.downloadImages 时远端图片直接 invalid_params。\n\n处理链：ffmpeg 只缩小不放大（maxWidth/maxHeight），可选 aspect（4:3 / 3:4 / 1:1 / 16:9 / 9:16）统一 pad 到固定画布，输出 jpeg/webp/png 并剥离元数据；watermark 非空时用 drawtext 叠加，文字先写入 watermark.txt 再交给 ffmpeg，绝不把用户文案拼进 argv。水印找不到可用字体时显式失败，绝不静默输出无水印图。ffmpeg 以绝对路径解析（VEHICLE_IMAGES_FFMPEG_BIN 或系统 PATH），输入显式指定 -f image2 与 -protocol_whitelist file,crypto,data；调用 python3 时使用 -I 隔离环境。输入数量（≤40）、单张/总字节数与图片头宽高/像素数都有上限，完整解码前拒绝解压炸弹。\n\n输出只能写 runner 注入的 artifactDir（outDir 只能是它的子目录）。outDir 会先 realpath 复核，ffmpeg 只写私有工作目录，成功后再用 O_EXCL 独占创建最终文件，拒绝写入 symlink 或目录。文件名按「成功顺序」两位编号 01.jpg、02.jpg …；images[].index 保留原始输入下标，images[].order 是成功顺序，因此下游既能按顺序取图，也能定位哪张失败。\n\n失败语义：单张下载/解码/处理失败进入 errors[]（code=download_failed / process_failed / url_not_allowed / invalid_params），其余图片继续处理；全部失败时返回 {ok:false, count:0, failed:N, errors:[...]}，不会把「0 张」伪装成成功。\n\n除契约内置错误码外使用：invalid_params（参数/本地文件/画布/水印字体校验失败）、url_not_allowed（图片地址非 https、带凭据、不在 allowedHosts 或被 SSRF 校验拒绝）、ffmpeg_not_found（PATH、VEHICLE_IMAGES_FFMPEG_BIN、python3 imageio-ffmpeg 与常见 venv 都找不到 ffmpeg）、artifact_write_failed（ffmpeg 成功但输出缺失/为空/超过上限，或目标路径是 symlink）、process_failed（单张 ffmpeg 非零退出或超时，计入 errors[]）。",
+  "icon": "icon.svg",
+  "category": "transform",
+  "tags": [
+    "车辆",
+    "图片处理",
+    "压缩",
+    "水印",
+    "ffmpeg"
+  ],
+  "author": "ops-platform",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": false,
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "ffmpeg"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 300000,
+    "maxMs": 900000
+  },
+  "params": [
+    {
+      "name": "images",
+      "type": "array<string>",
+      "required": true,
+      "description": "1–40 张图片，按顺序处理；每项是 https 绝对地址或本地绝对路径（jpg/jpeg/png/webp/bmp/gif/tif/tiff）"
+    },
+    {
+      "name": "maxWidth",
+      "type": "integer",
+      "required": false,
+      "default": 1600,
+      "description": "最大宽度，默认 1600，范围 320–6000；只缩小不放大"
+    },
+    {
+      "name": "maxHeight",
+      "type": "integer",
+      "required": false,
+      "default": 1600,
+      "description": "最大高度，默认 1600，范围 320–6000；只缩小不放大"
+    },
+    {
+      "name": "quality",
+      "type": "integer",
+      "required": false,
+      "default": 82,
+      "description": "压缩质量 1–100，默认 82；jpeg 映射到 q:v 2–31，webp 直接传 quality"
+    },
+    {
+      "name": "format",
+      "type": "enum(jpeg,webp,png)",
+      "required": false,
+      "default": "jpeg",
+      "description": "输出格式，默认 jpeg；对应扩展名 .jpg/.webp/.png"
+    },
+    {
+      "name": "aspect",
+      "type": "enum(source,4:3,3:4,1:1,16:9,9:16)",
+      "required": false,
+      "default": "source",
+      "description": "source=保持原比例只缩放；其它值统一 pad 到该比例的最大画布（背景色由 background 控制）"
+    },
+    {
+      "name": "background",
+      "type": "string",
+      "required": false,
+      "default": "#ffffff",
+      "description": "pad 背景色：#rgb / #rrggbb / 0xrrggbb / white / black / grey"
+    },
+    {
+      "name": "watermark",
+      "type": "string",
+      "required": false,
+      "description": "可选水印文字，最多 120 字符；非空时必须找得到字体，否则显式失败"
+    },
+    {
+      "name": "watermarkPosition",
+      "type": "enum(top-left,top-right,bottom-left,bottom-right,center)",
+      "required": false,
+      "default": "bottom-right",
+      "description": "水印位置，距离边缘 24px"
+    },
+    {
+      "name": "watermarkOpacity",
+      "type": "number",
+      "required": false,
+      "default": 0.55,
+      "description": "水印不透明度 0–1，默认 0.55"
+    },
+    {
+      "name": "watermarkFontSize",
+      "type": "integer",
+      "required": false,
+      "default": 28,
+      "description": "水印字号，范围 8–200"
+    },
+    {
+      "name": "maxImages",
+      "type": "integer",
+      "required": false,
+      "default": 20,
+      "description": "本次最多处理张数，默认 20，范围 1–40；images 超过该值直接 invalid_params"
+    },
+    {
+      "name": "allowedHosts",
+      "type": "array<string>",
+      "required": false,
+      "description": "可选的远端图片主机白名单；不传时使用输入地址自身的主机集合，显式空数组表示拒绝所有远端主机，名单外主机直接 url_not_allowed"
+    },
+    {
+      "name": "outDir",
+      "type": "string",
+      "required": false,
+      "description": "可选输出子目录，必须是 artifactDir 的子目录；默认直接写 artifactDir"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 300000,
+      "description": "执行预算，默认 300000，范围 10000–900000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "ok",
+      "type": "boolean",
+      "description": "至少成功处理 1 张时为 true；全部失败为 false"
+    },
+    {
+      "name": "artifactDir",
+      "type": "string",
+      "description": "产物根目录（runner 注入的 artifactDir）"
+    },
+    {
+      "name": "requested",
+      "type": "integer",
+      "description": "请求处理的图片张数"
+    },
+    {
+      "name": "count",
+      "type": "integer",
+      "description": "成功输出的张数"
+    },
+    {
+      "name": "failed",
+      "type": "integer",
+      "description": "失败张数，等于 errors.length"
+    },
+    {
+      "name": "images",
+      "type": "array<{index,order,name,path,source,bytes,width,height,format,watermarked}>",
+      "description": "成功清单；index 是原始输入下标，order 是成功顺序，path 是绝对路径"
+    },
+    {
+      "name": "paths",
+      "type": "array<string>",
+      "description": "成功图片的绝对路径，按成功顺序，便于下游直接消费"
+    },
+    {
+      "name": "errors",
+      "type": "array<{index,source,code,message}>",
+      "description": "逐张失败原因；全部失败时 count=0 且 ok=false"
+    }
+  ],
+  "permissions": [
+    "network:public",
+    "disk:artifact"
+  ],
+  "sites": [
+    "*"
+  ],
+  "install": {
+    "source": "market",
+    "verified": false,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  },
+  "files": [
+    "icon.svg",
+    "src/ffmpeg.mjs",
+    "src/image-header.mjs",
+    "src/params.mjs",
+    "src/skill.mjs"
+  ]
+}

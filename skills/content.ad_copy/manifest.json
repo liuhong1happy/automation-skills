@@ -1,0 +1,237 @@
+{
+  "schemaVersion": 1,
+  "id": "content.ad_copy",
+  "version": "0.1.0",
+  "name": "车源营销文案",
+  "summary": "从归一后的车辆字段生成各渠道标题/正文/话题标签，按平台长度上限裁剪；默认纯模板、无网络。",
+  "description": "输入 vehicle.normalize 的输出（或同名字段的扁平对象），输出可以直接交给发布 skill 的 title/body/tags。\n\n确定性模板优先：标题 = 年款 + 品牌 + 车型 + 配置 + 里程/变速箱；正文 = 一行车源标题 + 规格（里程/变速箱/燃料/车身/驱动/车况）+ 价格 + 所在地 + 出口说明 + CTA + 网站；话题标签从品牌、车型、年款、车身、燃料、车况、CarExport/ChinaCars、所在地生成并去重。每个渠道有独立的 title/body/tags 上限（Facebook / Instagram / TikTok / Jiji / Nairaland / WhatsApp / generic），超长按 Unicode code point 截断，正文优先在换行/空格处截断，标签按数量和字符数逐个丢弃，并在 truncated 里标明。渠道上限为 0 表示该渠道不支持该字段（如 WhatsApp 标题、Jiji/Nairaland 标签），输出空值但 truncated=false。重复渠道会按首次出现顺序去重。话题标签保留 Unicode 字母/数字，CJK 与西里尔品牌车型不会被清空。\n\n多语言：en / zh / fr / es / ru 各有一套标签与固定句式；不支持的语言回退 en 并记 unsupported_language。缺字段不会失败，会写 missing_brand / missing_model / missing_year / missing_price / missing_mileage；只有 brand/model/year/title 全缺时才抛 invalid_params。\n\nLLM 完全可选且只能由调用方显式注入：只有 params.useLlm=true 且调用方注入 ctx.llm / ctx.sdk.llm（函数或 {generate}）时才调用 provider；本 skill 自身不 import 任何网络库、不读密钥。注意：当前 runner SDK 契约不注入 llm，因此 useLlm=true 在纯 runner 环境会得到 llm_unavailable 并回退模板；只有嵌入式调用方显式注入时才可用。provider 失败、返回非对象或缺 title/body 时回退模板并写 llm_failed。送给 LLM 的车辆数据被包在 <vehicle_data>...</vehicle_data> 中并声明为不可信数据（防提示词注入），字段长度受限；allowPii=false（默认）时遮蔽 VIN/电话/邮箱，allowPii=true 才把原始 PII 交给 provider。LLM 输出先去控制字符并硬性截断（title 2000 / body 40000 / 50 个标签），再按渠道上限裁剪。\n\n除契约内置错误码外使用：invalid_params（未知渠道、channels 为空或超过 8 个、布尔参数类型错误、完全缺车辆身份字段）。",
+  "icon": "icon.svg",
+  "category": "transform",
+  "tags": [
+    "文案",
+    "营销",
+    "车源",
+    "多语言",
+    "渠道适配"
+  ],
+  "author": "ops-platform",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": false,
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": []
+  },
+  "timeout": {
+    "defaultMs": 30000,
+    "maxMs": 120000
+  },
+  "params": [
+    {
+      "name": "vehicle",
+      "type": "object",
+      "required": false,
+      "description": "推荐传 vehicle.normalize 的输出：{brand,model,trim,year,title,price,mileage,transmission,fuelType,bodyType,drivetrain,condition,...}；也可直接传扁平字段"
+    },
+    {
+      "name": "brand",
+      "type": "string",
+      "required": false,
+      "description": "扁平输入：品牌，如 Toyota"
+    },
+    {
+      "name": "model",
+      "type": "string",
+      "required": false,
+      "description": "扁平输入：车型，如 Corolla"
+    },
+    {
+      "name": "year",
+      "type": "integer",
+      "required": false,
+      "description": "扁平输入：年款"
+    },
+    {
+      "name": "price",
+      "type": "string",
+      "required": false,
+      "description": "扁平输入：价格，数字/字符串/vehicle.normalize 的 {amount,currency,text} 都可"
+    },
+    {
+      "name": "currency",
+      "type": "string",
+      "required": false,
+      "description": "price 为数字时的币种，如 USD / NGN"
+    },
+    {
+      "name": "mileage",
+      "type": "string",
+      "required": false,
+      "description": "扁平输入：里程，数字/字符串/vehicle.normalize 的 {km,miles,value,unit} 都可"
+    },
+    {
+      "name": "mileageUnit",
+      "type": "enum(km,mi)",
+      "required": false,
+      "default": "km",
+      "description": "展示里程单位，默认 km"
+    },
+    {
+      "name": "transmission",
+      "type": "string",
+      "required": false,
+      "description": "变速箱：automatic/manual/cvt/dct 等"
+    },
+    {
+      "name": "fuelType",
+      "type": "string",
+      "required": false,
+      "description": "燃料：petrol/diesel/hybrid/electric 等"
+    },
+    {
+      "name": "bodyType",
+      "type": "string",
+      "required": false,
+      "description": "车身：suv/sedan/hatchback/pickup 等"
+    },
+    {
+      "name": "drivetrain",
+      "type": "string",
+      "required": false,
+      "description": "驱动形式：fwd/rwd/awd/4wd"
+    },
+    {
+      "name": "condition",
+      "type": "string",
+      "required": false,
+      "description": "车况：new/used/import/demo/salvage/certified"
+    },
+    {
+      "name": "location",
+      "type": "string",
+      "required": false,
+      "description": "所在地/交车地，如 Lagos / Guangzhou"
+    },
+    {
+      "name": "priceText",
+      "type": "string",
+      "required": false,
+      "description": "覆盖自动生成的价格文案，如 \"USD 12,800 FOB\""
+    },
+    {
+      "name": "mileageText",
+      "type": "string",
+      "required": false,
+      "description": "覆盖自动生成的里程文案，如 \"71,440 km\""
+    },
+    {
+      "name": "channel",
+      "type": "enum(facebook,instagram,tiktok,jiji,nairaland,whatsapp,generic)",
+      "required": false,
+      "description": "单个渠道；与 channels 二选一，默认 facebook"
+    },
+    {
+      "name": "channels",
+      "type": "array<string>",
+      "required": false,
+      "description": "多渠道输出，最多 8 个；每个都是 facebook/instagram/tiktok/jiji/nairaland/whatsapp/generic"
+    },
+    {
+      "name": "language",
+      "type": "enum(en,zh,fr,es,ru)",
+      "required": false,
+      "default": "en",
+      "description": "文案语言，默认 en；不支持的值回退 en 并 warning"
+    },
+    {
+      "name": "cta",
+      "type": "string",
+      "required": false,
+      "description": "覆盖默认 CTA 文案"
+    },
+    {
+      "name": "website",
+      "type": "string",
+      "required": false,
+      "description": "可选网站/落地页，追加在正文末尾"
+    },
+    {
+      "name": "tags",
+      "type": "array<string>",
+      "required": false,
+      "description": "追加话题标签（可带 # 或不带），会去重并按渠道上限裁剪"
+    },
+    {
+      "name": "includeEmoji",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "正文首行是否加 🚗，默认 true"
+    },
+    {
+      "name": "useLlm",
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "默认 false；只有显式 true 且调用方注入 ctx.llm / ctx.sdk.llm 时才调用 LLM，本 skill 不主动联网。当前 runner SDK 不注入 llm，纯 runner 环境会回退模板"
+    },
+    {
+      "name": "allowPii",
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "默认 false：送给 LLM 的车辆数据会遮蔽 VIN/电话/邮箱。显式 true 才允许把原始 PII 交给注入的 provider"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "ok",
+      "type": "boolean",
+      "description": "生成成功固定为 true"
+    },
+    {
+      "name": "source",
+      "type": "string",
+      "description": "template / llm / mixed"
+    },
+    {
+      "name": "language",
+      "type": "string",
+      "description": "实际使用的语言（回退后）"
+    },
+    {
+      "name": "channels",
+      "type": "array<string>",
+      "description": "本次输出的渠道顺序"
+    },
+    {
+      "name": "variants",
+      "type": "array<{channel,name,source,title,body,tags,tagsText,limits,lengths,truncated}>",
+      "description": "逐渠道文案；lengths 按 code point 计，limits 是该渠道上限"
+    },
+    {
+      "name": "warnings",
+      "type": "array<{field?,channel?,code,message}>",
+      "description": "缺字段、语言回退、LLM 不可用/失败等非致命问题"
+    }
+  ],
+  "permissions": [],
+  "sites": [
+    "*"
+  ],
+  "install": {
+    "source": "market",
+    "verified": false,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  },
+  "files": [
+    "icon.svg",
+    "src/copy.mjs",
+    "src/skill.mjs"
+  ]
+}

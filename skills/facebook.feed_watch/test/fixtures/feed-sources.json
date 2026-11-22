@@ -1,0 +1,53 @@
+{
+  "sources": [
+    {
+      "source": "https://www.facebook.com/lagosdealer",
+      "status": "ok",
+      "count": 3,
+      "posts": [
+        {
+          "url": "https://www.facebook.com/lagosdealer/posts/101",
+          "author": "Lagos Dealer",
+          "authorUrl": "https://www.facebook.com/lagosdealer",
+          "text": "Toyota Camry 2020 for sale, price N8,500,000. Lagos pickup.",
+          "postedAt": "2026-11-22T07:00:00.000Z"
+        },
+        {
+          "url": "https://www.facebook.com/lagosdealer/posts/102",
+          "author": "Lagos Dealer",
+          "authorUrl": "https://www.facebook.com/lagosdealer",
+          "text": "Just arrived: 2019 Honda Accord, clean Tokunbo.",
+          "postedAt": "2026-11-21T10:00:00.000Z"
+        },
+        {
+          "url": "https://www.facebook.com/lagosdealer/posts/103",
+          "author": "Lagos Dealer",
+          "authorUrl": "https://www.facebook.com/lagosdealer",
+          "text": "Weekend opening hours: 9am to 6pm.",
+          "postedAt": "2026-11-20T10:00:00.000Z"
+        }
+      ]
+    },
+    {
+      "source": "https://www.facebook.com/abujamotors",
+      "status": "ok",
+      "count": 2,
+      "posts": [
+        {
+          "url": "https://www.facebook.com/abujamotors/posts/201",
+          "author": "Abuja Motors",
+          "authorUrl": "https://www.facebook.com/abujamotors",
+          "text": "SUV clearance: Toyota Highlander 2021, price on request.",
+          "postedAt": "2026-11-22T06:00:00.000Z"
+        },
+        {
+          "url": "https://www.facebook.com/abujamotors/posts/202",
+          "author": "Abuja Motors",
+          "authorUrl": "https://www.facebook.com/abujamotors",
+          "text": "Old stock from last month: 2018 Lexus RX 350 for sale.",
+          "postedAt": "2026-10-01T10:00:00.000Z"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,263 @@
+{
+  "schemaVersion": 1,
+  "id": "facebook.friend_review",
+  "version": "0.1.0",
+  "name": "Facebook 好友请求与清理",
+  "summary": "按画像条件同意好友请求；只清理台账 scope=bot_added 且不再匹配条件的好友。dryRun 先出显式移除清单，解除好友必须 confirmRemove=true 才执行，不可逆动作不重试。",
+  "description": "好友治理 skill。dryRun 默认 true：读取待处理好友请求与好友列表，产出 planned 同意与显式 removalList，绝不点击同意或解除。\n\n同意请求：\n- 只同意满足 accept.types / accept.minConfidence / accept.keywords 的请求；不满足的保持未处理（不拒绝）。\n- 每人用与 facebook.audience_analyze 相同的词典画像（dealer / importer / buyer_intent）判定；无信号的人跳过。\n\n清理好友（不可逆）：\n- 只考虑 runner 注入的 ctx.trustedLedger 中 action=add_friend|friend_request、scope=bot_added、status=performed|done 的好友；调用方 params.ledger 仅用于 dryRun 预览，绝不用作解除依据。没有可信 ledger 时返回 blocked_ledger_untrusted/needHuman，不执行任何解除。\n- 必须显式 unfriend.enabled=true；scope 只接受 bot_added，传 all 等其它值直接 invalid_params 拒绝。\n- 好友关系需 ≥ minAgeDays（默认 30）；keepIfInteracted=true 时保留有过互动的人；无法归类的人保留（no_signal）。\n- dryRun=true 时只输出 removalList（status=planned），绝不执行删除，即使 confirmRemove=true。\n- dryRun=false 且存在移除项时，必须 confirmRemove=true；否则 removalList 全部标记 blocked_confirm_required，不点任何按钮。\n- 一旦点击最终“解除好友”，先立即写入 unknown 回执/台账，再做风控检查与验证，绝不重试；结果无法确认时停止剩余删除、返回 needHuman=true 并附 result/state。确认对话框必须限定在 [role=dialog] 且文案包含目标姓名；否则不点击。\n\n配额与节奏：请求处理 + 解除好友共用 20/小时、100/天；动作间随机 10–30 秒。配额状态只写入 runner 注入 artifactDir 派生的可信目录（文件锁 + O_NOFOLLOW），不接受 statePath；quotaUsed 只能作为下界，不能重置可信状态。dryRun 不消耗配额。\n\n风控：命中检查点、登录墙、限流或风控提示立即停止全部后续写操作并抛 need_human；不自动登录、不绕过验证码、不批量私信。\n\n台账：actions[] 固定为 {action,scope,status,target,url,at}。accept 的 scope=friend_request；unfriend 的 scope=bot_added；status 统一映射到 server 允许值 observed/planned/done/failed/skipped（performed→done，unknown/blocked→failed）。\n\n错误码：除契约内置的 need_human / page_load_timeout / browser_launch_failed 外，还使用 invalid_params（参数校验失败，含 scope 非 bot_added）、url_not_allowed（主页地址不合规）、selector_timeout（页面结构变化或动作按钮不可点，且非风控）。\n\n已知限制：画像只依赖好友请求/好友列表卡片上可见的姓名与简介（不打开个人主页），信号可能不足；keepIfInteracted=true 时互动状态未知一律保留（fail closed）。",
+  "icon": "icon.svg",
+  "category": "publish",
+  "tags": [
+    "facebook",
+    "好友请求",
+    "好友清理",
+    "画像",
+    "不可逆",
+    "配额",
+    "有副作用",
+    "dryRun"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://www.facebook.com/friends/requests",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": true,
+  "accountRef": "facebook-main",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 900000,
+    "maxMs": 1800000
+  },
+  "params": [
+    {
+      "name": "accept",
+      "type": "object<{enabled,types,minConfidence,keywords}>",
+      "required": false,
+      "default": {
+        "enabled": true,
+        "types": [
+          "dealer",
+          "importer",
+          "buyer_intent"
+        ],
+        "minConfidence": 0.6
+      },
+      "description": "同意请求的条件；enabled 默认 true，types 默认全部，minConfidence 默认 0.6"
+    },
+    {
+      "name": "unfriend",
+      "type": "object<{enabled,scope,minAgeDays,keepIfInteracted,types,minConfidence,keywords}>",
+      "required": false,
+      "default": {
+        "enabled": false,
+        "scope": "bot_added",
+        "minAgeDays": 30,
+        "keepIfInteracted": true
+      },
+      "description": "清理条件；默认关闭。scope 只接受 bot_added；minAgeDays 默认 30；keepIfInteracted 默认 true"
+    },
+    {
+      "name": "confirmRemove",
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "解除好友的显式确认。dryRun=false 且不传 true 时只输出 blocked_confirm_required 清单，绝不删除"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "默认 true：只读列表并输出 planned/removalList，不执行同意或解除"
+    },
+    {
+      "name": "ledger",
+      "type": "array<{action,scope,status,target,url,at}>",
+      "required": false,
+      "description": "仅用于 dryRun 预览的调用方台账；非 dryRun 时忽略。真正的解除好友只认 runner 注入的 ctx.trustedLedger（需 accountRef/companyId 绑定）"
+    },
+    {
+      "name": "quotaUsed",
+      "type": "object<{reviewHourly,reviewDaily}>",
+      "required": false,
+      "description": "调用方带入的已用次数；只能作为下界，不能重置 runner 注入 artifactDir 下持久化的可信配额"
+    },
+    {
+      "name": "hourlyQuota",
+      "type": "integer",
+      "required": false,
+      "default": 20,
+      "description": "每小时上限，默认 20；只能调低"
+    },
+    {
+      "name": "dailyQuota",
+      "type": "integer",
+      "required": false,
+      "default": 100,
+      "description": "每日上限，默认 100；只能调低"
+    },
+    {
+      "name": "maxRequests",
+      "type": "integer",
+      "required": false,
+      "default": 100,
+      "description": "本次最多处理的待处理请求数，默认 100，范围 1–200"
+    },
+    {
+      "name": "maxFriends",
+      "type": "integer",
+      "required": false,
+      "default": 200,
+      "description": "本次最多读取的好友数，默认 200，范围 1–500"
+    },
+    {
+      "name": "accountRef",
+      "type": "string",
+      "required": false,
+      "default": "facebook-main",
+      "description": "已登录 Facebook 的持久 Chrome profile 名称"
+    },
+    {
+      "name": "headless",
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "写操作默认 false（有头，便于人工接管）"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 900000,
+      "description": "执行预算，默认 900000，范围 60000–1800000（sidecar 外层上限）"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "site",
+      "type": "string",
+      "description": "固定 facebook.com"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "description": "本次是否只读"
+    },
+    {
+      "name": "accountRef",
+      "type": "string",
+      "description": "持久 profile 名称"
+    },
+    {
+      "name": "confirmRemove",
+      "type": "boolean",
+      "description": "调用方是否显式确认解除好友"
+    },
+    {
+      "name": "confirmRequired",
+      "type": "boolean",
+      "description": "存在待移除项但未确认；为 true 时不会执行任何解除"
+    },
+    {
+      "name": "accept",
+      "type": "object<{enabled,criteria,seen,planned}>",
+      "description": "请求处理配置与计数"
+    },
+    {
+      "name": "unfriend",
+      "type": "object<{enabled,scope,criteria,minAgeDays,keepIfInteracted,botAddedInLedger,removalCandidates,blockedReason}>",
+      "description": "清理配置与范围内好友/候选数；没有可信 ledger 时 blockedReason=blocked_ledger_untrusted，retention 不会执行任何解除"
+    },
+    {
+      "name": "ledgerTrust",
+      "type": "string",
+      "description": "runner = 使用 ctx.trustedLedger；caller_preview = dryRun 预览使用调用方 ledger；untrusted = 没有可信来源，禁止解除"
+    },
+    {
+      "name": "quotaScope",
+      "type": "string",
+      "description": "server = 使用 artifactDir 派生的跨运行可信状态；per_run = 没有可信状态目录，仅本次运行内限额"
+    },
+    {
+      "name": "warnings",
+      "type": "array<string>",
+      "description": "降级提示，例如 quotaScope=per_run"
+    },
+    {
+      "name": "quota",
+      "type": "object<{dailyUsed,dailyLimit,hourlyUsed,hourlyLimit,dailyRemaining,hourlyRemaining}>",
+      "description": "共用审核配额计数"
+    },
+    {
+      "name": "counts",
+      "type": "object<{requestsSeen,requestsPlanned,requestsAccepted,requestsUnknown,removalsPlanned,removalsPerformed,removalsBlocked,removalsUnknown,skipped}>",
+      "description": "结果计数"
+    },
+    {
+      "name": "removalList",
+      "type": "array<{target,uid,url,name,status,reason,leadType,confidence,friendSinceDays,signals,errorCode}>",
+      "description": "显式移除清单；status=planned / blocked_confirm_required / blocked_quota_exceeded / blocked_ledger_untrusted / performed / unknown / failed / skipped"
+    },
+    {
+      "name": "performed",
+      "type": "array<{target,action,url,status,errorCode,at}>",
+      "description": "每个尝试过的目标回执；action=accept/unfriend，status=planned/performed/unknown/failed"
+    },
+    {
+      "name": "skipped",
+      "type": "array<{target,url,action,reason,errorCode}>",
+      "description": "跳过原因：not_bot_added / still_matches / no_signal / friend_since_unknown / too_new / interacted / criteria_not_met / accept_disabled / unfriend_disabled / duplicate_* / quota_exceeded / selector_not_found / target_not_verified / target_name_missing / blocked_ledger_untrusted / blocked_ledger_account_mismatch / deadline_reached"
+    },
+    {
+      "name": "actions",
+      "type": "array<{action,scope,status,target,url,at}>",
+      "description": "服务端台账；accept scope=friend_request，unfriend scope=bot_added"
+    },
+    {
+      "name": "needHuman",
+      "type": "boolean",
+      "description": "不可逆动作结果不确定（解除后无法确认）或没有可信 ledger 时出现，供服务端转人工核对"
+    },
+    {
+      "name": "stateSaveError",
+      "type": "string",
+      "description": "可信状态落盘失败时的错误信息（正常情况下为 null）"
+    },
+    {
+      "name": "tookMs",
+      "type": "integer",
+      "description": "总耗时（毫秒）"
+    }
+  ],
+  "permissions": [
+    "network:facebook.com",
+    "account:facebook-main",
+    "disk:artifact"
+  ],
+  "sites": [
+    "facebook.com"
+  ],
+  "install": {
+    "source": "market",
+    "verified": false,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  },
+  "files": [
+    "icon.svg",
+    "src/criteria.mjs",
+    "src/params.mjs",
+    "src/skill.mjs",
+    "src/state.mjs"
+  ]
+}

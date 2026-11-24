@@ -28,6 +28,7 @@ import {
   filterProfileLinks,
   inferCountry,
   isWithinWindow,
+  matchVehicleTerms,
   matchesCountryFilters,
   normalizeParams,
   parseCommentAuthorName,
@@ -44,7 +45,7 @@ import {
 import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.1.9';
+export const version = '0.1.10';
 
 const NAV_TIMEOUT_MAX = 45000;
 const WAIT_FIRST_ARTICLE_MS = 15000;
@@ -342,6 +343,25 @@ function extractFeedPosts({ limit }) {
   }
 
   return posts;
+}
+
+/** 点开正文的「… 展开 / See more」，只展开文本，不点赞/评论/分享。 */
+function expandSeeMore() {
+  const pattern = /^(?:…\s*)?(?:see more|展开|voir plus|ver más|mehr anzeigen|المزيد)$/i;
+  const candidates = document.querySelectorAll('div[role="button"], span[role="button"], div[tabindex], a[role="button"]');
+  let clicked = 0;
+  for (const element of candidates) {
+    const label = String(element.innerText || element.textContent || '').replace(/\s+/g, ' ').trim();
+    if (!pattern.test(label)) continue;
+    try {
+      element.click();
+      clicked += 1;
+    } catch {
+      // 展开失败不影响后续文本抽取。
+    }
+    if (clicked >= 5) break;
+  }
+  return clicked;
 }
 
 /** 帖子永久链接页：正文、作者、时间（比信息流卡片更干净）。 */
@@ -1611,7 +1631,11 @@ export async function execute({ params, ctx }) {
             continue;
           }
           const preParsed = vehiclesFromPost({ text: raw.text, url: raw.url, postedAt: raw.postedAt }, terms, options.exchangeRates);
-          if (preParsed.kind === 'ignore') {
+          // 卡片正文常被「… 展开」截断，价格/在售词可能还没渲染出来；只要出现
+          // 车辆术语就打开永久链接读全文，再按全文判定 sell / buy / ignore。
+          const truncated = /(?:…|\.\.\.)\s*(?:展开|see more|voir plus|ver más)/i.test(raw.text);
+          if (preParsed.kind === 'ignore'
+            && !(truncated && matchVehicleTerms(raw.text, terms).length > 0)) {
             ignoredCount += 1;
             continue;
           }
@@ -1619,6 +1643,9 @@ export async function execute({ params, ctx }) {
           try {
             await navigate(page, raw.url, ctx, deadline, `${target.kind} post`);
             await assertSession(page, ctx, options.accountRef, options.headless, `${target.kind} post`);
+            // 永久链接页的正文也可能折叠在「… 展开 / See more」后。
+            await ctx.sdk.abortable(page.evaluate(expandSeeMore), ctx.signal).catch(() => {});
+            await sleepAbortable(ctx, 700);
             const pageInfo = (await ctx.sdk.abortable(page.evaluate(extractPostPage), ctx.signal)) ?? null;
             const postedAtRaw = pageInfo?.postedAt ?? raw.postedAt ?? raw.timeText;
             const date = parseFacebookTime(postedAtRaw, now);

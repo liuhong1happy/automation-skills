@@ -620,8 +620,11 @@ test('static: the only click in the skill is the read-only comment expander', as
   ]) {
     assert.equal(pattern.test(source), false, `skill.mjs contains a write-capable call: ${pattern}`);
   }
-  // 唯一允许的点击是 expandMoreComments 内的 element.click()。
+  // 允许的点击只有两处只读展开：评论「查看更多评论」与正文「… 展开」。
   const clicks = source.match(/\.click\s*\(/g) ?? [];
-  assert.equal(clicks.length, 1);
+  assert.equal(clicks.length, 2);
   assert.match(source, /element\.click\(\)/);
+  for (const fn of ['expandMoreComments', 'expandSeeMore']) {
+    assert.ok(source.includes(`function ${fn}()`), `${fn} must exist`);
+  }
 });

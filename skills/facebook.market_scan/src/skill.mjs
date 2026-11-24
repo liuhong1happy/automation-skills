@@ -45,7 +45,7 @@ import {
 import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.1.11';
+export const version = '0.1.12';
 
 const NAV_TIMEOUT_MAX = 45000;
 const WAIT_FIRST_ARTICLE_MS = 15000;
@@ -335,7 +335,8 @@ function extractFeedPosts({ limit }) {
     if (!postedAt) {
       const line = clean(article.innerText).split('\n').map((item) => item.trim())
         .find((item) => /(?:\d+\s*(?:分钟|小时|天|周|个月|年)前|\d{4}年\d{1,2}月\d{1,2}日|\d{1,2}月\d{1,2}日|\b\d+\s*(?:m|h|d|w)\b)/.test(item));
-      if (line) timeText = line.slice(0, 80);
+      const token = line && line.match(/(?:\d+\s*(?:分钟|小时|天|周|个月|年)前|\d{4}年\d{1,2}月\d{1,2}日|\d{1,2}月\d{1,2}日|\d+\s*(?:m|h|d|w)\b)/i);
+      if (token) timeText = token[0];
     }
 
     if (!text && !authorHref) continue;
@@ -418,7 +419,8 @@ function extractPostPage() {
   if (!postedAt) {
     const line = clean(post.innerText).split('\n').map((item) => item.trim())
       .find((item) => /(?:\d+\s*(?:分钟|小时|天|周|个月|年)前|\d{4}年\d{1,2}月\d{1,2}日|\d{1,2}月\d{1,2}日)/.test(item));
-    if (line) postedAt = line.slice(0, 80);
+    const token = line && line.match(/(?:\d+\s*(?:分钟|小时|天|周|个月|年)前|\d{4}年\d{1,2}月\d{1,2}日|\d{1,2}月\d{1,2}日)/);
+    if (token) postedAt = token[0];
   }
 
   return { text: text || null, authorHref, authorName, postedAt };
@@ -1616,17 +1618,20 @@ export async function execute({ params, ctx }) {
         // 2) 逐帖打开永久链接：群组/主页卡片不暴露作者主页链接，帖子页才有。
         let feedCustomers = 0;
         let visited = 0;
+        const feedStats = { ignored: 0, noPermalink: 0, noAuthor: 0, outsideWindow: 0, postErrors: 0 };
         for (const raw of rawPosts) {
           if (Date.now() >= deadline) {
             skipped.push({ stage: target.kind, target: raw.url ?? target.url, reason: 'deadline_reached' });
             break;
           }
           if (!raw.url) {
+            feedStats.noPermalink += 1;
             skipped.push({ stage: target.kind, target: hashRef(raw.text ?? target.url), reason: 'no_permalink' });
             continue;
           }
           // 先用卡片正文做一次本地判定：纯晒车/无关帖不打开永久链接，节省预算。
           if (!raw.text) {
+            feedStats.ignored += 1;
             ignoredCount += 1;
             continue;
           }
@@ -1636,6 +1641,7 @@ export async function execute({ params, ctx }) {
           const truncated = /(?:…|\.\.\.)\s*(?:展开|see more|voir plus|ver más)/i.test(raw.text);
           if (preParsed.kind === 'ignore'
             && !(truncated && matchVehicleTerms(raw.text, terms).length > 0)) {
+            feedStats.ignored += 1;
             ignoredCount += 1;
             continue;
           }
@@ -1650,6 +1656,7 @@ export async function execute({ params, ctx }) {
             const postedAtRaw = pageInfo?.postedAt ?? raw.postedAt ?? raw.timeText;
             const date = parseFacebookTime(postedAtRaw, now);
             if (!date || !isWithinWindow(date, options.xDays, now)) {
+              feedStats.outsideWindow += 1;
               skipped.push({ stage: target.kind, target: raw.url, reason: 'outside_window' });
               continue;
             }
@@ -1665,6 +1672,7 @@ export async function execute({ params, ctx }) {
               options.exchangeRates,
             );
             if (parsed.kind === 'ignore') {
+              feedStats.ignored += 1;
               ignoredCount += 1;
               continue;
             }
@@ -1672,6 +1680,7 @@ export async function execute({ params, ctx }) {
             const authorHrefResolved = pageInfo?.authorHref ?? raw.authorHref;
             const authorProfile = authorHrefResolved ? parseProfileLink(authorHrefResolved) : null;
             if (!authorProfile) {
+              feedStats.noAuthor += 1;
               skipped.push({ stage: target.kind, target: raw.url, reason: 'author_unavailable' });
               continue;
             }
@@ -1704,6 +1713,7 @@ export async function execute({ params, ctx }) {
               }
             }
             if (!classified.customerType) {
+              feedStats.ignored += 1;
               ignoredCount += 1;
               continue;
             }
@@ -1770,12 +1780,13 @@ export async function execute({ params, ctx }) {
           } catch (error) {
             if (isAbort(error, sdk)) throw error;
             if (error instanceof sdk.SkillError && error.code === 'need_human') throw error;
+            feedStats.postErrors += 1;
             skipped.push({ stage: target.kind, target: raw.url, reason: 'post_read_failed' });
             log(ctx, 'warn', `${target.kind} post failed: ${scrubMessage(error)}`);
           }
           await sleepAbortable(ctx, jitter(options.postPauseMs));
         }
-        log(ctx, 'info', `${target.kind} feed: ${visited} post(s) opened, ${feedCustomers} author customer(s)`);
+        log(ctx, 'info', `${target.kind} feed: ${rawPosts.length} card(s), ${visited} opened, ${feedCustomers} author customer(s); ignored=${feedStats.ignored} no_permalink=${feedStats.noPermalink} no_author=${feedStats.noAuthor} outside_window=${feedStats.outsideWindow} errors=${feedStats.postErrors}`);
       } catch (error) {
         if (isAbort(error, sdk)) throw error;
         if (error instanceof sdk.SkillError && error.code === 'need_human') throw error;

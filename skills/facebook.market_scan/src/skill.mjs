@@ -45,7 +45,7 @@ import {
 import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.1.10';
+export const version = '0.1.11';
 
 const NAV_TIMEOUT_MAX = 45000;
 const WAIT_FIRST_ARTICLE_MS = 15000;
@@ -1686,12 +1686,23 @@ export async function execute({ params, ctx }) {
               skipped.push({ stage: target.kind, target: raw.url, reason: 'country_unmatched' });
               continue;
             }
-            const classified = classifyCustomerByTerms({
+            let classified = classifyCustomerByTerms({
               headline: '',
               texts: [text],
               vehicles: parsed.vehicles,
               terms,
             });
+            // 帖文已判定为在售/求购时，作者本身就是卖家/买家；即使没抽到具体
+            // 车型字段（品牌不在词表、图片帖等），也按帖子类型入客户表。
+            if (!classified.customerType) {
+              if (parsed.kind === 'sell') {
+                classified = { customerType: 'dealer', confidence: 0.7, segment: 'b2b', language: null };
+              } else if (parsed.kind === 'buy_intent') {
+                classified = { customerType: 'buyer', confidence: 0.72, segment: 'b2c', language: null };
+              } else if (parsed.kind === 'procure_intent') {
+                classified = { customerType: 'procurement', confidence: 0.7, segment: 'b2b', language: null };
+              }
+            }
             if (!classified.customerType) {
               ignoredCount += 1;
               continue;

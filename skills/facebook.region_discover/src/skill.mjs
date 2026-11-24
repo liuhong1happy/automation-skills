@@ -1,4 +1,4 @@
-// skill: facebook.region_discover@0.1.0
+// skill: facebook.region_discover@0.1.1
 //
 // 当 following / friends 覆盖不足时，按国家/城市/语言关键词在 Facebook 搜索
 // 公共主页、个人主页与群组，输出候选清单，供 facebook.market_scan 或人工筛选。
@@ -25,7 +25,7 @@ import {
 } from './params.mjs';
 
 export const id = 'facebook.region_discover';
-export const version = '0.1.0';
+export const version = '0.1.1';
 
 const NAV_TIMEOUT_MAX = 45000;
 const WAIT_RESULTS_MS = 12000;
@@ -573,7 +573,8 @@ export async function execute({ params, ctx }) {
     log(
       ctx,
       'info',
-      `done: ${result.candidateCount} candidate(s), ${result.searched} search page(s)`
+      `done: ${result.candidateCount} candidate(s), ${result.candidateUrls.length} candidate URL(s), `
+        + `${result.searched} search page(s)`
         + `${result.skipped.length ? `, ${result.skipped.length} skipped` : ''}`
         + ` in ${result.tookMs}ms`,
     );

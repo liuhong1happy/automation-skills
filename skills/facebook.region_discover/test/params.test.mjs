@@ -463,12 +463,13 @@ test('buildResult: fixed output shape and derived count', () => {
   });
   assert.deepEqual(Object.keys(result), [
     'site', 'countries', 'cities', 'maxCandidates', 'searched', 'groupsScanned',
-    'candidates', 'candidateCount', 'skipped', 'tookMs',
+    'candidates', 'candidateCount', 'candidateUrls', 'skipped', 'tookMs',
   ]);
   assert.equal(result.site, 'facebook.com');
   assert.equal(result.candidateCount, 1);
   assert.equal(result.searched, 2);
   assert.equal(result.groupsScanned, 1);
+  assert.deepEqual(result.candidateUrls, ['https://www.facebook.com/profile.php?id=1000001']);
 });
 
 test('buildResult: dedupes by identity URL and merges keywords, keeping higher confidence', () => {
@@ -555,6 +556,81 @@ test('buildResult: negative counters become zero', () => {
   assert.equal(result.searched, 0);
   assert.equal(result.groupsScanned, 0);
   assert.equal(result.tookMs, 0);
+});
+
+/* ------------------------------------------------------------------ */
+/* candidateUrls（pipeline 交接给 facebook.market_scan）                */
+/* ------------------------------------------------------------------ */
+
+test('buildResult: candidateUrls is an empty array without candidates', () => {
+  assert.deepEqual(buildResult({}).candidateUrls, []);
+  assert.deepEqual(buildResult({ candidates: [] }).candidateUrls, []);
+});
+
+test('buildResult: candidateUrls keeps dealer/importer profiles in confidence order', () => {
+  const result = buildResult({
+    candidates: [
+      makeCandidate({ uid: 'low', profileUrl: 'https://www.facebook.com/profile.php?id=3', confidence: 0.4 }),
+      makeCandidate({ uid: 'high', profileUrl: 'https://www.facebook.com/profile.php?id=1', confidence: 0.9, candidateType: 'importer' }),
+      makeCandidate({ uid: 'mid', profileUrl: 'https://www.facebook.com/profile.php?id=2', confidence: 0.6 }),
+    ],
+  });
+  assert.deepEqual(result.candidateUrls, [
+    'https://www.facebook.com/profile.php?id=1',
+    'https://www.facebook.com/profile.php?id=2',
+    'https://www.facebook.com/profile.php?id=3',
+  ]);
+});
+
+test('buildResult: group/unknown and page-only candidates stay out of candidateUrls', () => {
+  const result = buildResult({
+    candidates: [
+      makeCandidate({ uid: 'g1', candidateType: 'group', profileUrl: 'https://www.facebook.com/profile.php?id=7' }),
+      makeCandidate({ uid: 'u1', candidateType: 'unknown', profileUrl: 'https://www.facebook.com/profile.php?id=8' }),
+      makeCandidate({ uid: 'p1', candidateType: 'dealer', profileUrl: null, pageUrl: 'https://www.facebook.com/lagosautodealer' }),
+      makeCandidate({ uid: 'ok', candidateType: 'dealer', profileUrl: 'https://www.facebook.com/profile.php?id=9' }),
+    ],
+  });
+  assert.deepEqual(result.candidateUrls, ['https://www.facebook.com/profile.php?id=9']);
+});
+
+test('buildResult: candidateUrls dedupes repeated profile URLs', () => {
+  const result = buildResult({
+    candidates: [
+      makeCandidate({ uid: 'a', name: 'A', profileUrl: 'https://www.facebook.com/profile.php?id=42', confidence: 0.9 }),
+      makeCandidate({ uid: 'b', name: 'B', profileUrl: 'https://www.facebook.com/profile.php?id=42', confidence: 0.5 }),
+    ],
+  });
+  assert.equal(result.candidateCount, 1);
+  assert.deepEqual(result.candidateUrls, ['https://www.facebook.com/profile.php?id=42']);
+});
+
+test('buildResult: candidateUrls is truncated at maxCandidates after sorting', () => {
+  const candidates = Array.from({ length: 4 }, (_, index) => makeCandidate({
+    uid: `u${index}`,
+    profileUrl: `https://www.facebook.com/profile.php?id=100000${index}`,
+    confidence: 0.9 - index * 0.1,
+  }));
+  const result = buildResult({ candidates, maxCandidates: 2 });
+  assert.equal(result.candidateUrls.length, 2);
+  assert.deepEqual(result.candidateUrls, [
+    'https://www.facebook.com/profile.php?id=1000000',
+    'https://www.facebook.com/profile.php?id=1000001',
+  ]);
+});
+
+test('buildResult: candidateUrls drops non-https, foreign-host and malformed URLs', () => {
+  const result = buildResult({
+    candidates: [
+      makeCandidate({ uid: 'http', profileUrl: 'http://www.facebook.com/profile.php?id=1' }),
+      makeCandidate({ uid: 'evil', profileUrl: 'https://evil.com/profile.php?id=2' }),
+      makeCandidate({ uid: 'creds', profileUrl: 'https://u:p@www.facebook.com/profile.php?id=3' }),
+      makeCandidate({ uid: 'port', profileUrl: 'https://www.facebook.com:8443/profile.php?id=4' }),
+      makeCandidate({ uid: 'junk', profileUrl: 'not a url' }),
+      makeCandidate({ uid: 'ok', profileUrl: 'https://m.facebook.com/profile.php?id=5' }),
+    ],
+  });
+  assert.deepEqual(result.candidateUrls, ['https://m.facebook.com/profile.php?id=5']);
 });
 
 /* ------------------------------------------------------------------ */

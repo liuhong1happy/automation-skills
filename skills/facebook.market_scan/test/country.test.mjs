@@ -34,6 +34,53 @@ const REQUIRED_CITY_CASES = [
   ['TJ', 'Dushanbe'], ['TJ', 'Khujand'],
 ];
 
+const EXPANDED_CITY_CASES = [
+  ['DZ', 'Algiers'], ['DZ', 'Oran'], ['TN', 'Sfax'], ['LY', 'Benghazi'],
+  ['SD', 'Khartoum'], ['BW', 'Gaborone'], ['NA', 'Windhoek'],
+  ['GN', 'Conakry'], ['SL', 'Freetown'], ['LR', 'Monrovia'], ['GM', 'Banjul'],
+  ['MW', 'Lilongwe'], ['MG', 'Antananarivo'], ['MU', 'Port Louis'],
+  ['DJ', 'Djibouti'], ['SO', 'Mogadishu'], ['ER', 'Asmara'], ['SS', 'Juba'],
+  ['MR', 'Nouakchott'], ['TD', "N'Djamena"], ['CF', 'Bangui'], ['GQ', 'Malabo'],
+  ['CD', 'Kinshasa'], ['AO', 'Luanda'], ['MZ', 'Maputo'], ['ZM', 'Lusaka'],
+  ['ZW', 'Harare'], ['RW', 'Kigali'], ['BI', 'Bujumbura'], ['ML', 'Bamako'],
+  ['BF', 'Ouagadougou'], ['NE', 'Niamey'], ['TG', 'Lome'], ['BJ', 'Cotonou'],
+  ['CG', 'Brazzaville'], ['GA', 'Libreville'],
+  ['MM', 'Yangon'], ['KH', 'Phnom Penh'], ['LA', 'Vientiane'],
+  ['BN', 'Bandar Seri Begawan'], ['TL', 'Dili'],
+  ['TM', 'Ashgabat'], ['AZ', 'Baku'], ['GE', 'Tbilisi'], ['AM', 'Yerevan'], ['MN', 'Ulaanbaatar'],
+  ['CL', 'Santiago'], ['CO', 'Medellin'], ['PE', 'Arequipa'], ['EC', 'Guayaquil'],
+  ['DO', 'Santo Domingo'], ['GT', 'Quetzaltenango'], ['PA', 'Colon'],
+  ['PY', 'Asuncion'], ['UY', 'Montevideo'], ['BO', 'Cochabamba'], ['VE', 'Maracaibo'],
+  ['CR', 'Alajuela'], ['MX', 'Monterrey'], ['BR', 'Curitiba'],
+];
+
+test('detectCity: expanded country/city dictionary resolves text to the right country', () => {
+  for (const [countryCode, city] of EXPANDED_CITY_CASES) {
+    const detected = detectCity(`Toyota Hilux for sale in ${city}`);
+    assert.ok(detected, `missing city ${city}`);
+    assert.equal(detected.countryCode, countryCode, `${city} should map to ${countryCode}`);
+    assert.equal(detected.city, city, city);
+  }
+});
+
+test('inferCountry: expanded countries carry region plus city and keep unknown when no signal', () => {
+  const cases = [
+    ['Car dealer in Algiers, Algeria', 'DZ', 'North Africa'],
+    ['Car dealer in Gaborone, Botswana', 'BW', 'Southern Africa'],
+    ['Car dealer in Dili, Timor-Leste', 'TL', 'Southeast Asia'],
+    ['Car dealer in Baku, Azerbaijan', 'AZ', 'Central Asia'],
+    ['Car dealer in Medellin, Colombia', 'CO', 'South America'],
+    ['Car dealer in Santo Domingo, Dominican Republic', 'DO', 'North America'],
+  ];
+  for (const [bioText, countryCode, region] of cases) {
+    const result = inferCountry({ bioText });
+    assert.equal(result.countryCode, countryCode, bioText);
+    assert.equal(result.region, region, bioText);
+    assert.ok(result.city, bioText);
+  }
+  assert.equal(inferCountry({ bioText: 'Just a car enthusiast' }).countryCode, null);
+});
+
 test('detectCity: covers every required country with major cities', () => {
   for (const [countryCode, city] of REQUIRED_CITY_CASES) {
     const detected = detectCity(`Cars available in ${city}`);

@@ -1123,13 +1123,32 @@ function compareNullableText(a, b) {
   return String(a).localeCompare(String(b));
 }
 
+/** profileUrl 必须是合法的 https facebook.com 地址；否则无法交给后续 pipeline。 */
+function isPlayableProfileUrl(value) {
+  if (typeof value !== 'string' || value.trim() !== value || value === '') return false;
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== 'https:') return false;
+  if (url.username || url.password) return false;
+  if (!FACEBOOK_HOSTS.has(url.hostname.toLowerCase())) return false;
+  if (url.port && url.port !== '443') return false;
+  return true;
+}
+
 /**
  * 输出固定形状：
  *   { site, countries, cities, maxCandidates, searched, groupsScanned,
- *     candidates, candidateCount, skipped, tookMs }
+ *     candidates, candidateCount, candidateUrls, skipped, tookMs }
  *
  * candidates 按 confidence 降序，再按 name / uid 升序（null 排后），最多 maxCandidates；
  * 相同身份链接的候选合并 matchedKeywords，保留置信度更高的一条。
+ * candidateUrls 是可直接传给 facebook.market_scan.profileUrls 的地址清单：
+ * 只收 candidateType 为 dealer / importer 且 profileUrl 为合法 https facebook.com
+ * 地址的候选，按 confidence 降序、URL 去重，最多 maxCandidates 条。
  * skipped 按 stage/target/reason 去重排序，最多 SKIPPED_LIMIT 条。
  */
 export function buildResult({
@@ -1168,6 +1187,17 @@ export function buildResult({
     ))
     .slice(0, limit);
 
+  const candidateUrls = [];
+  const seenUrls = new Set();
+  for (const candidate of sorted) {
+    if (candidateUrls.length >= limit) break;
+    if (candidate.candidateType !== 'dealer' && candidate.candidateType !== 'importer') continue;
+    const url = candidate.profileUrl;
+    if (!isPlayableProfileUrl(url) || seenUrls.has(url)) continue;
+    seenUrls.add(url);
+    candidateUrls.push(url);
+  }
+
   const seenSkipped = new Set();
   const dedupedSkipped = [];
   for (const raw of Array.isArray(skipped) ? skipped : []) {
@@ -1193,6 +1223,7 @@ export function buildResult({
     groupsScanned: nonNegativeInt(groupsScanned, 0),
     candidates: sorted,
     candidateCount: sorted.length,
+    candidateUrls,
     skipped: dedupedSkipped.slice(0, SKIPPED_LIMIT),
     tookMs: nonNegativeInt(tookMs, 0),
   };

@@ -1,4 +1,4 @@
-# facebook.region_discover@0.1.0
+# facebook.region_discover@0.1.1
 
 当运营账号的 following / friends 在目标国家覆盖不足时，按 **国家 / 城市 / 语言关键词** 在 Facebook 搜索车商主页、个人主页和群组，输出候选清单，供 `facebook.market_scan` 或人工筛选使用。
 
@@ -76,6 +76,9 @@
     }
   ],
   "candidateCount": 1,
+  "candidateUrls": [
+    "https://www.facebook.com/profile.php?id=1000012345"
+  ],
   "skipped": [{"stage": "search", "target": "a1b2c3d4e5", "reason": "search_empty"}],
   "tookMs": 123456
 }
@@ -90,6 +93,7 @@
 - 所有 URL 在输出前校验为 https 的 facebook.com 家族地址，不合格置 `null`。
 - `confidence` 是可见证据的确定性启发式（身份链接 0.45、姓名 0.15、命中词每条约 0.1、类型明确 0.1、国家/城市各 0.05，上限 0.99），不是模型判断。
 - 结果按 `confidence` 降序，再按 `name` / `uid` 升序（`null` 排后），最多 `maxCandidates`。
+- `candidateUrls` 是可直接交给 pipeline 下一步 `facebook.market_scan.profileUrls` 的地址清单：只包含 `candidateType` 为 `dealer` / `importer` 且 `profileUrl` 为合法 `https://…facebook.com` 地址的候选，按 `confidence` 降序、URL 去重，最多 `maxCandidates` 条。群组、`unknown`、只有 `pageUrl` 的候选不会进入该字段。
 - 日志与 `skipped.target` 只使用 URL 的 sha256 前 10 位，不打印昵称或完整主页 URL。
 
 ## 错误码

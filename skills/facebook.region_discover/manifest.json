@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
   "id": "facebook.region_discover",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "name": "Facebook 区域车商发现",
   "summary": "按国家/城市/语言关键词搜索 Facebook 车商主页、个人与群组，输出候选清单供后续市场扫描或人工筛选；只读，不关注、不加好友、不私信。",
-  "description": "区域发现 skill：当运营账号已有的 following/friends 在目标国家覆盖不足时，用已登录的持久 Chrome profile 打开 Facebook 搜索页，按国家语言包生成查询词，在公共主页（/search/pages/）、个人（/search/people/）、群组（/search/groups/）与指定群组（/groups/<id>/search/）中滚动收集候选，输出 uid / name / profileUrl / pageUrl / candidateType（dealer/importer/group/unknown）/ countryCode / city / matchedKeywords / evidenceUrl / source / confidence，供 facebook.market_scan 或人工筛选使用。\n\n行为约定：\n- 纯只读：不关注、不加好友、不点赞、不评论、不发私信、不点提交类按钮。\n- 单线程：一个浏览器、一个页面，所有搜索串行 await，禁止并发打开搜索页。\n- 默认节奏：搜索页之间 3–8 秒随机间隔（minDelayMs/maxDelayMs），每页滚动 2–4 次（pagePauseMs 控制滚动后的等待）。\n- countries（ISO 3166-1 alpha-2）与 groups 至少给一个；cities 为空时用英文国名作为地理限定词；keywords 为空时按国家语言包（en/fr/pt/ar/sw/vi/id/th/ms/ru/uz/kk）生成默认词条，关键词只按各语言词典做整词匹配，不做翻译。\n- 查询计划有 60 页上限；同一 target + 查询文本只保留第一次出现，先出现的国家/城市作为归属。指定群组优先于通用搜索。\n- 候选 identity 链接只接受 https facebook.com 家族：/profile.php?id=、/people/<name>/<id>、单段 vanity 路径、/groups/<id>。无法可靠区分公共主页与个人主页时按查询入口处理（pages→page，people→profile），这是 best-effort。群组候选没有个人主页，群组地址放在 pageUrl。\n- 字段抽不到时统一为 null / []，不臆造：uid 只在链接里带数字 ID 或 slug 时给出；countryCode/city 只来自查询上下文，不从资料猜测；matchedKeywords 只收 name 与卡片文本中实际出现的词条。\n- confidence 是可见证据的确定性启发式（身份链接 0.45、姓名 0.15、命中词每条约 0.1、类型明确 0.1、国家/城市各 0.05，上限 0.99），不是模型判断。\n- 登录墙、checkpoint、验证码、限流/风控文案命中时立即停止并抛 need_human，不自动登录、不重试、不绕过；群组无权访问记入 skipped，不当作成功。\n- 日志不打印昵称与完整主页 URL，只用 sha256 前 10 位引用；结果中的 evidenceUrl 为触发候选的搜索页或群组页。\n\n错误码：除契约内置的 need_human / page_load_timeout / browser_launch_failed 外，还使用 invalid_params（参数校验失败）、url_not_allowed（URL 不是允许的 Facebook 地址）、no_candidates_found（搜索页可访问但 0 条候选，区别于成功空结果）。",
+  "description": "区域发现 skill：当运营账号已有的 following/friends 在目标国家覆盖不足时，用已登录的持久 Chrome profile 打开 Facebook 搜索页，按国家语言包生成查询词，在公共主页（/search/pages/）、个人（/search/people/）、群组（/search/groups/）与指定群组（/groups/<id>/search/）中滚动收集候选，输出 uid / name / profileUrl / pageUrl / candidateType（dealer/importer/group/unknown）/ countryCode / city / matchedKeywords / evidenceUrl / source / confidence，并额外输出 candidateUrls（candidateType 为 dealer/importer 且 profileUrl 合法的 https facebook.com 地址，按 confidence 降序去重），供 facebook.market_scan 或人工筛选使用。\n\n行为约定：\n- 纯只读：不关注、不加好友、不点赞、不评论、不发私信、不点提交类按钮。\n- 单线程：一个浏览器、一个页面，所有搜索串行 await，禁止并发打开搜索页。\n- 默认节奏：搜索页之间 3–8 秒随机间隔（minDelayMs/maxDelayMs），每页滚动 2–4 次（pagePauseMs 控制滚动后的等待）。\n- countries（ISO 3166-1 alpha-2）与 groups 至少给一个；cities 为空时用英文国名作为地理限定词；keywords 为空时按国家语言包（en/fr/pt/ar/sw/vi/id/th/ms/ru/uz/kk）生成默认词条，关键词只按各语言词典做整词匹配，不做翻译。\n- 查询计划有 60 页上限；同一 target + 查询文本只保留第一次出现，先出现的国家/城市作为归属。指定群组优先于通用搜索。\n- 候选 identity 链接只接受 https facebook.com 家族：/profile.php?id=、/people/<name>/<id>、单段 vanity 路径、/groups/<id>。无法可靠区分公共主页与个人主页时按查询入口处理（pages→page，people→profile），这是 best-effort。群组候选没有个人主页，群组地址放在 pageUrl。\n- 字段抽不到时统一为 null / []，不臆造：uid 只在链接里带数字 ID 或 slug 时给出；countryCode/city 只来自查询上下文，不从资料猜测；matchedKeywords 只收 name 与卡片文本中实际出现的词条。\n- confidence 是可见证据的确定性启发式（身份链接 0.45、姓名 0.15、命中词每条约 0.1、类型明确 0.1、国家/城市各 0.05，上限 0.99），不是模型判断。\n- 登录墙、checkpoint、验证码、限流/风控文案命中时立即停止并抛 need_human，不自动登录、不重试、不绕过；群组无权访问记入 skipped，不当作成功。\n- 日志不打印昵称与完整主页 URL，只用 sha256 前 10 位引用；结果中的 evidenceUrl 为触发候选的搜索页或群组页。\n\n错误码：除契约内置的 need_human / page_load_timeout / browser_launch_failed 外，还使用 invalid_params（参数校验失败）、url_not_allowed（URL 不是允许的 Facebook 地址）、no_candidates_found（搜索页可访问但 0 条候选，区别于成功空结果）。",
   "icon": "icon.svg",
   "category": "collect",
   "tags": [
@@ -161,6 +161,11 @@
       "name": "candidateCount",
       "type": "integer",
       "description": "候选数（candidates.length）"
+    },
+    {
+      "name": "candidateUrls",
+      "type": "array<string>",
+      "description": "可直接传给 facebook.market_scan.profileUrls 的地址清单：只包含 candidateType 为 dealer/importer 且 profileUrl 为合法 https facebook.com 地址的候选，按 confidence 降序、URL 去重，最多 maxCandidates 条；群组、unknown 与只有 pageUrl 的候选不包含在内"
     },
     {
       "name": "skipped",

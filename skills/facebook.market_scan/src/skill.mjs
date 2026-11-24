@@ -1,4 +1,4 @@
-// skill: facebook.market_scan@0.1.0
+// skill: facebook.market_scan@0.1.2
 //
 // 一次会话完成 Facebook 车商调研：
 //   关注/好友名单 → 逐人主页（简介 + 近 xDays 帖）→ 车辆术语判定
@@ -32,6 +32,7 @@ import {
   normalizeParams,
   parseCommentAuthorName,
   parseFacebookTime,
+  parseFeedPostPermalink,
   parsePostPermalink,
   parseProfileLink,
   refHash,
@@ -42,7 +43,7 @@ import {
 import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.1.0';
+export const version = '0.1.2';
 
 const NAV_TIMEOUT_MAX = 45000;
 const WAIT_FIRST_ARTICLE_MS = 15000;
@@ -52,6 +53,7 @@ const MAX_RAW_POSTS_PER_PROFILE = 60;
 const MAX_COMMENT_SCROLL = 4;
 const COMMENT_EXPAND_WAIT_MS = 1800;
 const MAX_COMMENTERS_PER_POST = 30;
+const MAX_FEED_COMMENT_POSTS = 10;
 
 /* ------------------------------------------------------------------ */
 /* 基础工具                                                             */
@@ -624,11 +626,27 @@ function pickPermalink(hrefs) {
   return null;
 }
 
+/** 信息流帖子的永久链接：个人/Page 帖或群组帖（/groups/<id>/posts/<post>）。 */
+function pickFeedPermalink(hrefs) {
+  const list = Array.isArray(hrefs) ? hrefs : [];
+  const isPhotoHref = (href) => /\/photo(?:\.php)?(?:\/|\?|$)|\/[^/]+\/photos\//i.test(href);
+  for (const href of list) {
+    if (isPhotoHref(href)) continue;
+    const permalink = parseFeedPostPermalink(href);
+    if (permalink) return permalink;
+  }
+  for (const href of list) {
+    const permalink = parseFeedPostPermalink(href);
+    if (permalink) return permalink;
+  }
+  return null;
+}
+
 /**
  * 用本地术语表把一条帖子变成车辆关联。
  * 返回 { kind, vehicles, analysis }；kind=ignore 时 vehicles 为空。
  */
-function vehiclesFromPost(post, terms) {
+function vehiclesFromPost(post, terms, exchangeRates) {
   const text = post?.text;
   const analysis = classifyPostText(text, terms);
   if (analysis.kind === 'ignore') return { kind: 'ignore', analysis, vehicles: [] };
@@ -644,6 +662,7 @@ function vehiclesFromPost(post, terms) {
     sourcePostUrl: post.url ?? null,
     targetPostUrl: null,
     postedAt: post.postedAt ?? null,
+    exchangeRates,
   });
   return { kind: analysis.kind, analysis, vehicles };
 }
@@ -811,9 +830,49 @@ async function collectCommenters(page, ctx, deadline, { postUrl, postVehicles, t
   return result;
 }
 
+/**
+ * 逐帖串行读取评论区询价：个人主页与群组/Page 信息流共用同一套节奏。
+ * 每帖之间 postPauseMs 随机停顿；读完一帖再开下一帖，不并发。
+ */
+async function readCommentersForSalePosts(page, ctx, deadline, salePosts, {
+  terms, maxCommentsPerPost, postPauseMs, commentPauseMs,
+}) {
+  const customers = [];
+  const skipped = [];
+  let ignored = 0;
+
+  for (const { post, vehicles } of Array.isArray(salePosts) ? salePosts : []) {
+    if (!post?.url) continue;
+    if (Date.now() >= deadline) {
+      skipped.push({ stage: 'comments', target: post.url, reason: 'deadline_reached' });
+      break;
+    }
+    try {
+      const result = await collectCommenters(page, ctx, deadline, {
+        postUrl: post.url,
+        postVehicles: vehicles,
+        terms,
+        maxCommentsPerPost,
+        commentPauseMs,
+      });
+      ignored += result.ignored ?? 0;
+      skipped.push(...result.skipped);
+      customers.push(...result.customers);
+    } catch (error) {
+      if (isAbort(error, ctx.sdk)) throw error;
+      if (error instanceof ctx.sdk.SkillError && error.code === 'need_human') throw error;
+      skipped.push({ stage: 'comments', target: post.url, reason: 'comments_unavailable' });
+      log(ctx, 'warn', `could not read comments: ${scrubMessage(error)}`);
+    }
+    await sleepAbortable(ctx, jitter(postPauseMs));
+  }
+
+  return { customers, skipped, ignored };
+}
+
 async function analyzeProfile(page, ctx, deadline, person, options) {
   const {
-    accountRef, headless, xDays, now, label, terms, includeComments,
+    accountRef, headless, xDays, now, label, terms, includeComments, exchangeRates,
     maxPostsPerDealer, maxCommentsPerPost, postPauseMs, commentPauseMs,
   } = options;
   const skipped = [];
@@ -903,7 +962,7 @@ async function analyzeProfile(page, ctx, deadline, person, options) {
       ignored += 1;
       continue;
     }
-    const parsed = vehiclesFromPost(post, terms);
+    const parsed = vehiclesFromPost(post, terms, exchangeRates);
     if (parsed.kind === 'ignore') {
       ignored += 1;
       continue;
@@ -1027,7 +1086,7 @@ async function analyzeProfile(page, ctx, deadline, person, options) {
 /* 群组 / 自有主页信息流                                                */
 /* ------------------------------------------------------------------ */
 
-function customersFromFeedPosts(posts, { source, groupText, terms, filters }) {
+function customersFromFeedPosts(posts, { source, groupText, terms, filters, exchangeRates }) {
   const byAuthor = new Map();
   for (const post of posts) {
     const profile = post.authorHref ? parseProfileLink(post.authorHref) : null;
@@ -1049,7 +1108,7 @@ function customersFromFeedPosts(posts, { source, groupText, terms, filters }) {
     }
     const entry = byAuthor.get(key);
     if (post.text) entry.posts.push({ text: post.text, url: post.url ?? null, postedAt: post.postedAt ?? null });
-    const parsed = vehiclesFromPost({ text: post.text, url: post.url, postedAt: post.postedAt }, terms);
+    const parsed = vehiclesFromPost({ text: post.text, url: post.url, postedAt: post.postedAt }, terms, exchangeRates);
     entry.vehicles.push(...parsed.vehicles);
   }
 
@@ -1180,9 +1239,28 @@ export async function execute({ params, ctx }) {
 
     const people = [];
     const seenProfiles = new Set();
+
+    // 显式 profileUrls：先入队（source=search），与 following/friends 结果按 profileUrl 去重，
+    // 数量计入 maxPeople；与本人主页相同则跳过。
+    for (const profileUrl of options.profileUrls) {
+      if (people.length >= options.maxPeople) break;
+      const parsed = parseProfileLink(profileUrl);
+      if (!parsed || seenProfiles.has(parsed.profileUrl)) continue;
+      if (selfProfileUrl && parsed.profileUrl === selfProfileUrl) continue;
+      seenProfiles.add(parsed.profileUrl);
+      people.push({
+        name: null,
+        profileUrl: parsed.profileUrl,
+        userId: parsed.userId,
+        source: 'search',
+      });
+    }
+    if (people.length > 0) log(ctx, 'info', `${people.length} explicit profile(s) queued`);
+
     const kinds = options.source === 'both' ? ['following', 'friends'] : [options.source];
 
     for (const kind of kinds) {
+      if (people.length >= options.maxPeople) break;
       if (Date.now() >= deadline) {
         skipped.push({ stage: 'list', target: kind, reason: 'deadline_reached' });
         break;
@@ -1274,6 +1352,7 @@ export async function execute({ params, ctx }) {
           label,
           terms,
           includeComments: options.includeComments,
+          exchangeRates: options.exchangeRates,
           maxPostsPerDealer: options.maxPostsPerDealer,
           maxCommentsPerPost: options.maxCommentsPerPost,
           postPauseMs: options.postPauseMs,
@@ -1297,30 +1376,15 @@ export async function execute({ params, ctx }) {
 
       // 帖子评论询价：逐帖串行打开，读完再开下一帖。
       if (Array.isArray(result.commenters) && result.commenters.length > 0) {
-        for (const { post, vehicles } of result.commenters) {
-          if (Date.now() >= deadline) {
-            skipped.push({ stage: 'comments', target: post.url, reason: 'deadline_reached' });
-            break;
-          }
-          try {
-            const commentResult = await collectCommenters(page, ctx, deadline, {
-              postUrl: post.url,
-              postVehicles: vehicles,
-              terms,
-              maxCommentsPerPost: options.maxCommentsPerPost,
-              commentPauseMs: options.commentPauseMs,
-            });
-            ignoredCount += commentResult.ignored ?? 0;
-            skipped.push(...commentResult.skipped);
-            customers.push(...commentResult.customers);
-          } catch (error) {
-            if (isAbort(error, sdk)) throw error;
-            if (error instanceof sdk.SkillError && error.code === 'need_human') throw error;
-            skipped.push({ stage: 'comments', target: post.url, reason: 'comments_unavailable' });
-            log(ctx, 'warn', `could not read comments: ${scrubMessage(error)}`);
-          }
-          await sleepAbortable(ctx, jitter(options.postPauseMs));
-        }
+        const commentRead = await readCommentersForSalePosts(page, ctx, deadline, result.commenters, {
+          terms,
+          maxCommentsPerPost: options.maxCommentsPerPost,
+          postPauseMs: options.postPauseMs,
+          commentPauseMs: options.commentPauseMs,
+        });
+        ignoredCount += commentRead.ignored;
+        skipped.push(...commentRead.skipped);
+        customers.push(...commentRead.customers);
       }
 
       // 车商之间 8–15 秒；每 N 个车商长停一次。
@@ -1360,7 +1424,7 @@ export async function execute({ params, ctx }) {
           merge: (incoming) => {
             let added = 0;
             for (const raw of Array.isArray(incoming) ? incoming : []) {
-              const url = pickPermalink(raw?.hrefs);
+              const url = pickFeedPermalink(raw?.hrefs);
               const key = url ?? `text:${raw?.text ?? ''}|${raw?.postedAt ?? ''}`;
               if (posts.some((post) => (post.url ?? `text:${post.text}|${post.postedAt}`) === key)) continue;
               posts.push({
@@ -1382,8 +1446,34 @@ export async function execute({ params, ctx }) {
           groupText: target.kind === 'group' ? target.url : '',
           terms,
           filters,
+          exchangeRates: options.exchangeRates,
         });
         customers.push(...feedCustomers);
+
+        // 群组 / 自有主页：sell 帖也读评论询价（与个人主页路径一致）。
+        // 每群/页最多读 10 帖评论，每帖最多 maxCommentsPerPost 条；纯晒车帖不打开。
+        if (options.includeComments) {
+          const salePosts = [];
+          for (const post of posts) {
+            if (!post.url || !post.text) continue;
+            const parsed = vehiclesFromPost(post, terms, options.exchangeRates);
+            if (parsed.kind === 'sell' && parsed.vehicles.length > 0) {
+              salePosts.push({ post, vehicles: parsed.vehicles });
+            }
+            if (salePosts.length >= MAX_FEED_COMMENT_POSTS) break;
+          }
+          if (salePosts.length > 0) {
+            const commentRead = await readCommentersForSalePosts(page, ctx, deadline, salePosts, {
+              terms,
+              maxCommentsPerPost: options.maxCommentsPerPost,
+              postPauseMs: options.postPauseMs,
+              commentPauseMs: options.commentPauseMs,
+            });
+            ignoredCount += commentRead.ignored;
+            skipped.push(...commentRead.skipped);
+            customers.push(...commentRead.customers);
+          }
+        }
         log(ctx, 'info', `${target.kind} feed: ${posts.length} post(s), ${feedCustomers.length} customer(s)`);
       } catch (error) {
         if (isAbort(error, sdk)) throw error;

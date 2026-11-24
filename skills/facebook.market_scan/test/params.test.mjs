@@ -46,6 +46,9 @@ test('normalizeParams: documented defaults', () => {
   assert.equal(params.includeOwnPages, false);
   assert.deepEqual(params.pageUrls, []);
   assert.deepEqual(params.groupUrls, []);
+  assert.deepEqual(params.profileUrls, []);
+  assert.equal(params.exchangeRates.base, 'USD');
+  assert.equal(params.exchangeRates.rates.NGN, 1500);
   assert.equal(params.dryRun, true);
   assert.equal(params.headless, false);
   assert.equal(params.timeoutMs, 1800000);
@@ -128,6 +131,31 @@ test('normalizeParams: page/group URL filtering requires facebook.com https', ()
   assert.equal(normalizePageUrl('https://www.facebook.com/me'), null);
   assert.equal(normalizeGroupUrl('https://facebook.com/groups/123'), 'https://www.facebook.com/groups/123');
   assert.equal(normalizeGroupUrl('https://www.facebook.com/photo/?fbid=1'), null);
+});
+
+test('normalizeParams: profileUrls normalize, dedupe and require facebook.com https', () => {
+  const params = normalizeParams({
+    profileUrls: [
+      'https://www.facebook.com/johnautos',
+      'https://m.facebook.com/johnautos',
+      'https://www.facebook.com/profile.php?id=100012345',
+      'https://facebook.com/people/John-Autos/1000999',
+    ],
+  });
+  assert.deepEqual(params.profileUrls, [
+    'https://www.facebook.com/johnautos',
+    'https://www.facebook.com/profile.php?id=100012345',
+    'https://www.facebook.com/profile.php?id=1000999',
+  ]);
+
+  expectInputError(() => normalizeParams({ profileUrls: ['http://www.facebook.com/dealer'] }));
+  expectInputError(() => normalizeParams({ profileUrls: ['https://evil.example.com/dealer'] }));
+  expectInputError(() => normalizeParams({ profileUrls: ['https://www.facebook.com/me'] }));
+  expectInputError(() => normalizeParams({ profileUrls: ['https://www.facebook.com/groups/123'] }));
+  expectInputError(() => normalizeParams({ profileUrls: ['https://www.facebook.com/dealer/posts/1'] }));
+
+  const tooMany = Array.from({ length: 201 }, (_, i) => `https://www.facebook.com/dealer${i}`);
+  expectInputError(() => normalizeParams({ profileUrls: tooMany }));
 });
 
 test('URL helpers: sanitize only facebook.com https, preserve post/photo links', () => {

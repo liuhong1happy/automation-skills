@@ -96,6 +96,43 @@ export const MAX_COMMENTS_PER_POST_DEFAULT = 15;
 export const MAX_COMMENTS_PER_POST_MIN = 1;
 export const MAX_COMMENTS_PER_POST_MAX = 30;
 
+export const PROFILE_URLS_MAX = 200;
+
+/**
+ * 内置近似汇率：rates[X] = 1 USD 折合多少 X（与 vehicle.normalize 的 exchangeRates 同语义）。
+ * 数值为 approximate（2025 年量级，仅用于同一批次内的价格比较），可由入参 exchangeRates 整体覆盖；
+ * 汇率缺失或非法时 priceUsd 记 null，不臆造。
+ */
+export const DEFAULT_EXCHANGE_RATES = Object.freeze({
+  base: 'USD',
+  rates: Object.freeze({
+    USD: 1,
+    NGN: 1500,
+    GHS: 15.5,
+    KES: 129,
+    TZS: 2700,
+    UGX: 3700,
+    ZAR: 18,
+    EGP: 49,
+    MAD: 9.8,
+    XOF: 600,
+    XAF: 600,
+    ETB: 155,
+    VND: 25400,
+    IDR: 16000,
+    THB: 34.5,
+    MYR: 4.4,
+    PHP: 58,
+    KZT: 520,
+    UZS: 12800,
+    KGS: 87,
+    RUB: 80,
+    CNY: 7.2,
+    AED: 3.6725,
+    SAR: 3.75,
+  }),
+});
+
 export const TIMEOUT_DEFAULT = 1800000;
 export const TIMEOUT_MIN = 60000;
 export const TIMEOUT_MAX = 1800000;
@@ -425,6 +462,30 @@ export function parsePostPermalink(rawHref, baseUrl = 'https://www.facebook.com/
   return null;
 }
 
+const GROUP_POST_PATTERN = /^\/groups\/[A-Za-z0-9._-]{2,120}\/(?:posts|permalink)\/[A-Za-z0-9._-]{2,120}$/;
+
+/** 群组帖子永久链接（/groups/<id>/posts/<post> 或 /groups/<id>/permalink/<post>）。 */
+export function parseGroupPostPermalink(rawHref, baseUrl = 'https://www.facebook.com/') {
+  if (typeof rawHref !== 'string' || rawHref.trim() === '') return null;
+  let url;
+  try {
+    url = new URL(rawHref.trim(), baseUrl);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+  if (url.username || url.password) return null;
+  if (!FACEBOOK_HOSTS.has(url.hostname.toLowerCase())) return null;
+  const pathname = url.pathname.replace(/\/+$/, '');
+  if (!GROUP_POST_PATTERN.test(pathname)) return null;
+  return `https://www.facebook.com${pathname}`;
+}
+
+/** 信息流（主页/群组）帖子链接：先按个人/Page 帖解析，再退回群组帖。 */
+export function parseFeedPostPermalink(rawHref, baseUrl = 'https://www.facebook.com/') {
+  return parsePostPermalink(rawHref, baseUrl) ?? parseGroupPostPermalink(rawHref, baseUrl);
+}
+
 /** 显式 pageUrls：只接受 https 的 facebook 用户/公共主页地址。 */
 export function normalizePageUrl(value) {
   if (typeof value !== 'string' || !isFacebookHttpsUrl(value)) return null;
@@ -525,6 +586,86 @@ export function refHash(value) {
 }
 
 /* ------------------------------------------------------------------ */
+/* 汇率与 priceUsd                                                      */
+/* ------------------------------------------------------------------ */
+
+function cloneRates(rates) {
+  const out = {};
+  for (const [code, rate] of Object.entries(rates ?? {})) out[code] = rate;
+  return out;
+}
+
+/**
+ * 归一 exchangeRates：{base:"USD", rates:{NGN:1500,...}}，rates[X] = 1 base 折合多少 X。
+ * 未提供时使用包内 DEFAULT_EXCHANGE_RATES；非法/非正数汇率条目直接忽略（不抛错），
+ * 结构非法（不是对象、rates 不是对象）抛 invalid_params。
+ */
+export function normalizeExchangeRates(value) {
+  if (value === undefined || value === null || value === '') {
+    return { base: DEFAULT_EXCHANGE_RATES.base, rates: cloneRates(DEFAULT_EXCHANGE_RATES.rates) };
+  }
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    throw invalid('exchangeRates must be an object like {base:"USD",rates:{NGN:1500}}');
+  }
+
+  const baseText = value.base === undefined || value.base === null || value.base === ''
+    ? DEFAULT_EXCHANGE_RATES.base
+    : value.base;
+  if (typeof baseText !== 'string' || !/^[A-Za-z]{3,5}$/.test(baseText.trim())) {
+    throw invalid('exchangeRates.base must be a currency code like USD');
+  }
+  const base = baseText.trim().toUpperCase();
+
+  if (value.rates === undefined || value.rates === null) {
+    throw invalid('exchangeRates.rates must be an object of currency -> rate');
+  }
+  if (typeof value.rates !== 'object' || Array.isArray(value.rates)) {
+    throw invalid('exchangeRates.rates must be an object of currency -> rate');
+  }
+
+  const rates = {};
+  for (const [rawCode, rawRate] of Object.entries(value.rates)) {
+    const code = String(rawCode ?? '').trim().toUpperCase();
+    if (!/^[A-Z]{3,5}$/.test(code)) continue;
+    const rate = Number(rawRate);
+    if (!Number.isFinite(rate) || rate <= 0) continue;
+    rates[code] = rate;
+  }
+  if (!(rates[base] > 0)) rates[base] = 1;
+  return { base, rates };
+}
+
+function roundMoney2(value) {
+  return Math.round(value * 100) / 100;
+}
+
+/**
+ * price + currency → USD，保留 2 位小数；无法折算返回 null。
+ * base=USD 时 priceUsd = price / rates[currency]；base 非 USD 时再乘 rates.USD。
+ */
+export function convertPriceToUsd(price, currency, exchangeRates = DEFAULT_EXCHANGE_RATES) {
+  const amount = Number(price);
+  if (!Number.isFinite(amount) || amount < 0) return null;
+  const code = typeof currency === 'string' ? currency.trim().toUpperCase() : '';
+  if (!/^[A-Z]{3,5}$/.test(code)) return null;
+  if (code === 'USD') return roundMoney2(amount);
+
+  const exchange = exchangeRates && typeof exchangeRates === 'object'
+    ? exchangeRates
+    : DEFAULT_EXCHANGE_RATES;
+  const base = String(exchange.base ?? 'USD').trim().toUpperCase();
+  const rates = exchange.rates && typeof exchange.rates === 'object' ? exchange.rates : {};
+  const rate = code === base ? 1 : Number(rates[code]);
+  if (!Number.isFinite(rate) || rate <= 0) return null;
+
+  const amountInBase = amount / rate;
+  if (base === 'USD') return roundMoney2(amountInBase);
+  const usdRate = Number(rates.USD);
+  if (!Number.isFinite(usdRate) || usdRate <= 0) return null;
+  return roundMoney2(amountInBase * usdRate);
+}
+
+/* ------------------------------------------------------------------ */
 /* 参数归一                                                             */
 /* ------------------------------------------------------------------ */
 
@@ -590,6 +731,16 @@ export function normalizeParams(raw) {
     if (!groupUrls.includes(normalized)) groupUrls.push(normalized);
   }
 
+  // 直接扫描的主页/个人主页：与 following/friends 合并去重，数量计入 maxPeople。
+  const profileUrls = [];
+  for (const item of parseStringList(input.profileUrls, 'profileUrls', PROFILE_URLS_MAX)) {
+    const normalized = normalizePageUrl(item);
+    if (!normalized) throw invalid('profileUrls must be https://facebook.com profile/page URLs');
+    if (!profileUrls.includes(normalized)) profileUrls.push(normalized);
+  }
+
+  const exchangeRates = normalizeExchangeRates(input.exchangeRates);
+
   const timeoutMs = Math.min(
     Math.max(asInteger(input.timeoutMs, TIMEOUT_DEFAULT, 'timeoutMs'), TIMEOUT_MIN),
     TIMEOUT_MAX,
@@ -618,6 +769,8 @@ export function normalizeParams(raw) {
     includeOwnPages: asBoolean(input.includeOwnPages, false, 'includeOwnPages'),
     pageUrls,
     groupUrls,
+    profileUrls,
+    exchangeRates,
     dryRun: asBoolean(input.dryRun, true, 'dryRun'),
     headless: asBoolean(input.headless, false, 'headless'),
     timeoutMs,
@@ -1135,6 +1288,7 @@ export function extractVehiclesFromText(rawText, {
   sourcePostUrl = null,
   targetPostUrl = null,
   postedAt = null,
+  exchangeRates = DEFAULT_EXCHANGE_RATES,
 } = {}) {
   if (!terms || !Array.isArray(terms.brands)) return [];
   const relation = RELATION_TYPES.includes(relationType) ? relationType : 'sell';
@@ -1235,7 +1389,7 @@ export function extractVehiclesFromText(rawText, {
       year: vehicle.year,
       price: vehicle.price,
       currency: vehicle.currency ? vehicle.currency.toUpperCase() : null,
-      priceUsd: null,
+      priceUsd: convertPriceToUsd(vehicle.price, vehicle.currency, exchangeRates),
       mileageKm: vehicle.mileageKm,
       condition: vehicle.condition,
       quantity: vehicle.quantity,

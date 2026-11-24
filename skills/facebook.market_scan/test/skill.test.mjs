@@ -97,6 +97,9 @@ function makeHarness(opts = {}) {
         postRounds.set(currentUrl, round + 1);
         return opts.postsFor ? opts.postsFor(currentUrl, round, arg) : [];
       }
+      if (name === 'extractFeedPosts') {
+        return opts.feedPostsFor ? opts.feedPostsFor(currentUrl) : [];
+      }
       if (name === 'extractSelfPageLinks') return opts.selfPages ?? [];
       if (name === 'extractGroupHeader') return opts.groupHeader ?? { name: null, text: '' };
       if (name === 'expandMoreComments') return false;
@@ -347,6 +350,86 @@ test('execute: regions/countries filter drops non-matching profiles with skipped
   assert.equal(report.customers.length, 0);
   assert.ok(report.skipped.some((entry) => entry.reason === 'country_unmatched'));
   assert.equal(report.countries[0], 'NG');
+});
+
+test('execute: explicit profileUrls are scanned as search, deduped, and priceUsd converted', async () => {
+  const profile = dealerProfile('alphamotors');
+  const harness = profileHarness(
+    { alphamotors: profile },
+    () => [{ href: '/alphamotors', text: 'Alpha Motors' }],
+  );
+  const report = await execute({
+    params: {
+      source: 'following',
+      maxPeople: 5,
+      profileUrls: ['https://m.facebook.com/alphamotors'],
+      exchangeRates: { base: 'USD', rates: { NGN: 1500 } },
+    },
+    ctx: harness.ctx,
+  });
+
+  assert.equal(report.scanned, 1);
+  assert.equal(report.customers.length, 1);
+  const dealer = report.customers[0];
+  assert.equal(dealer.profileUrl, 'https://www.facebook.com/alphamotors');
+  assert.equal(dealer.source, 'search');
+  assert.equal(dealer.vehicles[0].price, 8500000);
+  assert.equal(dealer.vehicles[0].priceUsd, 5666.67);
+});
+
+test('execute: group sell post comments produce a buyer; pure photo post is never opened', async () => {
+  const groupUrl = 'https://www.facebook.com/groups/123456';
+  const sellUrl = 'https://www.facebook.com/groups/123456/posts/9001';
+  const photoUrl = 'https://www.facebook.com/groups/123456/posts/9002';
+  const commentReads = [];
+  const harness = makeHarness({
+    listCandidates: () => [],
+    feedPostsFor: (url) => (url.includes('/groups/123456')
+      ? [
+        {
+          text: '2019 Toyota Camry for sale, price N8,500,000',
+          hrefs: [sellUrl],
+          authorHref: '/alphamotors',
+          authorName: 'Alpha Motors',
+          postedAt: recentIso(),
+        },
+        {
+          text: 'Just washed my car today, so clean',
+          hrefs: [photoUrl],
+          authorHref: '/carfan',
+          authorName: 'Car Fan',
+          postedAt: recentIso(),
+        },
+      ]
+      : []),
+    commentsFor: (url) => {
+      commentReads.push(url);
+      return url === sellUrl
+        ? [comment('john.buyer', '9001', 'John Buyer', 'How much is this car?')]
+        : [];
+    },
+  });
+
+  const report = await execute({
+    params: {
+      source: 'following',
+      maxPeople: 5,
+      groupUrls: [groupUrl],
+      includeComments: true,
+    },
+    ctx: harness.ctx,
+  });
+
+  const buyer = report.customers.find((entry) => entry.customerType === 'buyer');
+  assert.ok(buyer);
+  assert.equal(buyer.source, 'comment');
+  assert.equal(buyer.vehicles[0].relationType, 'buy_intent');
+  assert.equal(buyer.vehicles[0].targetPostUrl, sellUrl);
+  assert.equal(buyer.vehicles[0].brand, 'Toyota');
+  assert.equal(buyer.vehicles[0].model, 'Camry');
+  // 只有 sell 帖被打开读评论；纯晒车帖不读。
+  assert.deepEqual(commentReads, [sellUrl]);
+  assert.equal(harness.calls.some((call) => call.kind === 'goto' && call.url === photoUrl), false);
 });
 
 test('execute: login wall raises need_human and performs no write action', async () => {

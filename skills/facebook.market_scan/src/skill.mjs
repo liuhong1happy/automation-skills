@@ -44,7 +44,7 @@ import {
 import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.1.6';
+export const version = '0.1.9';
 
 const NAV_TIMEOUT_MAX = 45000;
 const WAIT_FIRST_ARTICLE_MS = 15000;
@@ -1387,7 +1387,9 @@ export async function execute({ params, ctx }) {
     }
     if (people.length > 0) log(ctx, 'info', `${people.length} explicit profile(s) queued`);
 
-    const kinds = options.source === 'both' ? ['following', 'friends'] : [options.source];
+    const kinds = options.skipLists
+      ? []
+      : (options.source === 'both' ? ['following', 'friends'] : [options.source]);
 
     for (const kind of kinds) {
       if (people.length >= options.maxPeople) break;
@@ -1544,6 +1546,19 @@ export async function execute({ params, ctx }) {
       try {
         await navigate(page, target.url, ctx, deadline, `${target.kind} feed`);
         const state = await assertSession(page, ctx, options.accountRef, options.headless, `${target.kind} feed`);
+        // 群组首页是异步渲染的；不等首批 article 会出现「滚动 3 次仍为空」直接放弃。
+        try {
+          await ctx.sdk.abortable(
+            page.waitForSelector('div[role="article"], [role="article"]', {
+              state: 'attached',
+              timeout: timeoutFor(deadline, WAIT_FIRST_ARTICLE_MS),
+            }),
+            ctx.signal,
+          );
+        } catch (error) {
+          if (isAbort(error, sdk)) throw error;
+          log(ctx, 'warn', `no article appeared on ${target.kind} feed`);
+        }
         if (state.unavailable) {
           skipped.push({ stage: target.kind, target: target.url, reason: 'unavailable' });
           continue;

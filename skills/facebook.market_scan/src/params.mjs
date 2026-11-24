@@ -767,6 +767,9 @@ export function normalizeParams(raw) {
     includeComments: asBoolean(input.includeComments, true, 'includeComments'),
     maxCommentsPerPost,
     includeOwnPages: asBoolean(input.includeOwnPages, false, 'includeOwnPages'),
+    // 只扫 groupUrls / profileUrls 时跳过关注/好友名单，避免新版 DOM 下空名单
+    // 白等一整轮滚动。
+    skipLists: asBoolean(input.skipLists, false, 'skipLists'),
     pageUrls,
     groupUrls,
     profileUrls,

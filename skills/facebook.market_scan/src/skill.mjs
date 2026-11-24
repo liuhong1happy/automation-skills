@@ -44,7 +44,7 @@ import {
 import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.1.3';
+export const version = '0.1.4';
 
 const NAV_TIMEOUT_MAX = 45000;
 const WAIT_FIRST_ARTICLE_MS = 15000;
@@ -314,6 +314,8 @@ function extractFeedPosts({ limit }) {
       hrefs.push(href);
       if (authorHref) continue;
       const isProfile = /^\/profile\.php\?id=\d+/.test(href)
+        || /^\/marketplace\/profile\/\d+/.test(href)
+        || /^\/groups\/\d+\/user\/\d+/.test(href)
         || (/^\/[A-Za-z0-9._-]{2,120}\/?$/.test(href) && !/^\/(?:groups|pages|photo|reel|watch|story|marketplace|hashtag|events|share|login|help|settings|notifications|messages|friends|followers|following|search|watch|videos|photos)\/?$/i.test(href));
       const label = clean(anchor.innerText || anchor.textContent);
       if (isProfile && label && label.length <= 100 && !uiLabels.test(label)) {
@@ -326,12 +328,80 @@ function extractFeedPosts({ limit }) {
     let postedAt = null;
     const time = article.querySelector('time');
     if (time) postedAt = clean(time.getAttribute('datetime')) || clean(time.innerText) || null;
+    // 群组卡片常不带 <time>，把 "2小时前 / 3天前 / 2026年11月24日" 这类可见时间
+    // 一并返回，交给 Node 侧的 parseFacebookTime 解析。
+    let timeText = null;
+    if (!postedAt) {
+      const line = clean(article.innerText).split('\n').map((item) => item.trim())
+        .find((item) => /(?:\d+\s*(?:分钟|小时|天|周|个月|年)前|\d{4}年\d{1,2}月\d{1,2}日|\d{1,2}月\d{1,2}日|\b\d+\s*(?:m|h|d|w)\b)/.test(item));
+      if (line) timeText = line.slice(0, 80);
+    }
 
     if (!text && !authorHref) continue;
-    posts.push({ text: text || null, hrefs, authorHref, authorName, postedAt });
+    posts.push({ text: text || null, hrefs, authorHref, authorName, postedAt, timeText });
   }
 
   return posts;
+}
+
+/** 帖子永久链接页：正文、作者、时间（比信息流卡片更干净）。 */
+function extractPostPage() {
+  const clean = (value) => String(value || '')
+    .replace(/​/g, '')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  const uiLabels = /^(like|comment|share|reply|see more|view more|follow|following|message|more|join|joined|点赞|评论|分享|回复|查看更多|关注|发消息|更多|加入)$/i;
+
+  const top = [...document.querySelectorAll('div[role="article"], [role="article"]')]
+    .filter((article) => !article.parentElement?.closest('[role="article"]'));
+  const post = top[0] ?? null;
+  if (!post) return null;
+
+  const message = post.querySelector(
+    'div[data-ad-preview="message"], div[data-ad-comet-preview="message"], div[data-testid="post_message"]',
+  );
+  let text = clean(message?.innerText).replace(/\s*(?:see more|查看更多|voir plus)$/i, '').trim();
+  if (!text) {
+    let best = null;
+    for (const element of post.querySelectorAll('div[dir="auto"]')) {
+      if (element.closest('[role="article"]') !== post) continue;
+      if (element.closest('a')) continue;
+      const value = clean(element.innerText);
+      if (!value || value.length < 2 || uiLabels.test(value)) continue;
+      if (!best || value.length > best.length) best = value;
+    }
+    text = best ?? '';
+  }
+
+  let authorHref = null;
+  let authorName = null;
+  for (const anchor of post.querySelectorAll('a[href]')) {
+    const href = anchor.getAttribute('href');
+    if (!href) continue;
+    const ok = /^https?:\/\/(?:www\.|m\.)?facebook\.com\/profile\.php\?id=\d+/.test(href)
+      || /^\/profile\.php\?id=\d+/.test(href)
+      || /^https?:\/\/(?:www\.|m\.)?facebook\.com\/[A-Za-z0-9._-]{2,80}\/?$/.test(href)
+      || /^\/[A-Za-z0-9._-]{2,80}\/?$/.test(href);
+    if (!ok) continue;
+    const label = clean(anchor.innerText || anchor.textContent);
+    if (!label || label.length > 100 || uiLabels.test(label)) continue;
+    if (/^\/(?:groups|pages|photo|reel|watch|story|marketplace|hashtag|events|share|login|help|settings|notifications|messages|friends|followers|following|search|videos|photos)\/?$/i.test(href)) continue;
+    authorHref = href;
+    authorName = label;
+    break;
+  }
+
+  let postedAt = null;
+  const time = post.querySelector('time');
+  if (time) postedAt = clean(time.getAttribute('datetime')) || clean(time.innerText) || null;
+  if (!postedAt) {
+    const line = clean(post.innerText).split('\n').map((item) => item.trim())
+      .find((item) => /(?:\d+\s*(?:分钟|小时|天|周|个月|年)前|\d{4}年\d{1,2}月\d{1,2}日|\d{1,2}月\d{1,2}日)/.test(item));
+    if (line) postedAt = line.slice(0, 80);
+  }
+
+  return { text: text || null, authorHref, authorName, postedAt };
 }
 
 /** 点开 "View more comments" / "查看更多评论"，只点展开，不点赞/回复/分享。 */
@@ -1478,7 +1548,8 @@ export async function execute({ params, ctx }) {
           skipped.push({ stage: target.kind, target: target.url, reason: 'unavailable' });
           continue;
         }
-        const posts = [];
+        // 1) 先收集信息流卡片，只保留 permalink 与可见时间；正文以永久链接页为准。
+        const rawPosts = [];
         const scrollOutcome = await scrollCollect(page, ctx, deadline, {
           extract: extractFeedPosts,
           args: { limit: options.maxPostsPerDealer * 2 },
@@ -1486,74 +1557,172 @@ export async function execute({ params, ctx }) {
             let added = 0;
             for (const raw of Array.isArray(incoming) ? incoming : []) {
               const url = pickFeedPermalink(raw?.hrefs);
-              const key = url ?? `text:${raw?.text ?? ''}|${raw?.postedAt ?? ''}`;
-              if (posts.some((post) => (post.url ?? `text:${post.text}|${post.postedAt}`) === key)) continue;
-              posts.push({
-                text: cleanInline(raw?.text) || null,
+              const key = url ?? `text:${raw?.text ?? ''}|${raw?.timeText ?? ''}`;
+              if (rawPosts.some((post) => (post.url ?? `t:${post.text}|${post.timeText}`) === key)) continue;
+              rawPosts.push({
                 url,
+                text: cleanInline(raw?.text) || null,
+                timeText: raw?.timeText ?? null,
+                postedAt: raw?.postedAt ?? null,
                 authorHref: raw?.authorHref ?? null,
                 authorName: cleanInline(raw?.authorName) || null,
-                postedAt: raw?.postedAt ?? null,
               });
               added += 1;
             }
             return added;
           },
-          done: () => posts.length >= options.maxPostsPerDealer * 2,
+          done: () => rawPosts.length >= options.maxPostsPerDealer * 2,
           scrollWaitMs: jitter(options.postPauseMs),
         });
         if (scrollOutcome.deadlineReached) {
           skipped.push({ stage: target.kind, target: target.url, reason: 'deadline_reached' });
         }
 
-        // 群组/Page 信息流与个人主页一样只保留 xDays 窗口内、时间可解析的帖子；
-        // 时间缺失或过旧的帖子不当作近期线索。
-        const windowPosts = [];
-        for (const post of posts) {
-          const date = parseFacebookTime(post.postedAt, now);
-          if (!date || !isWithinWindow(date, options.xDays, now)) continue;
-          windowPosts.push({ ...post, postedAt: date.toISOString() });
-        }
-
-        const feedCustomers = customersFromFeedPosts(windowPosts, {
-          source: target.source,
-          groupText: target.kind === 'group' ? target.url : '',
-          terms,
-          filters,
-          exchangeRates: options.exchangeRates,
-        });
-        customers.push(...feedCustomers);
-
-        // 群组 / 自有主页：sell 帖也读评论询价（与个人主页路径一致）。
-        // 每群/页最多读 10 帖评论，每帖最多 maxCommentsPerPost 条；纯晒车帖不打开。
-        if (options.includeComments) {
-          const salePosts = [];
-          for (const post of windowPosts) {
-            if (!post.url || !post.text) continue;
-            const parsed = vehiclesFromPost(post, terms, options.exchangeRates);
-            if (parsed.kind === 'sell' && parsed.vehicles.length > 0) {
-              salePosts.push({
-                post,
-                vehicles: parsed.vehicles,
-                // 信息流里帖子作者就是卖家/主页，其一级评论不是买家。
-                ownerProfileUrls: post.authorHref ? [post.authorHref] : [],
-              });
+        // 2) 逐帖打开永久链接：群组/主页卡片不暴露作者主页链接，帖子页才有。
+        let feedCustomers = 0;
+        let visited = 0;
+        for (const raw of rawPosts) {
+          if (Date.now() >= deadline) {
+            skipped.push({ stage: target.kind, target: raw.url ?? target.url, reason: 'deadline_reached' });
+            break;
+          }
+          if (!raw.url) {
+            skipped.push({ stage: target.kind, target: hashRef(raw.text ?? target.url), reason: 'no_permalink' });
+            continue;
+          }
+          // 先用卡片正文做一次本地判定：纯晒车/无关帖不打开永久链接，节省预算。
+          if (!raw.text) {
+            ignoredCount += 1;
+            continue;
+          }
+          const preParsed = vehiclesFromPost({ text: raw.text, url: raw.url, postedAt: raw.postedAt }, terms, options.exchangeRates);
+          if (preParsed.kind === 'ignore') {
+            ignoredCount += 1;
+            continue;
+          }
+          visited += 1;
+          try {
+            await navigate(page, raw.url, ctx, deadline, `${target.kind} post`);
+            await assertSession(page, ctx, options.accountRef, options.headless, `${target.kind} post`);
+            const pageInfo = (await ctx.sdk.abortable(page.evaluate(extractPostPage), ctx.signal)) ?? null;
+            const postedAtRaw = pageInfo?.postedAt ?? raw.postedAt ?? raw.timeText;
+            const date = parseFacebookTime(postedAtRaw, now);
+            if (!date || !isWithinWindow(date, options.xDays, now)) {
+              skipped.push({ stage: target.kind, target: raw.url, reason: 'outside_window' });
+              continue;
             }
-            if (salePosts.length >= MAX_FEED_COMMENT_POSTS) break;
-          }
-          if (salePosts.length > 0) {
-            const commentRead = await readCommentersForSalePosts(page, ctx, deadline, salePosts, {
+            const text = cleanInline(pageInfo?.text) || raw.text;
+            if (!text) {
+              ignoredCount += 1;
+              continue;
+            }
+
+            const parsed = vehiclesFromPost(
+              { text, url: raw.url, postedAt: date.toISOString() },
               terms,
-              maxCommentsPerPost: options.maxCommentsPerPost,
-              postPauseMs: options.postPauseMs,
-              commentPauseMs: options.commentPauseMs,
+              options.exchangeRates,
+            );
+            if (parsed.kind === 'ignore') {
+              ignoredCount += 1;
+              continue;
+            }
+
+            const authorHrefResolved = pageInfo?.authorHref ?? raw.authorHref;
+            const authorProfile = authorHrefResolved ? parseProfileLink(authorHrefResolved) : null;
+            if (!authorProfile) {
+              skipped.push({ stage: target.kind, target: raw.url, reason: 'author_unavailable' });
+              continue;
+            }
+
+            const country = inferCountry({
+              profileUrl: authorProfile.profileUrl,
+              bioText: '',
+              postsText: [text],
+              groupText: target.kind === 'group' ? target.url : '',
             });
-            ignoredCount += commentRead.ignored;
-            skipped.push(...commentRead.skipped);
-            customers.push(...commentRead.customers);
+            if (!matchesCountryFilters(country, filters)) {
+              skipped.push({ stage: target.kind, target: raw.url, reason: 'country_unmatched' });
+              continue;
+            }
+            const classified = classifyCustomerByTerms({
+              headline: '',
+              texts: [text],
+              vehicles: parsed.vehicles,
+              terms,
+            });
+            if (!classified.customerType) {
+              ignoredCount += 1;
+              continue;
+            }
+            const scored = scoreCustomer({
+              customerType: classified.customerType,
+              vehicles: parsed.vehicles,
+              recentPosts: 1,
+            });
+            customers.push({
+              uid: authorProfile.userId || authorProfile.profileUrl,
+              name: cleanInline(pageInfo?.authorName) || raw.authorName || null,
+              profileUrl: authorProfile.profileUrl,
+              pageUrl: null,
+              customerType: classified.customerType,
+              segment: classified.segment,
+              countryCode: country.countryCode,
+              countryName: country.countryName,
+              region: country.region,
+              city: country.city,
+              countrySource: country.countrySource,
+              countryConfidence: country.countryConfidence,
+              language: classified.language,
+              confidence: classified.confidence,
+              score: scored.score,
+              grade: scored.grade,
+              source: target.source,
+              socialAccounts: [{
+                platform: 'facebook',
+                uid: authorProfile.userId || authorProfile.profileUrl,
+                url: authorProfile.profileUrl,
+                role: 'profile',
+                isPrimary: true,
+                source: 'auto',
+              }],
+              contact: extractContact([text]),
+              notes: '',
+              tags: [],
+              evidence: [{
+                type: 'post',
+                text: text.slice(0, 200),
+                url: sanitizeFacebookUrl(raw.url),
+                postedAt: date.toISOString(),
+              }],
+              recentPosts: 1,
+              lastPostAt: date.toISOString(),
+              vehicles: parsed.vehicles,
+            });
+            feedCustomers += 1;
+
+            // 3) sell 帖读评论询价；作者本人评论排除。
+            if (options.includeComments && parsed.kind === 'sell' && parsed.vehicles.length > 0) {
+              const commentResult = await collectCommenters(page, ctx, deadline, {
+                postUrl: raw.url,
+                postVehicles: parsed.vehicles,
+                terms,
+                maxCommentsPerPost: options.maxCommentsPerPost,
+                commentPauseMs: options.commentPauseMs,
+                ownerProfileUrls: [authorProfile.profileUrl],
+              });
+              ignoredCount += commentResult.ignored ?? 0;
+              skipped.push(...commentResult.skipped);
+              customers.push(...commentResult.customers);
+            }
+          } catch (error) {
+            if (isAbort(error, sdk)) throw error;
+            if (error instanceof sdk.SkillError && error.code === 'need_human') throw error;
+            skipped.push({ stage: target.kind, target: raw.url, reason: 'post_read_failed' });
+            log(ctx, 'warn', `${target.kind} post failed: ${scrubMessage(error)}`);
           }
+          await sleepAbortable(ctx, jitter(options.postPauseMs));
         }
-        log(ctx, 'info', `${target.kind} feed: ${windowPosts.length} post(s) in window, ${feedCustomers.length} customer(s)`);
+        log(ctx, 'info', `${target.kind} feed: ${visited} post(s) opened, ${feedCustomers} author customer(s)`);
       } catch (error) {
         if (isAbort(error, sdk)) throw error;
         if (error instanceof sdk.SkillError && error.code === 'need_human') throw error;

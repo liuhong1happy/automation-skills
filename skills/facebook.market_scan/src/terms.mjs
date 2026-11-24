@@ -1,0 +1,504 @@
+// 本地术语表加载与硬判定（契约 §12）。
+//
+// - 术语只来自 skill 包内 data/vehicle_terms.json 与 data/buyer_terms.json；
+// - 纯函数，不联网、不调 LLM；测试可直接传入 JSON 解析结果；
+// - 无法判定时返回 kind=ignore / valid=false，由调用方只累计 ignoredCount。
+//
+// 本文件在 facebook.market_scan 与 facebook.audience_analyze 目录内各有一份
+// （skill 自包含，禁止跨 skill import）。
+
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { findTerm, normalizeForMatch } from './country.mjs';
+
+/* ------------------------------------------------------------------ */
+/* 术语表加载                                                           */
+/* ------------------------------------------------------------------ */
+
+function flattenTerms(node, out) {
+  if (typeof node === 'string') {
+    const value = node.trim();
+    if (value) out.push(value);
+    return out;
+  }
+  if (Array.isArray(node)) {
+    for (const item of node) flattenTerms(item, out);
+    return out;
+  }
+  if (node && typeof node === 'object') {
+    for (const value of Object.values(node)) flattenTerms(value, out);
+  }
+  return out;
+}
+
+function makeEntries(list) {
+  const out = [];
+  const seen = new Set();
+  for (const raw of Array.isArray(list) ? list : []) {
+    if (typeof raw !== 'string') continue;
+    const text = raw.trim();
+    if (!text) continue;
+    const norm = normalizeForMatch(text);
+    if (!norm || seen.has(norm)) continue;
+    seen.add(norm);
+    out.push({ raw: text, norm });
+  }
+  return out;
+}
+
+function assertTermDoc(doc, name) {
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
+    throw new Error(`${name} must be a JSON object`);
+  }
+  if (Number(doc.schemaVersion) !== 1) {
+    throw new Error(`${name} schemaVersion must be 1`);
+  }
+}
+
+/**
+ * 把两份术语 JSON 编译成匹配索引。纯函数，不读文件。
+ * 结构：
+ *   { brands, models, identityTerms, trade, condition, price,
+ *     dealerRoles, importerRoles, negative,
+ *     buyer: { strong: {price,availability,intent,procurement},
+ *              weak: {contact,tradeMethod,generic},
+ *              negative } }
+ */
+export function buildTermSets(vehicleDoc, buyerDoc) {
+  assertTermDoc(vehicleDoc, 'vehicle_terms');
+  assertTermDoc(buyerDoc, 'buyer_terms');
+
+  const brands = (Array.isArray(vehicleDoc.brands) ? vehicleDoc.brands : [])
+    .map((brand) => ({
+      name: String(brand?.name ?? '').trim(),
+      aliases: makeEntries(brand?.aliases),
+    }))
+    .filter((brand) => brand.name && brand.aliases.length > 0);
+
+  const models = (Array.isArray(vehicleDoc.models) ? vehicleDoc.models : [])
+    .map((model) => ({
+      brand: String(model?.brand ?? '').trim(),
+      name: String(model?.name ?? '').trim(),
+      aliases: makeEntries(model?.aliases),
+    }))
+    .filter((model) => model.brand && model.name && model.aliases.length > 0);
+
+  const vehicleNouns = makeEntries(flattenTerms(vehicleDoc.vehicleNouns, []));
+  const body = makeEntries(flattenTerms(vehicleDoc.body, []));
+  const trade = makeEntries(flattenTerms(vehicleDoc.trade, []));
+  const condition = makeEntries(flattenTerms(vehicleDoc.condition, []));
+  const price = makeEntries(flattenTerms(vehicleDoc.price, []));
+  const dealerRoles = makeEntries(flattenTerms(vehicleDoc.dealerRoles, []));
+  const importerRoles = makeEntries(flattenTerms(vehicleDoc.importerRoles, []));
+  const negative = makeEntries(flattenTerms(vehicleDoc.negative, []));
+
+  const brandTerms = makeEntries(brands.flatMap((brand) => brand.aliases.map((entry) => entry.raw)));
+  const modelTerms = makeEntries(models.flatMap((model) => model.aliases.map((entry) => entry.raw)));
+
+  const strong = buyerDoc.strong && typeof buyerDoc.strong === 'object' ? buyerDoc.strong : {};
+  const weak = buyerDoc.weak && typeof buyerDoc.weak === 'object' ? buyerDoc.weak : {};
+  const buyerStrong = {
+    price: makeEntries(flattenTerms(strong.price, [])),
+    availability: makeEntries(flattenTerms(strong.availability, [])),
+    intent: makeEntries(flattenTerms(strong.intent, [])),
+    procurement: makeEntries(flattenTerms(strong.procurement, [])),
+  };
+  const buyerWeak = {
+    contact: makeEntries(flattenTerms(weak.contact, [])),
+    tradeMethod: makeEntries(flattenTerms(weak.tradeMethod, [])),
+    generic: makeEntries(flattenTerms(weak.generic, [])),
+  };
+  const buyerNegative = makeEntries(flattenTerms(buyerDoc.negative, []));
+
+  return {
+    languages: Array.isArray(vehicleDoc.languages) ? [...vehicleDoc.languages] : [],
+    brands,
+    models,
+    vehicleNouns,
+    body,
+    trade,
+    condition,
+    price,
+    dealerRoles,
+    importerRoles,
+    negative,
+    // containsVehicle 只认可「车辆身份」术语：品牌/车型/车辆名词/车身。
+    identityTerms: [...vehicleNouns, ...body, ...brandTerms, ...modelTerms],
+    saleTerms: [...trade, ...condition],
+    buyer: {
+      strong: buyerStrong,
+      weak: buyerWeak,
+      negative: buyerNegative,
+    },
+  };
+}
+
+/** 运行时从 skill 包内 data/ 目录加载术语（本地文件，不联网）。 */
+export async function loadTermSets(metaUrl) {
+  const skillDir = path.dirname(fileURLToPath(metaUrl));
+  const dataDir = path.join(skillDir, '..', 'data');
+  const [vehicleRaw, buyerRaw] = await Promise.all([
+    readFile(path.join(dataDir, 'vehicle_terms.json'), 'utf8'),
+    readFile(path.join(dataDir, 'buyer_terms.json'), 'utf8'),
+  ]);
+  return buildTermSets(JSON.parse(vehicleRaw), JSON.parse(buyerRaw));
+}
+
+/* ------------------------------------------------------------------ */
+/* 匹配                                                                 */
+/* ------------------------------------------------------------------ */
+
+/** 匹配术语列表，返回命中的原始词（去重，保持词典顺序）。 */
+export function matchTermList(rawText, entries) {
+  const text = normalizeForMatch(rawText);
+  if (text === '' || !Array.isArray(entries)) return [];
+  const matched = [];
+  for (const entry of entries) {
+    if (findTerm(text, entry.norm) !== -1 && !matched.includes(entry.raw)) {
+      matched.push(entry.raw);
+    }
+  }
+  return matched;
+}
+
+/** containsVehicle：只命中车辆身份术语（不含价格/交易词）。 */
+export function matchVehicleTerms(rawText, terms) {
+  if (!terms) return [];
+  return matchTermList(rawText, terms.identityTerms);
+}
+
+/** isSalePost 的交易/车况/价格信号。 */
+export function matchSaleTerms(rawText, terms) {
+  if (!terms) return [];
+  return [
+    ...matchTermList(rawText, terms.saleTerms),
+    ...matchTermList(rawText, terms.price),
+  ];
+}
+
+/** 各类买家术语命中。 */
+export function matchBuyerTerms(rawText, terms) {
+  if (!terms) {
+    return {
+      strong: { price: [], availability: [], intent: [], procurement: [] },
+      weak: { contact: [], tradeMethod: [], generic: [] },
+      all: [],
+    };
+  }
+  const strong = {
+    price: matchTermList(rawText, terms.buyer.strong.price),
+    availability: matchTermList(rawText, terms.buyer.strong.availability),
+    intent: matchTermList(rawText, terms.buyer.strong.intent),
+    procurement: matchTermList(rawText, terms.buyer.strong.procurement),
+  };
+  const weak = {
+    contact: matchTermList(rawText, terms.buyer.weak.contact),
+    tradeMethod: matchTermList(rawText, terms.buyer.weak.tradeMethod),
+    generic: matchTermList(rawText, terms.buyer.weak.generic),
+  };
+  return {
+    strong,
+    weak,
+    all: [
+      ...strong.price, ...strong.availability, ...strong.intent, ...strong.procurement,
+      ...weak.contact, ...weak.tradeMethod, ...weak.generic,
+    ],
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* 否定 / 无文字                                                        */
+/* ------------------------------------------------------------------ */
+
+const NEGATION_PATTERNS = Object.freeze([
+  /\b(?:not|never|no longer|isn'?t|aren'?t|ain't|don'?t|doesn'?t|didn'?t|can'?t|cannot)\s+(?:really\s+|actually\s+)?(?:interested|buying|buy|looking|want(?:ing)?|need|afford)\b/i,
+  /\bpas (?:intéressé|interesse|acheter)\b/i,
+  /\bnão (?:estou interessado|quero comprar|compro)\b/i,
+  /(?:غير مهتم|لا أريد الشراء|لا أشتري)/,
+  /\b(?:sipendi|sitaki kununua|siwezi kumudu)\b/i,
+  /\bkhông (?:quan tâm|muốn mua|mua|đủ tiền)\b/i,
+  /\btidak (?:tertarik|mau beli|beli|mampu)\b/i,
+  /ไม่(?:สนใจ|ซื้อ|ต้องการซื้อ|มีเงิน)/,
+  /\btidak (?:berminat|mahu beli|beli|mampu)\b/i,
+  /\bне (?:интересует|хочу покупать|покупаю|по карману)\b/i,
+  /\b(?:qiziqmayman|sotib olmoqchi emasman|olmayman)\b/i,
+  /\b(?:қызықпаймын|сатып алғым келмейді|алмаймын)\b/i,
+  /(?:不买|不想买|不感兴趣|没兴趣|不想要|不需要|买不起|不考虑|不打算买|暂不购买)/,
+]);
+
+/** 否定句：命中返回 true，调用方必须 ignore。 */
+export function isNegated(rawText) {
+  const text = String(rawText ?? '');
+  if (!text) return false;
+  if (NEGATION_PATTERNS.some((pattern) => pattern.test(text))) return true;
+  return false;
+}
+
+const NON_TEXT = /^[\s\p{P}\p{S}\p{Emoji_Presentation}]*$/u;
+
+/** 纯表情/贴图/标点（没有任何字母或数字）→ 不可判定。 */
+export function hasMeaningfulText(rawText) {
+  const text = String(rawText ?? '');
+  if (text.trim() === '') return false;
+  if (!/[\p{L}\p{N}]/u.test(text)) return false;
+  try {
+    return !NON_TEXT.test(text);
+  } catch {
+    // 极旧 Node 不支持 Emoji_Presentation 时，字母/数字检测已经足够。
+    return true;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 发帖判定                                                             */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 发帖硬判定（契约 §12.2）：
+ *   containsVehicle = 命中品牌/车型/车辆名词/车身；
+ *   isSalePost      = containsVehicle && 命中交易/车况/价格；
+ *   isBuyPost       = containsVehicle && 命中至少一个 buyer_terms。
+ * 返回 { kind: sell|buy_intent|procure_intent|ignore, ... , matchedTerms }。
+ */
+export function classifyPostText(rawText, terms) {
+  const text = String(rawText ?? '');
+  const empty = {
+    kind: 'ignore',
+    containsVehicle: false,
+    isSale: false,
+    isBuy: false,
+    isProcure: false,
+    matchedTerms: [],
+    reason: 'empty',
+  };
+  if (!terms) return { ...empty, reason: 'no_terms' };
+  if (!hasMeaningfulText(text)) return { ...empty, reason: 'no_text' };
+
+  const vehicle = matchVehicleTerms(text, terms);
+  if (vehicle.length === 0) return { ...empty, reason: 'no_vehicle' };
+
+  if (isNegated(text)) {
+    return { ...empty, containsVehicle: true, matchedTerms: vehicle, reason: 'negated' };
+  }
+
+  const negative = matchTermList(text, terms.negative);
+  if (negative.length > 0) {
+    return {
+      ...empty,
+      containsVehicle: true,
+      matchedTerms: [...vehicle, ...negative],
+      reason: 'negative_context',
+    };
+  }
+
+  const buyer = matchBuyerTerms(text, terms);
+  const tradeHits = matchTermList(text, terms.trade);
+  const conditionHits = matchTermList(text, terms.condition);
+  const priceHits = matchTermList(text, terms.price);
+
+  const isProcure = buyer.strong.procurement.length > 0;
+  // 价格词同时属于买家术语，但单独出现时更可能是车商挂牌，故只作为 sale 信号；
+  // 真正的买家帖必须还有 intent/availability/weak 等购买语境，或明确采购语。
+  const buyerContext = [
+    ...buyer.strong.intent,
+    ...buyer.strong.availability,
+    ...buyer.weak.contact,
+    ...buyer.weak.tradeMethod,
+    ...buyer.weak.generic,
+  ];
+  const strongSale = tradeHits.length > 0 || conditionHits.length > 0;
+  const isBuy = isProcure || buyerContext.length > 0 || buyer.strong.price.length > 0;
+  const isSale = strongSale || priceHits.length > 0;
+
+  let kind = 'ignore';
+  const reason = 'no_signal';
+  if (isProcure) {
+    kind = 'procure_intent';
+  } else if (strongSale) {
+    // 有明确交易/车况词 → 车商在售（即使文案里带 "looking for" 也是招揽买家）。
+    kind = 'sell';
+  } else if (buyerContext.length > 0) {
+    kind = 'buy_intent';
+  } else if (priceHits.length > 0) {
+    kind = 'sell';
+  }
+
+  return {
+    kind,
+    containsVehicle: true,
+    isSale,
+    isBuy,
+    isProcure,
+    matchedTerms: [...vehicle, ...tradeHits, ...conditionHits, ...priceHits, ...buyer.all],
+    vehicleTerms: vehicle,
+    saleTerms: [...tradeHits, ...conditionHits, ...priceHits],
+    buyerTerms: buyer.all,
+    reason: kind === 'ignore' ? reason : 'ok',
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* 回复判定                                                             */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 回复硬判定（契约 §12.2）：
+ *   - 命中 buyer_terms 强词（价格/可售/购买意图/采购）→ 有效；
+ *   - 弱词（DM/详情/位置/车况/WhatsApp）必须与车辆词或价格词同现；
+ *   - 否定句、纯表情、无车辆上下文 → ignore。
+ * 返回 { valid, intent: buy|price_ask|availability|contact|other, matchedTerms }。
+ */
+export function classifyInquiryText(rawText, terms) {
+  const text = String(rawText ?? '');
+  const empty = {
+    valid: false,
+    intent: 'other',
+    matchedTerms: [],
+    reason: 'empty',
+  };
+  if (!terms) return { ...empty, reason: 'no_terms' };
+  if (!hasMeaningfulText(text)) return { ...empty, reason: 'no_text' };
+  if (isNegated(text)) {
+    return {
+      ...empty,
+      matchedTerms: matchTermList(text, terms.buyer.negative),
+      reason: 'negated',
+    };
+  }
+
+  const buyer = matchBuyerTerms(text, terms);
+  const vehicleHits = matchVehicleTerms(text, terms);
+
+  let intent = 'other';
+  let matchedTerms = [];
+  if (buyer.strong.intent.length > 0 || buyer.strong.procurement.length > 0) {
+    intent = 'buy';
+    matchedTerms = [...buyer.strong.intent, ...buyer.strong.procurement];
+  } else if (buyer.strong.price.length > 0) {
+    intent = 'price_ask';
+    matchedTerms = buyer.strong.price;
+  } else if (buyer.strong.availability.length > 0) {
+    intent = 'availability';
+    matchedTerms = buyer.strong.availability;
+  } else {
+    const weak = [...buyer.weak.contact, ...buyer.weak.tradeMethod, ...buyer.weak.generic];
+    if (weak.length > 0 && vehicleHits.length > 0) {
+      intent = 'contact';
+      matchedTerms = weak;
+    }
+  }
+
+  return {
+    valid: intent !== 'other',
+    intent,
+    matchedTerms,
+    reason: intent !== 'other' ? 'ok' : (vehicleHits.length > 0 ? 'no_buyer_term' : 'weak_no_context'),
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* 人员画像（audience_analyze 复用）                                    */
+/* ------------------------------------------------------------------ */
+
+function clamp01(value) {
+  if (!Number.isFinite(value)) return 0;
+  return Math.min(1, Math.max(0, value));
+}
+
+function round4(value) {
+  return Math.round(clamp01(value) * 10000) / 10000;
+}
+
+/**
+ * 用术语表做人员画像。只接受已按时间窗过滤的帖子。
+ * 返回 { leadType, confidence, categoryScores, postAnalyses }；
+ * leadType 为空字符串表示没有可判定信号。
+ */
+export function classifyPersonTerms({ headline = '', posts = [], terms } = {}) {
+  const postList = (Array.isArray(posts) ? posts : [])
+    .filter((post) => post && typeof post === 'object' && typeof post.text === 'string' && post.text.trim());
+
+  const empty = {
+    leadType: '',
+    confidence: 0,
+    categoryScores: { dealer: 0, importer: 0, buyer_intent: 0 },
+    postAnalyses: [],
+  };
+  if (!terms) return empty;
+
+  const bio = String(headline ?? '');
+  const bioNegatives = matchTermList(bio, terms.negative);
+  const penalty = Math.min(0.2, bioNegatives.length * 0.1);
+
+  const dealerBio = matchTermList(bio, terms.dealerRoles);
+  const importerBio = matchTermList(bio, terms.importerRoles);
+  const bioAnalysis = classifyPostText(bio, terms);
+
+  const postAnalyses = postList.map((post) => ({
+    post,
+    analysis: classifyPostText(post.text, terms),
+    importerHits: matchTermList(post.text, terms.importerRoles),
+  }));
+
+  const salePosts = postAnalyses.filter((entry) => entry.analysis.kind === 'sell');
+  const buyPosts = postAnalyses.filter((entry) => entry.analysis.kind === 'buy_intent');
+  const procurePosts = postAnalyses.filter((entry) => entry.analysis.kind === 'procure_intent');
+  const importerPosts = postAnalyses.filter((entry) => entry.importerHits.length > 0);
+
+  const dealerScore = clamp01(
+    (dealerBio.length ? 0.55 + Math.min(0.15, (dealerBio.length - 1) * 0.05) : 0)
+    + Math.min(0.36, salePosts.length * 0.12)
+    - penalty,
+  );
+  const importerScore = clamp01(
+    (importerBio.length ? 0.55 + Math.min(0.15, (importerBio.length - 1) * 0.05) : 0)
+    + Math.min(0.36, importerPosts.length * 0.12)
+    - penalty,
+  );
+  const intentBio = bioAnalysis.kind === 'buy_intent' || bioAnalysis.kind === 'procure_intent';
+  const intentScore = clamp01(
+    (intentBio ? 0.5 : 0)
+    + (buyPosts.length || procurePosts.length
+      ? 0.6 + Math.min(0.3, (Math.max(buyPosts.length, procurePosts.length) - 1) * 0.08)
+      : 0)
+    - penalty,
+  );
+
+  const categoryScores = {
+    dealer: round4(dealerScore),
+    importer: round4(importerScore),
+    buyer_intent: round4(intentScore),
+  };
+
+  let leadType = '';
+  let confidence = 0;
+  for (const type of ['dealer', 'importer', 'buyer_intent']) {
+    const score = { dealer: dealerScore, importer: importerScore, buyer_intent: intentScore }[type];
+    if (score > confidence + 1e-9) {
+      confidence = score;
+      leadType = type;
+    }
+  }
+  if ((dealerScore >= 0.55 || importerScore >= 0.55) && leadType === 'buyer_intent') {
+    leadType = importerScore > dealerScore ? 'importer' : 'dealer';
+    confidence = Math.max(dealerScore, importerScore);
+  }
+  if (confidence < 0.35) {
+    return { ...empty, categoryScores, postAnalyses };
+  }
+
+  return {
+    leadType,
+    confidence: round4(confidence),
+    categoryScores,
+    postAnalyses,
+    dealerBio,
+    importerBio,
+    salePosts,
+    buyPosts,
+    procurePosts,
+    importerPosts,
+  };
+}

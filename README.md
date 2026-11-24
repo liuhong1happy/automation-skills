@@ -46,7 +46,9 @@ skills/<skill-id>/
 
 | skill | 分类 | 副作用 | 说明 |
 |---|---|---|---|
-| `facebook.audience_analyze` | collect | 否 | Facebook 关注/好友逐人画像（dealer/importer/buyer_intent + 证据链接，只读） |
+| `facebook.audience_analyze` | collect | 否 | Facebook 关注/好友逐人画像（dealer/importer/buyer_intent + 证据链接 + 国家标签，只读） |
+| `facebook.market_scan` | collect | 否 | 车商调研：名单 → 主页/近 X 天帖 → 本地术语表判定在售车型、采购意愿、评论询价，产出线索批次报告（单线程、随机间隔、只读） |
+| `facebook.region_discover` | collect | 否 | 按国家/城市/语言关键词搜索 Facebook 车商主页、个人与群组候选（只读，供 market_scan 或人工筛选） |
 | `facebook.post` | publish | **是** | 个人主页 + 全部自有 Page 发图文帖（默认只预览，3 帖/天，逐目标回执） |
 | `facebook.feed_watch` | collect | 否 | 关注源近 X 天帖子按关键词筛选；可选小配额点赞（默认只读） |
 | `facebook.grow` | publish | **是** | 按画像关注/加好友（配额 + 去重 + 随机间隔，默认只预览） |

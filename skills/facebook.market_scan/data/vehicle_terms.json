@@ -1,0 +1,2966 @@
+{
+  "schemaVersion": 1,
+  "languages": [
+    "en",
+    "fr",
+    "pt",
+    "ar",
+    "sw",
+    "vi",
+    "id",
+    "th",
+    "ms",
+    "ru",
+    "uz",
+    "kk",
+    "zh"
+  ],
+  "brands": [
+    {
+      "name": "Toyota",
+      "aliases": [
+        "toyota",
+        "丰田",
+        "تويوتا"
+      ]
+    },
+    {
+      "name": "Honda",
+      "aliases": [
+        "honda",
+        "本田",
+        "هوندا"
+      ]
+    },
+    {
+      "name": "Lexus",
+      "aliases": [
+        "lexus",
+        "雷克萨斯"
+      ]
+    },
+    {
+      "name": "Mercedes-Benz",
+      "aliases": [
+        "mercedes-benz",
+        "mercedes benz",
+        "mercedes",
+        "benz",
+        "奔驰",
+        "梅赛德斯",
+        "مرسيدس"
+      ]
+    },
+    {
+      "name": "BMW",
+      "aliases": [
+        "bmw",
+        "宝马",
+        "بي ام دبليو"
+      ]
+    },
+    {
+      "name": "Nissan",
+      "aliases": [
+        "nissan",
+        "日产",
+        "نيسان"
+      ]
+    },
+    {
+      "name": "Hyundai",
+      "aliases": [
+        "hyundai",
+        "现代",
+        "هيونداي"
+      ]
+    },
+    {
+      "name": "Kia",
+      "aliases": [
+        "kia",
+        "起亚",
+        "كيا"
+      ]
+    },
+    {
+      "name": "Ford",
+      "aliases": [
+        "ford",
+        "福特",
+        "فورد"
+      ]
+    },
+    {
+      "name": "Mazda",
+      "aliases": [
+        "mazda",
+        "马自达"
+      ]
+    },
+    {
+      "name": "Mitsubishi",
+      "aliases": [
+        "mitsubishi",
+        "三菱"
+      ]
+    },
+    {
+      "name": "Volkswagen",
+      "aliases": [
+        "volkswagen",
+        "vw",
+        "大众"
+      ]
+    },
+    {
+      "name": "Peugeot",
+      "aliases": [
+        "peugeot",
+        "标致"
+      ]
+    },
+    {
+      "name": "Land Rover",
+      "aliases": [
+        "land rover",
+        "range rover",
+        "路虎"
+      ]
+    },
+    {
+      "name": "Jeep",
+      "aliases": [
+        "jeep",
+        "吉普"
+      ]
+    },
+    {
+      "name": "Chevrolet",
+      "aliases": [
+        "chevrolet",
+        "chevy",
+        "雪佛兰"
+      ]
+    },
+    {
+      "name": "Audi",
+      "aliases": [
+        "audi",
+        "奥迪"
+      ]
+    },
+    {
+      "name": "Suzuki",
+      "aliases": [
+        "suzuki",
+        "铃木"
+      ]
+    },
+    {
+      "name": "Isuzu",
+      "aliases": [
+        "isuzu",
+        "五十铃"
+      ]
+    },
+    {
+      "name": "Infiniti",
+      "aliases": [
+        "infiniti",
+        "英菲尼迪"
+      ]
+    },
+    {
+      "name": "Acura",
+      "aliases": [
+        "acura",
+        "讴歌"
+      ]
+    },
+    {
+      "name": "GAC",
+      "aliases": [
+        "gac",
+        "trumpchi",
+        "传祺",
+        "广汽"
+      ]
+    },
+    {
+      "name": "BYD",
+      "aliases": [
+        "byd",
+        "比亚迪",
+        "بي واي دي"
+      ]
+    },
+    {
+      "name": "Geely",
+      "aliases": [
+        "geely",
+        "吉利",
+        "جيلي"
+      ]
+    },
+    {
+      "name": "Chery",
+      "aliases": [
+        "chery",
+        "奇瑞",
+        "شيري"
+      ]
+    },
+    {
+      "name": "Haval",
+      "aliases": [
+        "haval",
+        "哈弗"
+      ]
+    },
+    {
+      "name": "GWM",
+      "aliases": [
+        "gwm",
+        "great wall",
+        "长城"
+      ]
+    },
+    {
+      "name": "Changan",
+      "aliases": [
+        "changan",
+        "长安"
+      ]
+    },
+    {
+      "name": "DFSK",
+      "aliases": [
+        "dfsk",
+        "东风风光"
+      ]
+    },
+    {
+      "name": "JAC",
+      "aliases": [
+        "jac",
+        "江淮"
+      ]
+    },
+    {
+      "name": "Jetour",
+      "aliases": [
+        "jetour",
+        "捷途"
+      ]
+    },
+    {
+      "name": "Omoda",
+      "aliases": [
+        "omoda"
+      ]
+    },
+    {
+      "name": "Jaecoo",
+      "aliases": [
+        "jaecoo"
+      ]
+    },
+    {
+      "name": "Wuling",
+      "aliases": [
+        "wuling",
+        "五菱"
+      ]
+    },
+    {
+      "name": "Hongqi",
+      "aliases": [
+        "hongqi",
+        "红旗"
+      ]
+    },
+    {
+      "name": "Exeed",
+      "aliases": [
+        "exeed",
+        "星途"
+      ]
+    },
+    {
+      "name": "Tank",
+      "aliases": [
+        "tank",
+        "坦克"
+      ]
+    },
+    {
+      "name": "MG",
+      "aliases": [
+        "mg",
+        "名爵",
+        "إم جي"
+      ]
+    },
+    {
+      "name": "Zeekr",
+      "aliases": [
+        "zeekr",
+        "极氪"
+      ]
+    },
+    {
+      "name": "Li Auto",
+      "aliases": [
+        "li auto",
+        "lixiang",
+        "理想"
+      ]
+    },
+    {
+      "name": "NIO",
+      "aliases": [
+        "nio",
+        "蔚来"
+      ]
+    },
+    {
+      "name": "XPeng",
+      "aliases": [
+        "xpeng",
+        "小鹏"
+      ]
+    },
+    {
+      "name": "Dongfeng",
+      "aliases": [
+        "dongfeng",
+        "东风"
+      ]
+    }
+  ],
+  "models": [
+    {
+      "brand": "Toyota",
+      "name": "Camry",
+      "aliases": [
+        "camry",
+        "凯美瑞",
+        "كامري"
+      ]
+    },
+    {
+      "brand": "Toyota",
+      "name": "Corolla",
+      "aliases": [
+        "corolla",
+        "卡罗拉",
+        "كورولا"
+      ]
+    },
+    {
+      "brand": "Toyota",
+      "name": "RAV4",
+      "aliases": [
+        "rav4",
+        "rav 4"
+      ]
+    },
+    {
+      "brand": "Toyota",
+      "name": "Highlander",
+      "aliases": [
+        "highlander"
+      ]
+    },
+    {
+      "brand": "Toyota",
+      "name": "Prado",
+      "aliases": [
+        "prado",
+        "普拉多"
+      ]
+    },
+    {
+      "brand": "Toyota",
+      "name": "Land Cruiser",
+      "aliases": [
+        "land cruiser",
+        "landcruiser",
+        "兰德酷路泽"
+      ]
+    },
+    {
+      "brand": "Toyota",
+      "name": "Hilux",
+      "aliases": [
+        "hilux",
+        "هايلكس"
+      ]
+    },
+    {
+      "brand": "Toyota",
+      "name": "Sienna",
+      "aliases": [
+        "sienna"
+      ]
+    },
+    {
+      "brand": "Toyota",
+      "name": "Yaris",
+      "aliases": [
+        "yaris"
+      ]
+    },
+    {
+      "brand": "Toyota",
+      "name": "Avalon",
+      "aliases": [
+        "avalon"
+      ]
+    },
+    {
+      "brand": "Honda",
+      "name": "Accord",
+      "aliases": [
+        "accord",
+        "اكورد"
+      ]
+    },
+    {
+      "brand": "Honda",
+      "name": "Civic",
+      "aliases": [
+        "civic"
+      ]
+    },
+    {
+      "brand": "Honda",
+      "name": "CR-V",
+      "aliases": [
+        "cr-v",
+        "crv"
+      ]
+    },
+    {
+      "brand": "Honda",
+      "name": "Pilot",
+      "aliases": [
+        "pilot"
+      ]
+    },
+    {
+      "brand": "Honda",
+      "name": "Odyssey",
+      "aliases": [
+        "odyssey"
+      ]
+    },
+    {
+      "brand": "Honda",
+      "name": "HR-V",
+      "aliases": [
+        "hr-v",
+        "hrv"
+      ]
+    },
+    {
+      "brand": "Honda",
+      "name": "City",
+      "aliases": [
+        "city"
+      ]
+    },
+    {
+      "brand": "Lexus",
+      "name": "RX 350",
+      "aliases": [
+        "rx 350",
+        "rx350"
+      ]
+    },
+    {
+      "brand": "Lexus",
+      "name": "ES 350",
+      "aliases": [
+        "es 350",
+        "es350"
+      ]
+    },
+    {
+      "brand": "Lexus",
+      "name": "GX 460",
+      "aliases": [
+        "gx 460",
+        "gx460"
+      ]
+    },
+    {
+      "brand": "Lexus",
+      "name": "LX 570",
+      "aliases": [
+        "lx 570",
+        "lx570"
+      ]
+    },
+    {
+      "brand": "Lexus",
+      "name": "NX 300",
+      "aliases": [
+        "nx 300",
+        "nx300"
+      ]
+    },
+    {
+      "brand": "Mercedes-Benz",
+      "name": "C300",
+      "aliases": [
+        "c300",
+        "c 300"
+      ]
+    },
+    {
+      "brand": "Mercedes-Benz",
+      "name": "E350",
+      "aliases": [
+        "e350",
+        "e 350"
+      ]
+    },
+    {
+      "brand": "Mercedes-Benz",
+      "name": "GLE",
+      "aliases": [
+        "gle"
+      ]
+    },
+    {
+      "brand": "Mercedes-Benz",
+      "name": "GLC",
+      "aliases": [
+        "glc"
+      ]
+    },
+    {
+      "brand": "Mercedes-Benz",
+      "name": "S 550",
+      "aliases": [
+        "s 550",
+        "s550"
+      ]
+    },
+    {
+      "brand": "Mercedes-Benz",
+      "name": "Sprinter",
+      "aliases": [
+        "sprinter"
+      ]
+    },
+    {
+      "brand": "BMW",
+      "name": "X5",
+      "aliases": [
+        "x5"
+      ]
+    },
+    {
+      "brand": "BMW",
+      "name": "X6",
+      "aliases": [
+        "x6"
+      ]
+    },
+    {
+      "brand": "BMW",
+      "name": "X3",
+      "aliases": [
+        "x3"
+      ]
+    },
+    {
+      "brand": "BMW",
+      "name": "320i",
+      "aliases": [
+        "320i"
+      ]
+    },
+    {
+      "brand": "BMW",
+      "name": "528i",
+      "aliases": [
+        "528i"
+      ]
+    },
+    {
+      "brand": "Nissan",
+      "name": "Altima",
+      "aliases": [
+        "altima",
+        "التيما"
+      ]
+    },
+    {
+      "brand": "Nissan",
+      "name": "Rogue",
+      "aliases": [
+        "rogue"
+      ]
+    },
+    {
+      "brand": "Nissan",
+      "name": "Pathfinder",
+      "aliases": [
+        "pathfinder"
+      ]
+    },
+    {
+      "brand": "Nissan",
+      "name": "X-Trail",
+      "aliases": [
+        "x-trail",
+        "xtrail"
+      ]
+    },
+    {
+      "brand": "Nissan",
+      "name": "Patrol",
+      "aliases": [
+        "patrol"
+      ]
+    },
+    {
+      "brand": "Nissan",
+      "name": "Frontier",
+      "aliases": [
+        "frontier"
+      ]
+    },
+    {
+      "brand": "Hyundai",
+      "name": "Elantra",
+      "aliases": [
+        "elantra",
+        "إلنترا"
+      ]
+    },
+    {
+      "brand": "Hyundai",
+      "name": "Sonata",
+      "aliases": [
+        "sonata",
+        "سوناتا"
+      ]
+    },
+    {
+      "brand": "Hyundai",
+      "name": "Tucson",
+      "aliases": [
+        "tucson"
+      ]
+    },
+    {
+      "brand": "Hyundai",
+      "name": "Santa Fe",
+      "aliases": [
+        "santa fe"
+      ]
+    },
+    {
+      "brand": "Hyundai",
+      "name": "Creta",
+      "aliases": [
+        "creta"
+      ]
+    },
+    {
+      "brand": "Kia",
+      "name": "Sportage",
+      "aliases": [
+        "sportage",
+        "سبورتاج"
+      ]
+    },
+    {
+      "brand": "Kia",
+      "name": "Sorento",
+      "aliases": [
+        "sorento"
+      ]
+    },
+    {
+      "brand": "Kia",
+      "name": "Optima",
+      "aliases": [
+        "optima"
+      ]
+    },
+    {
+      "brand": "Kia",
+      "name": "Rio",
+      "aliases": [
+        "rio"
+      ]
+    },
+    {
+      "brand": "Kia",
+      "name": "Picanto",
+      "aliases": [
+        "picanto"
+      ]
+    },
+    {
+      "brand": "Kia",
+      "name": "Seltos",
+      "aliases": [
+        "seltos"
+      ]
+    },
+    {
+      "brand": "Ford",
+      "name": "Explorer",
+      "aliases": [
+        "explorer"
+      ]
+    },
+    {
+      "brand": "Ford",
+      "name": "Escape",
+      "aliases": [
+        "escape"
+      ]
+    },
+    {
+      "brand": "Ford",
+      "name": "Edge",
+      "aliases": [
+        "edge"
+      ]
+    },
+    {
+      "brand": "Ford",
+      "name": "F-150",
+      "aliases": [
+        "f-150",
+        "f150"
+      ]
+    },
+    {
+      "brand": "Ford",
+      "name": "Ranger",
+      "aliases": [
+        "ranger"
+      ]
+    },
+    {
+      "brand": "Mazda",
+      "name": "CX-5",
+      "aliases": [
+        "cx-5",
+        "cx5"
+      ]
+    },
+    {
+      "brand": "Mazda",
+      "name": "CX-9",
+      "aliases": [
+        "cx-9",
+        "cx9"
+      ]
+    },
+    {
+      "brand": "Mazda",
+      "name": "Mazda3",
+      "aliases": [
+        "mazda3",
+        "mazda 3"
+      ]
+    },
+    {
+      "brand": "Mazda",
+      "name": "BT-50",
+      "aliases": [
+        "bt-50",
+        "bt50"
+      ]
+    },
+    {
+      "brand": "Mitsubishi",
+      "name": "Pajero",
+      "aliases": [
+        "pajero"
+      ]
+    },
+    {
+      "brand": "Mitsubishi",
+      "name": "Outlander",
+      "aliases": [
+        "outlander"
+      ]
+    },
+    {
+      "brand": "Mitsubishi",
+      "name": "Lancer",
+      "aliases": [
+        "lancer"
+      ]
+    },
+    {
+      "brand": "Mitsubishi",
+      "name": "L200",
+      "aliases": [
+        "l200"
+      ]
+    },
+    {
+      "brand": "Volkswagen",
+      "name": "Golf",
+      "aliases": [
+        "golf"
+      ]
+    },
+    {
+      "brand": "Volkswagen",
+      "name": "Passat",
+      "aliases": [
+        "passat"
+      ]
+    },
+    {
+      "brand": "Volkswagen",
+      "name": "Tiguan",
+      "aliases": [
+        "tiguan"
+      ]
+    },
+    {
+      "brand": "Peugeot",
+      "name": "3008",
+      "aliases": [
+        "3008"
+      ]
+    },
+    {
+      "brand": "Peugeot",
+      "name": "508",
+      "aliases": [
+        "508"
+      ]
+    },
+    {
+      "brand": "Peugeot",
+      "name": "406",
+      "aliases": [
+        "406"
+      ]
+    },
+    {
+      "brand": "Land Rover",
+      "name": "Range Rover Sport",
+      "aliases": [
+        "range rover sport",
+        "rr sport"
+      ]
+    },
+    {
+      "brand": "Land Rover",
+      "name": "Range Rover Evoque",
+      "aliases": [
+        "range rover evoque",
+        "evoque"
+      ]
+    },
+    {
+      "brand": "Land Rover",
+      "name": "Discovery",
+      "aliases": [
+        "discovery"
+      ]
+    },
+    {
+      "brand": "Land Rover",
+      "name": "Defender",
+      "aliases": [
+        "defender"
+      ]
+    },
+    {
+      "brand": "Jeep",
+      "name": "Grand Cherokee",
+      "aliases": [
+        "grand cherokee"
+      ]
+    },
+    {
+      "brand": "Jeep",
+      "name": "Wrangler",
+      "aliases": [
+        "wrangler"
+      ]
+    },
+    {
+      "brand": "Chevrolet",
+      "name": "Cruze",
+      "aliases": [
+        "cruze"
+      ]
+    },
+    {
+      "brand": "Chevrolet",
+      "name": "Captiva",
+      "aliases": [
+        "captiva"
+      ]
+    },
+    {
+      "brand": "Chevrolet",
+      "name": "Silverado",
+      "aliases": [
+        "silverado"
+      ]
+    },
+    {
+      "brand": "Audi",
+      "name": "A4",
+      "aliases": [
+        "a4"
+      ]
+    },
+    {
+      "brand": "Audi",
+      "name": "A6",
+      "aliases": [
+        "a6"
+      ]
+    },
+    {
+      "brand": "Audi",
+      "name": "Q5",
+      "aliases": [
+        "q5"
+      ]
+    },
+    {
+      "brand": "Audi",
+      "name": "Q7",
+      "aliases": [
+        "q7"
+      ]
+    },
+    {
+      "brand": "Suzuki",
+      "name": "Swift",
+      "aliases": [
+        "swift"
+      ]
+    },
+    {
+      "brand": "Suzuki",
+      "name": "Vitara",
+      "aliases": [
+        "vitara"
+      ]
+    },
+    {
+      "brand": "Suzuki",
+      "name": "Alto",
+      "aliases": [
+        "alto"
+      ]
+    },
+    {
+      "brand": "Isuzu",
+      "name": "D-Max",
+      "aliases": [
+        "d-max",
+        "dmax"
+      ]
+    },
+    {
+      "brand": "Isuzu",
+      "name": "MU-X",
+      "aliases": [
+        "mu-x",
+        "mux"
+      ]
+    },
+    {
+      "brand": "Infiniti",
+      "name": "QX80",
+      "aliases": [
+        "qx80"
+      ]
+    },
+    {
+      "brand": "Infiniti",
+      "name": "QX56",
+      "aliases": [
+        "qx56"
+      ]
+    },
+    {
+      "brand": "Acura",
+      "name": "MDX",
+      "aliases": [
+        "mdx"
+      ]
+    },
+    {
+      "brand": "GAC",
+      "name": "GS3",
+      "aliases": [
+        "gs3"
+      ]
+    },
+    {
+      "brand": "GAC",
+      "name": "GS4",
+      "aliases": [
+        "gs4"
+      ]
+    },
+    {
+      "brand": "GAC",
+      "name": "GS8",
+      "aliases": [
+        "gs8"
+      ]
+    },
+    {
+      "brand": "GAC",
+      "name": "GN8",
+      "aliases": [
+        "gn8"
+      ]
+    },
+    {
+      "brand": "BYD",
+      "name": "Song Plus",
+      "aliases": [
+        "song plus",
+        "song plus dm-i",
+        "宋 plus",
+        "宋plus"
+      ]
+    },
+    {
+      "brand": "BYD",
+      "name": "Seal",
+      "aliases": [
+        "seal",
+        "海豹"
+      ]
+    },
+    {
+      "brand": "BYD",
+      "name": "Atto 3",
+      "aliases": [
+        "atto 3",
+        "atto3",
+        "元 plus"
+      ]
+    },
+    {
+      "brand": "BYD",
+      "name": "Qin Plus",
+      "aliases": [
+        "qin plus",
+        "秦 plus",
+        "秦plus"
+      ]
+    },
+    {
+      "brand": "BYD",
+      "name": "Han",
+      "aliases": [
+        "han",
+        "汉"
+      ]
+    },
+    {
+      "brand": "BYD",
+      "name": "Tang",
+      "aliases": [
+        "tang",
+        "唐"
+      ]
+    },
+    {
+      "brand": "Geely",
+      "name": "Coolray",
+      "aliases": [
+        "coolray",
+        "缤越"
+      ]
+    },
+    {
+      "brand": "Geely",
+      "name": "Emgrand",
+      "aliases": [
+        "emgrand",
+        "帝豪"
+      ]
+    },
+    {
+      "brand": "Geely",
+      "name": "Tugella",
+      "aliases": [
+        "tugella",
+        "星越"
+      ]
+    },
+    {
+      "brand": "Geely",
+      "name": "Okavango",
+      "aliases": [
+        "okavango",
+        "豪越"
+      ]
+    },
+    {
+      "brand": "Geely",
+      "name": "Atlas",
+      "aliases": [
+        "atlas",
+        "博越"
+      ]
+    },
+    {
+      "brand": "Chery",
+      "name": "Tiggo 3",
+      "aliases": [
+        "tiggo 3",
+        "tiggo3"
+      ]
+    },
+    {
+      "brand": "Chery",
+      "name": "Tiggo 4",
+      "aliases": [
+        "tiggo 4",
+        "tiggo4"
+      ]
+    },
+    {
+      "brand": "Chery",
+      "name": "Tiggo 5",
+      "aliases": [
+        "tiggo 5",
+        "tiggo5"
+      ]
+    },
+    {
+      "brand": "Chery",
+      "name": "Tiggo 7",
+      "aliases": [
+        "tiggo 7",
+        "tiggo7"
+      ]
+    },
+    {
+      "brand": "Chery",
+      "name": "Tiggo 8",
+      "aliases": [
+        "tiggo 8",
+        "tiggo8",
+        "瑞虎8"
+      ]
+    },
+    {
+      "brand": "Chery",
+      "name": "Arrizo 5",
+      "aliases": [
+        "arrizo 5",
+        "arrizo5",
+        "艾瑞泽5"
+      ]
+    },
+    {
+      "brand": "Haval",
+      "name": "H6",
+      "aliases": [
+        "h6"
+      ]
+    },
+    {
+      "brand": "Haval",
+      "name": "H2",
+      "aliases": [
+        "h2"
+      ]
+    },
+    {
+      "brand": "Haval",
+      "name": "H9",
+      "aliases": [
+        "h9"
+      ]
+    },
+    {
+      "brand": "Haval",
+      "name": "Jolion",
+      "aliases": [
+        "jolion",
+        "初恋"
+      ]
+    },
+    {
+      "brand": "Haval",
+      "name": "Dargo",
+      "aliases": [
+        "dargo",
+        "大狗"
+      ]
+    },
+    {
+      "brand": "GWM",
+      "name": "Wingle",
+      "aliases": [
+        "wingle",
+        "风骏"
+      ]
+    },
+    {
+      "brand": "GWM",
+      "name": "Poer",
+      "aliases": [
+        "poer",
+        "炮"
+      ]
+    },
+    {
+      "brand": "Changan",
+      "name": "CS35",
+      "aliases": [
+        "cs35"
+      ]
+    },
+    {
+      "brand": "Changan",
+      "name": "CS55",
+      "aliases": [
+        "cs55"
+      ]
+    },
+    {
+      "brand": "Changan",
+      "name": "CS75",
+      "aliases": [
+        "cs75"
+      ]
+    },
+    {
+      "brand": "Changan",
+      "name": "CS95",
+      "aliases": [
+        "cs95"
+      ]
+    },
+    {
+      "brand": "Changan",
+      "name": "Eado",
+      "aliases": [
+        "eado",
+        "逸动"
+      ]
+    },
+    {
+      "brand": "Changan",
+      "name": "UNI-T",
+      "aliases": [
+        "uni-t",
+        "unit"
+      ]
+    },
+    {
+      "brand": "DFSK",
+      "name": "Glory 580",
+      "aliases": [
+        "glory 580",
+        "glory580",
+        "风光580"
+      ]
+    },
+    {
+      "brand": "DFSK",
+      "name": "Glory 560",
+      "aliases": [
+        "glory 560",
+        "glory560"
+      ]
+    },
+    {
+      "brand": "DFSK",
+      "name": "K01",
+      "aliases": [
+        "k01"
+      ]
+    },
+    {
+      "brand": "JAC",
+      "name": "S2",
+      "aliases": [
+        "jac s2"
+      ]
+    },
+    {
+      "brand": "JAC",
+      "name": "S3",
+      "aliases": [
+        "jac s3"
+      ]
+    },
+    {
+      "brand": "JAC",
+      "name": "S5",
+      "aliases": [
+        "jac s5"
+      ]
+    },
+    {
+      "brand": "JAC",
+      "name": "T6",
+      "aliases": [
+        "jac t6"
+      ]
+    },
+    {
+      "brand": "JAC",
+      "name": "T8",
+      "aliases": [
+        "jac t8"
+      ]
+    },
+    {
+      "brand": "Jetour",
+      "name": "X70",
+      "aliases": [
+        "x70"
+      ]
+    },
+    {
+      "brand": "Jetour",
+      "name": "X90",
+      "aliases": [
+        "x90"
+      ]
+    },
+    {
+      "brand": "Jetour",
+      "name": "Dashing",
+      "aliases": [
+        "dashing",
+        "大圣"
+      ]
+    },
+    {
+      "brand": "Jetour",
+      "name": "Traveler",
+      "aliases": [
+        "traveler",
+        "旅行者"
+      ]
+    },
+    {
+      "brand": "Omoda",
+      "name": "C5",
+      "aliases": [
+        "omoda c5",
+        "c5"
+      ]
+    },
+    {
+      "brand": "Omoda",
+      "name": "5",
+      "aliases": [
+        "omoda 5",
+        "omoda5"
+      ]
+    },
+    {
+      "brand": "Jaecoo",
+      "name": "J7",
+      "aliases": [
+        "jaecoo j7",
+        "j7"
+      ]
+    },
+    {
+      "brand": "Jaecoo",
+      "name": "J5",
+      "aliases": [
+        "jaecoo j5",
+        "j5"
+      ]
+    },
+    {
+      "brand": "Wuling",
+      "name": "Hongguang",
+      "aliases": [
+        "hongguang",
+        "宏光"
+      ]
+    },
+    {
+      "brand": "Wuling",
+      "name": "Mini EV",
+      "aliases": [
+        "mini ev",
+        "miniev",
+        "宏光 mini"
+      ]
+    },
+    {
+      "brand": "Wuling",
+      "name": "Rongguang",
+      "aliases": [
+        "rongguang",
+        "荣光"
+      ]
+    },
+    {
+      "brand": "Wuling",
+      "name": "Air EV",
+      "aliases": [
+        "air ev",
+        "airev"
+      ]
+    },
+    {
+      "brand": "Hongqi",
+      "name": "H5",
+      "aliases": [
+        "hongqi h5",
+        "h5"
+      ]
+    },
+    {
+      "brand": "Hongqi",
+      "name": "HS5",
+      "aliases": [
+        "hs5"
+      ]
+    },
+    {
+      "brand": "Hongqi",
+      "name": "H9",
+      "aliases": [
+        "hongqi h9"
+      ]
+    },
+    {
+      "brand": "Hongqi",
+      "name": "E-HS9",
+      "aliases": [
+        "e-hs9",
+        "ehs9"
+      ]
+    },
+    {
+      "brand": "Exeed",
+      "name": "TXL",
+      "aliases": [
+        "txl"
+      ]
+    },
+    {
+      "brand": "Exeed",
+      "name": "VX",
+      "aliases": [
+        "exeed vx"
+      ]
+    },
+    {
+      "brand": "Exeed",
+      "name": "LX",
+      "aliases": [
+        "exeed lx"
+      ]
+    },
+    {
+      "brand": "Tank",
+      "name": "Tank 300",
+      "aliases": [
+        "tank 300",
+        "tank300"
+      ]
+    },
+    {
+      "brand": "Tank",
+      "name": "Tank 500",
+      "aliases": [
+        "tank 500",
+        "tank500"
+      ]
+    },
+    {
+      "brand": "Tank",
+      "name": "Tank 700",
+      "aliases": [
+        "tank 700",
+        "tank700"
+      ]
+    },
+    {
+      "brand": "MG",
+      "name": "ZS",
+      "aliases": [
+        "mg zs"
+      ]
+    },
+    {
+      "brand": "MG",
+      "name": "HS",
+      "aliases": [
+        "mg hs"
+      ]
+    },
+    {
+      "brand": "MG",
+      "name": "MG5",
+      "aliases": [
+        "mg5"
+      ]
+    },
+    {
+      "brand": "MG",
+      "name": "MG6",
+      "aliases": [
+        "mg6"
+      ]
+    },
+    {
+      "brand": "MG",
+      "name": "RX5",
+      "aliases": [
+        "rx5"
+      ]
+    },
+    {
+      "brand": "Zeekr",
+      "name": "001",
+      "aliases": [
+        "zeekr 001"
+      ]
+    },
+    {
+      "brand": "Zeekr",
+      "name": "007",
+      "aliases": [
+        "zeekr 007"
+      ]
+    },
+    {
+      "brand": "Zeekr",
+      "name": "X",
+      "aliases": [
+        "zeekr x"
+      ]
+    },
+    {
+      "brand": "Li Auto",
+      "name": "L7",
+      "aliases": [
+        "li l7",
+        "l7"
+      ]
+    },
+    {
+      "brand": "Li Auto",
+      "name": "L8",
+      "aliases": [
+        "li l8",
+        "l8"
+      ]
+    },
+    {
+      "brand": "Li Auto",
+      "name": "L9",
+      "aliases": [
+        "li l9",
+        "l9"
+      ]
+    },
+    {
+      "brand": "Li Auto",
+      "name": "One",
+      "aliases": [
+        "li one"
+      ]
+    },
+    {
+      "brand": "NIO",
+      "name": "ES6",
+      "aliases": [
+        "es6"
+      ]
+    },
+    {
+      "brand": "NIO",
+      "name": "ES8",
+      "aliases": [
+        "es8"
+      ]
+    },
+    {
+      "brand": "NIO",
+      "name": "ET5",
+      "aliases": [
+        "et5"
+      ]
+    },
+    {
+      "brand": "NIO",
+      "name": "EC6",
+      "aliases": [
+        "ec6"
+      ]
+    },
+    {
+      "brand": "XPeng",
+      "name": "G3",
+      "aliases": [
+        "xpeng g3"
+      ]
+    },
+    {
+      "brand": "XPeng",
+      "name": "G6",
+      "aliases": [
+        "xpeng g6"
+      ]
+    },
+    {
+      "brand": "XPeng",
+      "name": "P7",
+      "aliases": [
+        "xpeng p7"
+      ]
+    },
+    {
+      "brand": "XPeng",
+      "name": "X9",
+      "aliases": [
+        "xpeng x9"
+      ]
+    },
+    {
+      "brand": "Dongfeng",
+      "name": "AX7",
+      "aliases": [
+        "ax7"
+      ]
+    },
+    {
+      "brand": "Dongfeng",
+      "name": "Rich",
+      "aliases": [
+        "dongfeng rich"
+      ]
+    }
+  ],
+  "vehicleNouns": {
+    "en": [
+      "car",
+      "cars",
+      "vehicle",
+      "vehicles",
+      "automobile",
+      "auto",
+      "motor",
+      "motors"
+    ],
+    "fr": [
+      "voiture",
+      "voitures",
+      "véhicule",
+      "véhicules",
+      "automobile",
+      "engin"
+    ],
+    "pt": [
+      "carro",
+      "carros",
+      "veículo",
+      "veículos",
+      "automóvel",
+      "automóveis"
+    ],
+    "ar": [
+      "سيارة",
+      "سيارات",
+      "مركبة",
+      "مركبات",
+      "عربية",
+      "عربيات"
+    ],
+    "sw": [
+      "gari",
+      "magari",
+      "chombo",
+      "vyombo"
+    ],
+    "vi": [
+      "xe",
+      "ô tô",
+      "xe hơi",
+      "xe cộ"
+    ],
+    "id": [
+      "mobil",
+      "kendaraan",
+      "oto"
+    ],
+    "th": [
+      "รถ",
+      "รถยนต์",
+      "ยานพาหนะ"
+    ],
+    "ms": [
+      "kereta",
+      "kenderaan"
+    ],
+    "ru": [
+      "автомобиль",
+      "машина",
+      "авто",
+      "транспорт"
+    ],
+    "uz": [
+      "avtomobil",
+      "mashina",
+      "mashinalar",
+      "transport"
+    ],
+    "kk": [
+      "автомобиль",
+      "көлік",
+      "машина"
+    ],
+    "zh": [
+      "车",
+      "汽车",
+      "车辆",
+      "车子",
+      "二手车",
+      "新车"
+    ]
+  },
+  "body": {
+    "en": [
+      "suv",
+      "sedan",
+      "saloon",
+      "pickup",
+      "pick-up",
+      "truck",
+      "van",
+      "bus",
+      "jeep",
+      "mpv",
+      "wagon",
+      "hatchback",
+      "coupe"
+    ],
+    "fr": [
+      "suv",
+      "berline",
+      "pick-up",
+      "camion",
+      "camionnette",
+      "fourgon",
+      "bus",
+      "monospace",
+      "break"
+    ],
+    "pt": [
+      "suv",
+      "sedan",
+      "picape",
+      "caminhão",
+      "caminhonete",
+      "van",
+      "ônibus",
+      "utilitário",
+      "perua"
+    ],
+    "ar": [
+      "دفع رباعي",
+      "سيدان",
+      "بيك اب",
+      "شاحنة",
+      "حافلة",
+      "فان",
+      "جيب",
+      "عائلية"
+    ],
+    "sw": [
+      "suv",
+      "sedani",
+      "lori",
+      "basi",
+      "van",
+      "teksi"
+    ],
+    "vi": [
+      "suv",
+      "sedan",
+      "xe tải",
+      "xe bán tải",
+      "xe buýt",
+      "xe van",
+      "xe khách"
+    ],
+    "id": [
+      "suv",
+      "sedan",
+      "truk",
+      "bus",
+      "van",
+      "minibus",
+      "pikap"
+    ],
+    "th": [
+      "เอสยูวี",
+      "ซีดาน",
+      "รถกระบะ",
+      "รถบรรทุก",
+      "รถตู้",
+      "รถบัส"
+    ],
+    "ms": [
+      "suv",
+      "sedan",
+      "lori",
+      "bas",
+      "van",
+      "mpv"
+    ],
+    "ru": [
+      "внедорожник",
+      "седан",
+      "пикап",
+      "грузовик",
+      "фургон",
+      "автобус",
+      "минивэн"
+    ],
+    "uz": [
+      "suv",
+      "sedan",
+      "yuk mashinasi",
+      "avtobus",
+      "furgon",
+      "pikap"
+    ],
+    "kk": [
+      "внедорожник",
+      "седан",
+      "пикап",
+      "жүк көлігі",
+      "автобус",
+      "фургон"
+    ],
+    "zh": [
+      "轿车",
+      "越野车",
+      "皮卡",
+      "面包车",
+      "卡车",
+      "客车",
+      "商务车",
+      "旅行车"
+    ]
+  },
+  "trade": {
+    "en": [
+      "for sale",
+      "on sale",
+      "selling",
+      "sell",
+      "sold",
+      "available",
+      "in stock",
+      "stock",
+      "showroom",
+      "dealership",
+      "import",
+      "imported",
+      "clearing",
+      "customs",
+      "roro",
+      "ro-ro",
+      "container",
+      "shipment",
+      "duty paid",
+      "custom cleared",
+      "accident free",
+      "first body",
+      "registered",
+      "mileage",
+      "year",
+      "model",
+      "vin",
+      "chassis",
+      "installment",
+      "swap",
+      "trade in",
+      "trade-in"
+    ],
+    "fr": [
+      "à vendre",
+      "en vente",
+      "vends",
+      "vendu",
+      "disponible",
+      "en stock",
+      "stock",
+      "concession",
+      "import",
+      "importé",
+      "dédouanement",
+      "douane",
+      "conteneur",
+      "livraison",
+      "dédouané",
+      "sans accident",
+      "première main",
+      "immatriculé",
+      "kilométrage",
+      "année",
+      "modèle",
+      "châssis",
+      "paiement échelonné",
+      "échange",
+      "reprise"
+    ],
+    "pt": [
+      "à venda",
+      "vende-se",
+      "vendido",
+      "disponível",
+      "em stock",
+      "estoque",
+      "loja",
+      "importado",
+      "desembaraço",
+      "alfândega",
+      "contêiner",
+      "entrega",
+      "desembaraçado",
+      "sem acidente",
+      "primeira mão",
+      "registrado",
+      "quilometragem",
+      "ano",
+      "modelo",
+      "chassi",
+      "parcelado",
+      "troca"
+    ],
+    "ar": [
+      "للبيع",
+      "معروض للبيع",
+      "بيع",
+      "مباع",
+      "متوفر",
+      "متاح",
+      "في المخزون",
+      "معرض",
+      "استيراد",
+      "مستورد",
+      "تخليص جمركي",
+      "جمارك",
+      "حاوية",
+      "شحنة",
+      "بدون حوادث",
+      "مالك أول",
+      "مسجل",
+      "عداد",
+      "سنة",
+      "موديل",
+      "هيكل",
+      "تقسيط",
+      "تبديل"
+    ],
+    "sw": [
+      "inauzwa",
+      "kuuza",
+      "imeuzwa",
+      "ipo",
+      "stock",
+      "kituo",
+      "kuagiza",
+      "forodha",
+      "kontena",
+      "mzigo",
+      "malipo kwa awamu",
+      "kubadilishana"
+    ],
+    "vi": [
+      "bán",
+      "đang bán",
+      "đã bán",
+      "còn hàng",
+      "sẵn có",
+      "tồn kho",
+      "showroom",
+      "nhập khẩu",
+      "thông quan",
+      "hải quan",
+      "container",
+      "lô hàng",
+      "không tai nạn",
+      "chính chủ",
+      "đã đăng ký",
+      "số km",
+      "năm sản xuất",
+      "mẫu xe",
+      "số khung",
+      "trả góp",
+      "đổi xe"
+    ],
+    "id": [
+      "dijual",
+      "jual",
+      "terjual",
+      "tersedia",
+      "stok",
+      "showroom",
+      "impor",
+      "bea cukai",
+      "kontainer",
+      "kiriman",
+      "bebas kecelakaan",
+      "tangan pertama",
+      "terdaftar",
+      "kilometer",
+      "tahun",
+      "model",
+      "rangka",
+      "cicilan",
+      "tukar tambah"
+    ],
+    "th": [
+      "ขาย",
+      "ขายแล้ว",
+      "พร้อมขาย",
+      "มีสินค้า",
+      "สต็อก",
+      "โชว์รูม",
+      "นำเข้า",
+      "พิธีการศุลกากร",
+      "ตู้คอนเทนเนอร์",
+      "ไม่มีอุบัติเหตุ",
+      "เจ้าของคนแรก",
+      "จดทะเบียน",
+      "เลขไมล์",
+      "ปี",
+      "รุ่น",
+      "เลขตัวถัง",
+      "ผ่อน",
+      "แลกเปลี่ยน"
+    ],
+    "ms": [
+      "untuk dijual",
+      "dijual",
+      "jual",
+      "terjual",
+      "tersedia",
+      "stok",
+      "showroom",
+      "import",
+      "kastam",
+      "kontena",
+      "penghantaran",
+      "tanpa kemalangan",
+      "pemilik pertama",
+      "berdaftar",
+      "perbatuan",
+      "tahun",
+      "model",
+      "casis",
+      "ansuran",
+      "tukar beli"
+    ],
+    "ru": [
+      "продается",
+      "продаю",
+      "продано",
+      "в наличии",
+      "на складе",
+      "автосалон",
+      "импорт",
+      "таможня",
+      "контейнер",
+      "доставка",
+      "растаможен",
+      "без аварий",
+      "первый владелец",
+      "на учете",
+      "пробег",
+      "год",
+      "модель",
+      "кузов",
+      "рассрочка",
+      "обмен"
+    ],
+    "uz": [
+      "sotiladi",
+      "sotaman",
+      "sotildi",
+      "mavjud",
+      "omborda",
+      "salon",
+      "import",
+      "bojxona",
+      "konteyner",
+      "yetkazib berish",
+      "bojxona tozalangan",
+      "avariyasiz",
+      "birinchi egasi",
+      "royxatdan otgan",
+      "yurgan masofa",
+      "yil",
+      "model",
+      "kuzov",
+      "bolib tolash",
+      "almashtirish"
+    ],
+    "kk": [
+      "сатылады",
+      "сату",
+      "сатылды",
+      "бар",
+      "қоймада",
+      "автосалон",
+      "импорт",
+      "кеден",
+      "контейнер",
+      "жеткізу",
+      "кеден тазаланған",
+      "апатсыз",
+      "бірінші иесі",
+      "тіркелген",
+      "жүріс",
+      "жыл",
+      "модель",
+      "шанақ",
+      "бөліп төлеу",
+      "айырбастау"
+    ],
+    "zh": [
+      "出售",
+      "售车",
+      "在售",
+      "已售",
+      "现货",
+      "车源",
+      "展厅",
+      "进口",
+      "清关",
+      "报关",
+      "集装箱",
+      "到港",
+      "手续齐全",
+      "无事故",
+      "一手车",
+      "已上牌",
+      "里程",
+      "年款",
+      "车型",
+      "车架号",
+      "分期",
+      "置换"
+    ]
+  },
+  "condition": {
+    "en": [
+      "tokunbo",
+      "foreign used",
+      "local used",
+      "nigerian used",
+      "duty paid",
+      "custom cleared",
+      "accident free",
+      "first body",
+      "registered",
+      "unregistered",
+      "brand new",
+      "second hand",
+      "secondhand"
+    ],
+    "fr": [
+      "tokunbo",
+      "occasion importée",
+      "occasion locale",
+      "dédouané",
+      "sans accident",
+      "première main",
+      "immatriculé",
+      "neuf",
+      "seconde main"
+    ],
+    "pt": [
+      "tokunbo",
+      "usado importado",
+      "usado local",
+      "desembaraçado",
+      "sem acidente",
+      "primeira mão",
+      "registrado",
+      "novo",
+      "segunda mão"
+    ],
+    "ar": [
+      "توكنبو",
+      "مستعمل مستورد",
+      "مستعمل محلي",
+      "تخليص جمركي",
+      "بدون حوادث",
+      "بودي أول",
+      "مسجل",
+      "جديد",
+      "مستعمل"
+    ],
+    "sw": [
+      "tokunbo",
+      "iliyotumika kutoka nje",
+      "iliyotumika hapa",
+      "forodha imelipwa",
+      "bila ajali",
+      "mmiliki wa kwanza",
+      "mpya",
+      "iliyotumika"
+    ],
+    "vi": [
+      "tokunbo",
+      "xe nhập đã qua sử dụng",
+      "xe cũ trong nước",
+      "đã thông quan",
+      "không tai nạn",
+      "chính chủ",
+      "đã đăng ký",
+      "xe mới",
+      "xe cũ"
+    ],
+    "id": [
+      "tokunbo",
+      "bekas impor",
+      "bekas lokal",
+      "bea cukai lunas",
+      "bebas kecelakaan",
+      "tangan pertama",
+      "terdaftar",
+      "baru",
+      "bekas"
+    ],
+    "th": [
+      "มือสองนำเข้า",
+      "มือสองในประเทศ",
+      "ผ่านศุลกากร",
+      "ไม่มีอุบัติเหตุ",
+      "เจ้าของคนแรก",
+      "จดทะเบียน",
+      "ใหม่",
+      "มือสอง"
+    ],
+    "ms": [
+      "tokunbo",
+      "terpakai import",
+      "terpakai tempatan",
+      "cukai dibayar",
+      "tanpa kemalangan",
+      "pemilik pertama",
+      "berdaftar",
+      "baru",
+      "terpakai"
+    ],
+    "ru": [
+      "токунбо",
+      "б/у импорт",
+      "б/у местный",
+      "растаможен",
+      "без аварий",
+      "первый владелец",
+      "на учете",
+      "новый",
+      "с пробегом"
+    ],
+    "uz": [
+      "tokunbo",
+      "import ishlatilgan",
+      "mahalliy ishlatilgan",
+      "bojxona tozalangan",
+      "avariyasiz",
+      "birinchi egasi",
+      "royxatdan otgan",
+      "yangi",
+      "ishlatilgan"
+    ],
+    "kk": [
+      "токунбо",
+      "импорттық қолданылған",
+      "жергілікті қолданылған",
+      "кеден тазаланған",
+      "апатсыз",
+      "бірінші иесі",
+      "тіркелген",
+      "жаңа",
+      "қолданылған"
+    ],
+    "zh": [
+      "托昆博",
+      "进口二手",
+      "本地二手",
+      "手续齐全",
+      "无事故",
+      "原版原漆",
+      "已上牌",
+      "全新",
+      "二手"
+    ]
+  },
+  "price": {
+    "en": [
+      "price",
+      "cost",
+      "naira",
+      "ngn",
+      "cedis",
+      "ghs",
+      "shillings",
+      "ksh",
+      "kes",
+      "tsh",
+      "tzs",
+      "ugx",
+      "rand",
+      "zar",
+      "egp",
+      "dirham",
+      "mad",
+      "fcfa",
+      "xof",
+      "dong",
+      "vnd",
+      "rupiah",
+      "idr",
+      "baht",
+      "thb",
+      "ringgit",
+      "myr",
+      "peso",
+      "php",
+      "tenge",
+      "kzt",
+      "som",
+      "uzs",
+      "kgs",
+      "somoni",
+      "tjs",
+      "yuan",
+      "cny",
+      "rmb",
+      "usd",
+      "dollar",
+      "dollars",
+      "euro",
+      "pound"
+    ],
+    "fr": [
+      "prix",
+      "coût",
+      "naira",
+      "cedi",
+      "shilling",
+      "rand",
+      "dirham",
+      "franc cfa",
+      "dong",
+      "roupie",
+      "baht",
+      "ringgit",
+      "peso",
+      "tenge",
+      "som",
+      "somoni",
+      "yuan",
+      "dollar",
+      "euro",
+      "livre"
+    ],
+    "pt": [
+      "preço",
+      "custo",
+      "naira",
+      "cedi",
+      "xelim",
+      "rand",
+      "dirham",
+      "franco cfa",
+      "dong",
+      "rupia",
+      "baht",
+      "ringgit",
+      "peso",
+      "tenge",
+      "som",
+      "somoni",
+      "yuan",
+      "dólar",
+      "euro",
+      "libra"
+    ],
+    "ar": [
+      "سعر",
+      "ثمن",
+      "نايرا",
+      "سيدي",
+      "شلن",
+      "راند",
+      "درهم",
+      "فرنك",
+      "دونج",
+      "روبية",
+      "بات",
+      "رينغيت",
+      "بيسو",
+      "تينغ",
+      "سوم",
+      "سوموني",
+      "يوان",
+      "دولار",
+      "يورو"
+    ],
+    "sw": [
+      "bei",
+      "gharama",
+      "naira",
+      "shilingi",
+      "rand",
+      "dirham",
+      "faranga",
+      "dong",
+      "rupiah",
+      "baht",
+      "ringgit",
+      "peso",
+      "tenge",
+      "som",
+      "yuan",
+      "dola",
+      "euro"
+    ],
+    "vi": [
+      "giá",
+      "chi phí",
+      "naira",
+      "cedi",
+      "shilling",
+      "rand",
+      "dirham",
+      "franc",
+      "đồng",
+      "rupiah",
+      "baht",
+      "ringgit",
+      "peso",
+      "tenge",
+      "som",
+      "yuan",
+      "đô la",
+      "euro"
+    ],
+    "id": [
+      "harga",
+      "biaya",
+      "naira",
+      "cedi",
+      "shilling",
+      "rand",
+      "dirham",
+      "franc",
+      "dong",
+      "rupiah",
+      "baht",
+      "ringgit",
+      "peso",
+      "tenge",
+      "som",
+      "yuan",
+      "dolar",
+      "euro"
+    ],
+    "th": [
+      "ราคา",
+      "ต้นทุน",
+      "ไนรา",
+      "เซดี",
+      "ชิลลิง",
+      "แรนด์",
+      "ดิรฮัม",
+      "ฟรังก์",
+      "ดอง",
+      "รูเปีย",
+      "บาท",
+      "ริงกิต",
+      "เปโซ",
+      "เทงเก",
+      "ซอม",
+      "หยวน",
+      "ดอลลาร์",
+      "ยูโร"
+    ],
+    "ms": [
+      "harga",
+      "kos",
+      "naira",
+      "cedi",
+      "shilling",
+      "rand",
+      "dirham",
+      "franc",
+      "dong",
+      "rupiah",
+      "baht",
+      "ringgit",
+      "peso",
+      "tenge",
+      "som",
+      "yuan",
+      "dolar",
+      "euro"
+    ],
+    "ru": [
+      "цена",
+      "стоимость",
+      "найра",
+      "седи",
+      "шиллинг",
+      "рэнд",
+      "дирхам",
+      "франк",
+      "донг",
+      "рупия",
+      "бат",
+      "ринггит",
+      "песо",
+      "тенге",
+      "сом",
+      "юань",
+      "доллар",
+      "евро"
+    ],
+    "uz": [
+      "narx",
+      "qiymat",
+      "naira",
+      "cedi",
+      "shilling",
+      "rand",
+      "dirham",
+      "frank",
+      "dong",
+      "rupiah",
+      "baht",
+      "ringgit",
+      "peso",
+      "tenge",
+      "som",
+      "yuan",
+      "dollar",
+      "yevro"
+    ],
+    "kk": [
+      "баға",
+      "құны",
+      "найра",
+      "седи",
+      "шиллинг",
+      "рэнд",
+      "дирхам",
+      "франк",
+      "донг",
+      "рупия",
+      "бат",
+      "ринггит",
+      "песо",
+      "теңге",
+      "сом",
+      "юань",
+      "доллар",
+      "еуро"
+    ],
+    "zh": [
+      "价格",
+      "价钱",
+      "售价",
+      "首付",
+      "万",
+      "元",
+      "人民币",
+      "奈拉",
+      "先令",
+      "兰特",
+      "迪拉姆",
+      "盾",
+      "卢比",
+      "泰铢",
+      "林吉特",
+      "比索",
+      "坚戈",
+      "索姆",
+      "美元",
+      "欧元"
+    ]
+  },
+  "dealerRoles": {
+    "en": [
+      "car dealer",
+      "auto dealer",
+      "automobile dealer",
+      "vehicle dealer",
+      "car sales",
+      "auto sales",
+      "car lot",
+      "car mart",
+      "car showroom",
+      "auto showroom",
+      "dealership",
+      "car trading",
+      "car business",
+      "car merchant",
+      "motor company",
+      "motors ltd",
+      "showroom",
+      "tokunbo",
+      "dealer",
+      "motors"
+    ],
+    "fr": [
+      "concessionnaire",
+      "vendeur de voitures",
+      "marchand de voitures",
+      "garage auto",
+      "showroom auto",
+      "revendeur auto"
+    ],
+    "pt": [
+      "revendedor de carros",
+      "loja de carros",
+      "vendedor de carros",
+      "concessionária",
+      "showroom de carros"
+    ],
+    "ar": [
+      "معرض سيارات",
+      "تاجر سيارات",
+      "وكيل سيارات",
+      "صالة عرض سيارات"
+    ],
+    "sw": [
+      "muuzaji wa magari",
+      "duka la magari",
+      "showroom ya magari"
+    ],
+    "vi": [
+      "đại lý xe",
+      "cửa hàng xe",
+      "người bán xe",
+      "showroom xe"
+    ],
+    "id": [
+      "dealer mobil",
+      "penjual mobil",
+      "showroom mobil",
+      "toko mobil"
+    ],
+    "th": [
+      "ตัวแทนจำหน่ายรถ",
+      "ร้านขายรถ",
+      "โชว์รูมรถ"
+    ],
+    "ms": [
+      "penjual kereta",
+      "pengedar kereta",
+      "showroom kereta"
+    ],
+    "ru": [
+      "автодилер",
+      "продавец авто",
+      "автосалон",
+      "автомобильный магазин"
+    ],
+    "uz": [
+      "avtosalon",
+      "mashina sotuvchisi",
+      "avtomobil do'koni"
+    ],
+    "kk": [
+      "автосалон",
+      "көлік сатушы",
+      "автомобиль дүкені"
+    ],
+    "zh": [
+      "车商",
+      "车行",
+      "汽车经销商",
+      "二手车商",
+      "汽车销售",
+      "卖车",
+      "展厅",
+      "现车",
+      "车源"
+    ]
+  },
+  "importerRoles": {
+    "en": [
+      "importer",
+      "vehicle importer",
+      "car importer",
+      "auto importer",
+      "import business",
+      "vehicle import",
+      "car import",
+      "clearing agent",
+      "clearing and forwarding",
+      "customs broker",
+      "customs clearance",
+      "shipping agent",
+      "freight forwarder",
+      "port clearance",
+      "roro",
+      "ro-ro",
+      "ro/ro",
+      "c&f",
+      "cnf",
+      "container",
+      "clearing",
+      "shipment",
+      "import",
+      "imported",
+      "freight",
+      "shipping"
+    ],
+    "fr": [
+      "importateur",
+      "importateur de véhicules",
+      "importateur auto",
+      "transitaire",
+      "commissionnaire en douane",
+      "dédouanement"
+    ],
+    "pt": [
+      "importador",
+      "importador de veículos",
+      "despachante aduaneiro",
+      "desembaraço aduaneiro",
+      "agente de carga"
+    ],
+    "ar": [
+      "مستورد",
+      "مستورد سيارات",
+      "مخلص جمركي",
+      "تخليص جمركي",
+      "وكيل شحن"
+    ],
+    "sw": [
+      "muagizaji",
+      "muagizaji wa magari",
+      "wakala wa forodha",
+      "udhamini wa mizigo"
+    ],
+    "vi": [
+      "nhà nhập khẩu",
+      "nhập khẩu xe",
+      "đại lý hải quan",
+      "ủy thác xuất nhập khẩu"
+    ],
+    "id": [
+      "importir",
+      "importir mobil",
+      "agen bea cukai",
+      "jasa kepabeanan"
+    ],
+    "th": [
+      "ผู้นำเข้า",
+      "นำเข้ารถ",
+      "ตัวแทนพิธีการศุลกากร"
+    ],
+    "ms": [
+      "pengimport",
+      "pengimport kereta",
+      "ejen kastam"
+    ],
+    "ru": [
+      "импортер",
+      "импортер автомобилей",
+      "таможенный брокер",
+      "таможенное оформление"
+    ],
+    "uz": [
+      "importer",
+      "avtomobil importeri",
+      "bojxona brokeri"
+    ],
+    "kk": [
+      "импорттаушы",
+      "автокөлік импорттаушы",
+      "кеден брокері"
+    ],
+    "zh": [
+      "进口商",
+      "汽车进口商",
+      "清关",
+      "报关",
+      "货代",
+      "海运",
+      "代理清关",
+      "集装箱",
+      "到港",
+      "进口"
+    ]
+  },
+  "negative": {
+    "en": [
+      "job",
+      "hiring",
+      "vacancy",
+      "recruiting",
+      "mechanic",
+      "repair",
+      "repairs",
+      "panel beater",
+      "car wash",
+      "rent",
+      "rental",
+      "driver wanted",
+      "looking for driver",
+      "spare parts",
+      "tyres",
+      "insurance"
+    ],
+    "fr": [
+      "emploi",
+      "recrutement",
+      "mécanicien",
+      "réparation",
+      "lavage auto",
+      "location",
+      "chauffeur recherché",
+      "pièces détachées"
+    ],
+    "pt": [
+      "emprego",
+      "vaga",
+      "mecânico",
+      "reparo",
+      "lavagem",
+      "aluguel",
+      "motorista",
+      "peças"
+    ],
+    "ar": [
+      "وظيفة",
+      "توظيف",
+      "ميكانيكي",
+      "إصلاح",
+      "غسيل سيارات",
+      "إيجار",
+      "سائق",
+      "قطع غيار"
+    ],
+    "sw": [
+      "kazi",
+      "ajira",
+      "fundi",
+      "ukarabati",
+      "kuosha gari",
+      "kukodisha",
+      "dereva",
+      "vipuri"
+    ],
+    "vi": [
+      "việc làm",
+      "tuyển dụng",
+      "thợ máy",
+      "sửa chữa",
+      "rửa xe",
+      "cho thuê",
+      "tài xế",
+      "phụ tùng"
+    ],
+    "id": [
+      "lowongan",
+      "rekrutmen",
+      "montir",
+      "perbaikan",
+      "cuci mobil",
+      "sewa",
+      "supir",
+      "spare part"
+    ],
+    "th": [
+      "งาน",
+      "รับสมัคร",
+      "ช่างยนต์",
+      "ซ่อม",
+      "ล้างรถ",
+      "ให้เช่า",
+      "คนขับ",
+      "อะไหล่"
+    ],
+    "ms": [
+      "kerja",
+      "jawatan",
+      "mekanik",
+      "baiki",
+      "cuci kereta",
+      "sewa",
+      "pemandu",
+      "alat ganti"
+    ],
+    "ru": [
+      "работа",
+      "вакансия",
+      "механик",
+      "ремонт",
+      "мойка",
+      "аренда",
+      "водитель",
+      "запчасти"
+    ],
+    "uz": [
+      "ish",
+      "vakansiya",
+      "mexanik",
+      "tamir",
+      "mashina yuvish",
+      "ijara",
+      "haydovchi",
+      "ehtiyot qismlar"
+    ],
+    "kk": [
+      "жұмыс",
+      "бос орын",
+      "механик",
+      "жөндеу",
+      "көлік жуу",
+      "жалдау",
+      "жүргізуші",
+      "қосалқы бөлшектер"
+    ],
+    "zh": [
+      "招聘",
+      "求职",
+      "维修",
+      "修理",
+      "洗车",
+      "出租",
+      "司机",
+      "配件",
+      "轮胎",
+      "保险"
+    ]
+  }
+}

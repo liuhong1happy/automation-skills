@@ -1,0 +1,870 @@
+// 纯函数：国家 / 区域 / 城市判定。
+//
+// 设计原则：
+//   - 只根据明确信号判定（主页地址、个人简介、电话区号、城市地名词典、币种、语言/群组）；
+//   - 冲突时取置信度最高者，同分按 source 优先级；
+//   - 没有任何信号时 countryCode=null、countrySource=unknown，绝不猜测。
+//
+// 本文件不 import 浏览器、网络或 sidecar 模块；`node --test` 直接覆盖。
+// 该文件在 facebook.market_scan 与 facebook.audience_analyze 两个 skill 目录内
+// 各保存一份（skill 必须自包含，禁止跨 skill import）。
+
+/* ------------------------------------------------------------------ */
+/* 国家与区域目录                                                       */
+/* ------------------------------------------------------------------ */
+
+export const COUNTRY_TABLE = Object.freeze({
+  NG: { name: 'Nigeria', region: 'West Africa' },
+  GH: { name: 'Ghana', region: 'West Africa' },
+  CI: { name: "Côte d'Ivoire", region: 'West Africa' },
+  SN: { name: 'Senegal', region: 'West Africa' },
+  BJ: { name: 'Benin', region: 'West Africa' },
+  TG: { name: 'Togo', region: 'West Africa' },
+  BF: { name: 'Burkina Faso', region: 'West Africa' },
+  ML: { name: 'Mali', region: 'West Africa' },
+  NE: { name: 'Niger', region: 'West Africa' },
+  CM: { name: 'Cameroon', region: 'Central Africa' },
+  CD: { name: 'DR Congo', region: 'Central Africa' },
+  CG: { name: 'Congo', region: 'Central Africa' },
+  GA: { name: 'Gabon', region: 'Central Africa' },
+  KE: { name: 'Kenya', region: 'East Africa' },
+  TZ: { name: 'Tanzania', region: 'East Africa' },
+  UG: { name: 'Uganda', region: 'East Africa' },
+  ET: { name: 'Ethiopia', region: 'East Africa' },
+  RW: { name: 'Rwanda', region: 'East Africa' },
+  BI: { name: 'Burundi', region: 'East Africa' },
+  ZA: { name: 'South Africa', region: 'Southern Africa' },
+  MZ: { name: 'Mozambique', region: 'Southern Africa' },
+  ZM: { name: 'Zambia', region: 'Southern Africa' },
+  ZW: { name: 'Zimbabwe', region: 'Southern Africa' },
+  AO: { name: 'Angola', region: 'Southern Africa' },
+  EG: { name: 'Egypt', region: 'North Africa' },
+  MA: { name: 'Morocco', region: 'North Africa' },
+  VN: { name: 'Vietnam', region: 'Southeast Asia' },
+  ID: { name: 'Indonesia', region: 'Southeast Asia' },
+  TH: { name: 'Thailand', region: 'Southeast Asia' },
+  MY: { name: 'Malaysia', region: 'Southeast Asia' },
+  PH: { name: 'Philippines', region: 'Southeast Asia' },
+  MM: { name: 'Myanmar', region: 'Southeast Asia' },
+  KH: { name: 'Cambodia', region: 'Southeast Asia' },
+  LA: { name: 'Laos', region: 'Southeast Asia' },
+  KZ: { name: 'Kazakhstan', region: 'Central Asia' },
+  UZ: { name: 'Uzbekistan', region: 'Central Asia' },
+  KG: { name: 'Kyrgyzstan', region: 'Central Asia' },
+  TJ: { name: 'Tajikistan', region: 'Central Asia' },
+  CN: { name: 'China', region: 'East Asia' },
+  JP: { name: 'Japan', region: 'East Asia' },
+  KR: { name: 'South Korea', region: 'East Asia' },
+  AE: { name: 'United Arab Emirates', region: 'Middle East' },
+  SA: { name: 'Saudi Arabia', region: 'Middle East' },
+  TR: { name: 'Turkey', region: 'Middle East' },
+  QA: { name: 'Qatar', region: 'Middle East' },
+  KW: { name: 'Kuwait', region: 'Middle East' },
+  OM: { name: 'Oman', region: 'Middle East' },
+  JO: { name: 'Jordan', region: 'Middle East' },
+  IQ: { name: 'Iraq', region: 'Middle East' },
+  PK: { name: 'Pakistan', region: 'South Asia' },
+  IN: { name: 'India', region: 'South Asia' },
+  BD: { name: 'Bangladesh', region: 'South Asia' },
+  LK: { name: 'Sri Lanka', region: 'South Asia' },
+  GB: { name: 'United Kingdom', region: 'Europe' },
+  DE: { name: 'Germany', region: 'Europe' },
+  FR: { name: 'France', region: 'Europe' },
+  ES: { name: 'Spain', region: 'Europe' },
+  IT: { name: 'Italy', region: 'Europe' },
+  NL: { name: 'Netherlands', region: 'Europe' },
+  BE: { name: 'Belgium', region: 'Europe' },
+  PL: { name: 'Poland', region: 'Europe' },
+  RU: { name: 'Russia', region: 'Europe' },
+  UA: { name: 'Ukraine', region: 'Europe' },
+  US: { name: 'United States', region: 'North America' },
+  CA: { name: 'Canada', region: 'North America' },
+  MX: { name: 'Mexico', region: 'North America' },
+  BR: { name: 'Brazil', region: 'South America' },
+  AU: { name: 'Australia', region: 'Oceania' },
+  NZ: { name: 'New Zealand', region: 'Oceania' },
+});
+
+export function countryInfo(code) {
+  const key = typeof code === 'string' ? code.trim().toUpperCase() : '';
+  return COUNTRY_TABLE[key] ?? null;
+}
+
+export function countryNameOf(code) {
+  return countryInfo(code)?.name ?? null;
+}
+
+export function regionOf(code) {
+  return countryInfo(code)?.region ?? null;
+}
+
+/* ------------------------------------------------------------------ */
+/* 城市地名词典                                                         */
+/* ------------------------------------------------------------------ */
+// 覆盖任务要求的 20 个国家的主要城市；同一城市的中英文/常见拼写都列在 aliases。
+// 匹配时先做去音标、小写、空白归一，再按「最早出现 + 同位置最长别名」选取。
+const CITY_DATA = Object.freeze([
+  // Nigeria
+  ['NG', 'Lagos', ['lagos', 'ikeja', 'lekki', 'ajah', 'yaba', 'surulere', 'festac', 'victoria island', 'ikoyi', 'maryland', '拉各斯']],
+  ['NG', 'Abuja', ['abuja', 'wuse', 'gwarinpa', 'kubwa', '阿布贾']],
+  ['NG', 'Kano', ['kano']],
+  ['NG', 'Kaduna', ['kaduna']],
+  ['NG', 'Zaria', ['zaria']],
+  ['NG', 'Ibadan', ['ibadan']],
+  ['NG', 'Abeokuta', ['abeokuta']],
+  ['NG', 'Ilorin', ['ilorin']],
+  ['NG', 'Jos', ['jos']],
+  ['NG', 'Enugu', ['enugu']],
+  ['NG', 'Onitsha', ['onitsha']],
+  ['NG', 'Nnewi', ['nnewi']],
+  ['NG', 'Aba', ['aba']],
+  ['NG', 'Uyo', ['uyo']],
+  ['NG', 'Calabar', ['calabar']],
+  ['NG', 'Port Harcourt', ['port harcourt', 'portharcourt']],
+  ['NG', 'Warri', ['warri']],
+  ['NG', 'Asaba', ['asaba']],
+  ['NG', 'Benin City', ['benin city']],
+  ['NG', 'Owerri', ['owerri']],
+  ['NG', 'Akure', ['akure']],
+  ['NG', 'Makurdi', ['makurdi']],
+  ['NG', 'Maiduguri', ['maiduguri']],
+  ['NG', 'Sokoto', ['sokoto']],
+  ['NG', 'Katsina', ['katsina']],
+  ['NG', 'Bauchi', ['bauchi']],
+  ['NG', 'Yola', ['yola']],
+  ['NG', 'Minna', ['minna']],
+  ['NG', 'Lokoja', ['lokoja']],
+  ['NG', 'Osogbo', ['osogbo']],
+  ['NG', 'Ado Ekiti', ['ado ekiti']],
+  ['NG', 'Ilesa', ['ilesa']],
+  ['NG', 'Ogbomoso', ['ogbomoso']],
+  ['NG', 'Ijebu Ode', ['ijebu ode']],
+  ['NG', 'Sagamu', ['sagamu']],
+  // Ghana
+  ['GH', 'Accra', ['accra', 'osu', 'madina', 'tema']],
+  ['GH', 'Kumasi', ['kumasi']],
+  ['GH', 'Tamale', ['tamale']],
+  ['GH', 'Takoradi', ['takoradi']],
+  ['GH', 'Cape Coast', ['cape coast']],
+  ['GH', 'Sunyani', ['sunyani']],
+  ['GH', 'Ho', ['ho']],
+  ['GH', 'Koforidua', ['koforidua']],
+  ['GH', 'Bolgatanga', ['bolgatanga']],
+  ['GH', 'Wa', ['wa']],
+  // Kenya
+  ['KE', 'Nairobi', ['nairobi', '内罗毕']],
+  ['KE', 'Mombasa', ['mombasa']],
+  ['KE', 'Kisumu', ['kisumu']],
+  ['KE', 'Nakuru', ['nakuru']],
+  ['KE', 'Eldoret', ['eldoret']],
+  ['KE', 'Thika', ['thika']],
+  ['KE', 'Malindi', ['malindi']],
+  ['KE', 'Nyeri', ['nyeri']],
+  ['KE', 'Machakos', ['machakos']],
+  ['KE', 'Naivasha', ['naivasha']],
+  // Tanzania
+  ['TZ', 'Dar es Salaam', ['dar es salaam', 'dar es salaam', 'dsm']],
+  ['TZ', 'Dodoma', ['dodoma']],
+  ['TZ', 'Arusha', ['arusha']],
+  ['TZ', 'Mwanza', ['mwanza']],
+  ['TZ', 'Mbeya', ['mbeya']],
+  ['TZ', 'Zanzibar', ['zanzibar']],
+  ['TZ', 'Morogoro', ['morogoro']],
+  ['TZ', 'Tanga', ['tanga']],
+  // Uganda
+  ['UG', 'Kampala', ['kampala', '坎帕拉']],
+  ['UG', 'Entebbe', ['entebbe']],
+  ['UG', 'Jinja', ['jinja']],
+  ['UG', 'Gulu', ['gulu']],
+  ['UG', 'Mbarara', ['mbarara']],
+  ['UG', 'Mbale', ['mbale']],
+  ['UG', 'Fort Portal', ['fort portal']],
+  ['UG', 'Masaka', ['masaka']],
+  // South Africa
+  ['ZA', 'Johannesburg', ['johannesburg', 'joburg', 'sandton', 'soweto']],
+  ['ZA', 'Cape Town', ['cape town', 'kaapstad']],
+  ['ZA', 'Durban', ['durban']],
+  ['ZA', 'Pretoria', ['pretoria', 'tshwane']],
+  ['ZA', 'Port Elizabeth', ['port elizabeth', 'gqeberha']],
+  ['ZA', 'Bloemfontein', ['bloemfontein']],
+  ['ZA', 'East London', ['east london']],
+  ['ZA', 'Polokwane', ['polokwane']],
+  ['ZA', 'Mbombela', ['mbombela', 'nelspruit']],
+  ['ZA', 'Kimberley', ['kimberley']],
+  // Egypt
+  ['EG', 'Cairo', ['cairo', '开罗']],
+  ['EG', 'Giza', ['giza']],
+  ['EG', 'Alexandria', ['alexandria']],
+  ['EG', 'Port Said', ['port said']],
+  ['EG', 'Suez', ['suez']],
+  ['EG', 'Luxor', ['luxor']],
+  ['EG', 'Aswan', ['aswan']],
+  ['EG', 'Ismailia', ['ismailia']],
+  ['EG', 'Mansoura', ['mansoura']],
+  ['EG', 'Tanta', ['tanta']],
+  // Morocco
+  ['MA', 'Casablanca', ['casablanca']],
+  ['MA', 'Rabat', ['rabat']],
+  ['MA', 'Marrakech', ['marrakech', 'marrakesh']],
+  ['MA', 'Fes', ['fes', 'fez']],
+  ['MA', 'Tangier', ['tangier', 'tanger']],
+  ['MA', 'Agadir', ['agadir']],
+  ['MA', 'Meknes', ['meknes']],
+  ['MA', 'Oujda', ['oujda']],
+  ['MA', 'Tetouan', ['tetouan']],
+  // Côte d'Ivoire
+  ['CI', 'Abidjan', ['abidjan']],
+  ['CI', 'Yamoussoukro', ['yamoussoukro']],
+  ['CI', 'Bouake', ['bouake', 'bouaké']],
+  ['CI', 'San-Pedro', ['san pedro', 'san-pedro']],
+  ['CI', 'Korhogo', ['korhogo']],
+  ['CI', 'Daloa', ['daloa']],
+  // Senegal
+  ['SN', 'Dakar', ['dakar']],
+  ['SN', 'Thies', ['thies', 'thiès']],
+  ['SN', 'Saint-Louis', ['saint louis', 'saint-louis']],
+  ['SN', 'Kaolack', ['kaolack']],
+  ['SN', 'Ziguinchor', ['ziguinchor']],
+  ['SN', 'Mbour', ['mbour']],
+  // Cameroon
+  ['CM', 'Douala', ['douala']],
+  ['CM', 'Yaounde', ['yaounde', 'yaoundé']],
+  ['CM', 'Bamenda', ['bamenda']],
+  ['CM', 'Bafoussam', ['bafoussam']],
+  ['CM', 'Garoua', ['garoua']],
+  ['CM', 'Limbe', ['limbe']],
+  ['CM', 'Kribi', ['kribi']],
+  // Ethiopia
+  ['ET', 'Addis Ababa', ['addis ababa', 'addis']],
+  ['ET', 'Dire Dawa', ['dire dawa']],
+  ['ET', 'Mekelle', ['mekelle']],
+  ['ET', 'Gondar', ['gondar']],
+  ['ET', 'Hawassa', ['hawassa']],
+  ['ET', 'Bahir Dar', ['bahir dar']],
+  ['ET', 'Adama', ['adama']],
+  // Vietnam
+  ['VN', 'Hanoi', ['hanoi', 'ha noi', 'hà nội']],
+  ['VN', 'Ho Chi Minh City', ['ho chi minh city', 'ho chi minh', 'saigon', 'hcmc', 'tp hcm']],
+  ['VN', 'Da Nang', ['da nang', 'đà nẵng']],
+  ['VN', 'Hai Phong', ['hai phong', 'hải phòng']],
+  ['VN', 'Can Tho', ['can tho', 'cần thơ']],
+  ['VN', 'Hue', ['hue', 'huế']],
+  ['VN', 'Nha Trang', ['nha trang']],
+  ['VN', 'Bien Hoa', ['bien hoa', 'biên hòa']],
+  ['VN', 'Vung Tau', ['vung tau', 'vũng tàu']],
+  ['VN', 'Ha Long', ['ha long', 'hạ long']],
+  // Indonesia
+  ['ID', 'Jakarta', ['jakarta']],
+  ['ID', 'Surabaya', ['surabaya']],
+  ['ID', 'Bandung', ['bandung']],
+  ['ID', 'Medan', ['medan']],
+  ['ID', 'Semarang', ['semarang']],
+  ['ID', 'Makassar', ['makassar']],
+  ['ID', 'Palembang', ['palembang']],
+  ['ID', 'Denpasar', ['denpasar']],
+  ['ID', 'Yogyakarta', ['yogyakarta', 'jogja']],
+  ['ID', 'Bekasi', ['bekasi']],
+  ['ID', 'Tangerang', ['tangerang']],
+  // Thailand
+  ['TH', 'Bangkok', ['bangkok', '曼谷']],
+  ['TH', 'Chiang Mai', ['chiang mai']],
+  ['TH', 'Pattaya', ['pattaya']],
+  ['TH', 'Phuket', ['phuket']],
+  ['TH', 'Hat Yai', ['hat yai']],
+  ['TH', 'Khon Kaen', ['khon kaen']],
+  ['TH', 'Udon Thani', ['udon thani']],
+  ['TH', 'Nakhon Ratchasima', ['nakhon ratchasima']],
+  // Malaysia
+  ['MY', 'Kuala Lumpur', ['kuala lumpur', 'kl']],
+  ['MY', 'Penang', ['penang', 'george town']],
+  ['MY', 'Johor Bahru', ['johor bahru']],
+  ['MY', 'Ipoh', ['ipoh']],
+  ['MY', 'Shah Alam', ['shah alam']],
+  ['MY', 'Petaling Jaya', ['petaling jaya']],
+  ['MY', 'Kota Kinabalu', ['kota kinabalu']],
+  ['MY', 'Kuching', ['kuching']],
+  ['MY', 'Malacca', ['malacca', 'melaka']],
+  // Philippines
+  ['PH', 'Manila', ['manila']],
+  ['PH', 'Quezon City', ['quezon city']],
+  ['PH', 'Makati', ['makati']],
+  ['PH', 'Cebu', ['cebu']],
+  ['PH', 'Davao', ['davao']],
+  ['PH', 'Iloilo', ['iloilo']],
+  ['PH', 'Bacolod', ['bacolod']],
+  ['PH', 'Cagayan de Oro', ['cagayan de oro']],
+  ['PH', 'Pasig', ['pasig']],
+  ['PH', 'Taguig', ['taguig']],
+  // Kazakhstan
+  ['KZ', 'Almaty', ['almaty']],
+  ['KZ', 'Astana', ['astana', 'nur-sultan', 'nur sultan']],
+  ['KZ', 'Shymkent', ['shymkent']],
+  ['KZ', 'Karaganda', ['karaganda']],
+  ['KZ', 'Aktobe', ['aktobe']],
+  ['KZ', 'Atyrau', ['atyrau']],
+  ['KZ', 'Pavlodar', ['pavlodar']],
+  ['KZ', 'Semey', ['semey']],
+  // Uzbekistan
+  ['UZ', 'Tashkent', ['tashkent']],
+  ['UZ', 'Samarkand', ['samarkand']],
+  ['UZ', 'Bukhara', ['bukhara']],
+  ['UZ', 'Namangan', ['namangan']],
+  ['UZ', 'Andijan', ['andijan']],
+  ['UZ', 'Nukus', ['nukus']],
+  ['UZ', 'Fergana', ['fergana']],
+  // Kyrgyzstan
+  ['KG', 'Bishkek', ['bishkek']],
+  ['KG', 'Osh', ['osh']],
+  ['KG', 'Jalal-Abad', ['jalal abad', 'jalal-abad']],
+  ['KG', 'Karakol', ['karakol']],
+  ['KG', 'Tokmok', ['tokmok']],
+  // Tajikistan
+  ['TJ', 'Dushanbe', ['dushanbe']],
+  ['TJ', 'Khujand', ['khujand']],
+  ['TJ', 'Bokhtar', ['bokhtar']],
+  ['TJ', 'Kulob', ['kulob']],
+  ['TJ', 'Istaravshan', ['istaravshan']],
+  // China (export origin)
+  ['CN', 'Beijing', ['beijing', '北京']],
+  ['CN', 'Shanghai', ['shanghai', '上海']],
+  ['CN', 'Guangzhou', ['guangzhou', '广州']],
+  ['CN', 'Shenzhen', ['shenzhen', '深圳']],
+  ['CN', 'Chengdu', ['chengdu', '成都']],
+  ['CN', 'Chongqing', ['chongqing', '重庆']],
+  ['CN', 'Hangzhou', ['hangzhou', '杭州']],
+  ['CN', 'Wuhan', ['wuhan', '武汉']],
+  ['CN', 'Xian', ['xian', "xi'an", '西安']],
+  ['CN', 'Tianjin', ['tianjin', '天津']],
+  // UAE / Saudi / Turkey hubs
+  ['AE', 'Dubai', ['dubai', '迪拜']],
+  ['AE', 'Sharjah', ['sharjah']],
+  ['AE', 'Abu Dhabi', ['abu dhabi']],
+  ['SA', 'Riyadh', ['riyadh']],
+  ['SA', 'Jeddah', ['jeddah']],
+  ['SA', 'Dammam', ['dammam']],
+  ['TR', 'Istanbul', ['istanbul']],
+  ['TR', 'Ankara', ['ankara']],
+  ['TR', 'Izmir', ['izmir']],
+]);
+
+const CITIES = CITY_DATA.map(([countryCode, city, aliases]) => ({ countryCode, city, aliases }));
+
+/* ------------------------------------------------------------------ */
+/* 文本归一与匹配                                                       */
+/* ------------------------------------------------------------------ */
+
+/** 去音标、小写、空白归一，便于城市/国家名匹配。 */
+export function normalizeForMatch(value) {
+  return String(value ?? '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const TERM_PATTERNS = new Map();
+
+function latinTermPattern(term) {
+  let pattern = TERM_PATTERNS.get(term);
+  if (!pattern) {
+    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    pattern = new RegExp(`(^|[^a-z0-9])${escaped}(?![a-z0-9])`, 'i');
+    TERM_PATTERNS.set(term, pattern);
+  }
+  return pattern;
+}
+
+/** 大小写不敏感的「整词」匹配；中文按子串匹配。返回首次出现下标或 -1。 */
+export function findTerm(haystack, term) {
+  if (typeof haystack !== 'string' || typeof term !== 'string' || term === '') return -1;
+  if (/[㐀-鿿]/.test(term)) return haystack.indexOf(term);
+  const match = latinTermPattern(term).exec(haystack);
+  if (!match) return -1;
+  return match.index + match[1].length;
+}
+
+/* ------------------------------------------------------------------ */
+/* 国家名称                                                             */
+/* ------------------------------------------------------------------ */
+
+const COUNTRY_ALIASES = Object.freeze({
+  nigeria: 'NG', naija: 'NG',
+  ghana: 'GH',
+  'ivory coast': 'CI', "cote d'ivoire": 'CI', 'cote divoire': 'CI',
+  senegal: 'SN',
+  benin: 'BJ', togo: 'TG', 'burkina faso': 'BF', mali: 'ML', niger: 'NE',
+  cameroon: 'CM', cameroun: 'CM',
+  'dr congo': 'CD', 'democratic republic of the congo': 'CD', congo: 'CG', gabon: 'GA',
+  kenya: 'KE', tanzania: 'TZ', uganda: 'UG', ethiopia: 'ET', rwanda: 'RW', burundi: 'BI',
+  'south africa': 'ZA', rsa: 'ZA', mozambique: 'MZ', zambia: 'ZM', zimbabwe: 'ZW', angola: 'AO',
+  egypt: 'EG', masr: 'EG', morocco: 'MA',
+  vietnam: 'VN', 'viet nam': 'VN',
+  indonesia: 'ID', thailand: 'TH', malaysia: 'MY', philippines: 'PH', pilipinas: 'PH',
+  myanmar: 'MM', cambodia: 'KH', laos: 'LA',
+  kazakhstan: 'KZ', uzbekistan: 'UZ', kyrgyzstan: 'KG', kirgizstan: 'KG', tajikistan: 'TJ',
+  china: 'CN', prc: 'CN', japan: 'JP', 'south korea': 'KR', korea: 'KR',
+  uae: 'AE', emirates: 'AE', 'united arab emirates': 'AE',
+  'saudi arabia': 'SA', ksa: 'SA', turkey: 'TR', turkiye: 'TR',
+  qatar: 'QA', kuwait: 'KW', oman: 'OM', jordan: 'JO', iraq: 'IQ',
+  pakistan: 'PK', india: 'IN', bangladesh: 'BD', 'sri lanka': 'LK',
+  'united kingdom': 'GB', uk: 'GB', germany: 'DE', france: 'FR', spain: 'ES',
+  italy: 'IT', netherlands: 'NL', belgium: 'BE', poland: 'PL', russia: 'RU', ukraine: 'UA',
+  'united states': 'US', usa: 'US', canada: 'CA', mexico: 'MX', brazil: 'BR',
+  australia: 'AU', 'new zealand': 'NZ',
+  '尼日利亚': 'NG', '加纳': 'GH', '肯尼亚': 'KE', '坦桑尼亚': 'TZ', '乌干达': 'UG',
+  '南非': 'ZA', '埃及': 'EG', '摩洛哥': 'MA', '科特迪瓦': 'CI', '塞内加尔': 'SN',
+  '喀麦隆': 'CM', '埃塞俄比亚': 'ET', '越南': 'VN', '印尼': 'ID', '印度尼西亚': 'ID',
+  '泰国': 'TH', '马来西亚': 'MY', '菲律宾': 'PH', '哈萨克斯坦': 'KZ', '乌兹别克斯坦': 'UZ',
+  '吉尔吉斯斯坦': 'KG', '塔吉克斯坦': 'TJ', '中国': 'CN', '阿联酋': 'AE', '沙特': 'SA',
+  '土耳其': 'TR',
+});
+
+/** 从文本里识别最早出现的国家名；识别不到返回 null。 */
+export function detectCountryName(rawText) {
+  const text = normalizeForMatch(rawText);
+  if (text === '') return null;
+  let best = null;
+  for (const [alias, code] of Object.entries(COUNTRY_ALIASES)) {
+    const index = findTerm(text, alias);
+    if (index === -1) continue;
+    if (!best || index < best.index || (index === best.index && alias.length > best.alias.length)) {
+      best = { index, alias, countryCode: code };
+    }
+  }
+  return best ? { countryCode: best.countryCode, alias: best.alias } : null;
+}
+
+/** 城市词典：返回最早出现（同位置取最长别名）的一条。 */
+export function detectCity(rawText) {
+  const text = normalizeForMatch(rawText);
+  if (text === '') return null;
+  let best = null;
+  for (const entry of CITIES) {
+    for (const alias of entry.aliases) {
+      const needle = normalizeForMatch(alias);
+      const index = findTerm(text, needle);
+      if (index === -1) continue;
+      if (!best || index < best.index || (index === best.index && needle.length > best.alias.length)) {
+        best = { index, alias: needle, entry };
+      }
+    }
+  }
+  if (!best) return null;
+  return { countryCode: best.entry.countryCode, city: best.entry.city, alias: best.alias };
+}
+
+/** 城市或国家名；城市优先（更具体）。 */
+export function detectLocation(rawText) {
+  const city = detectCity(rawText);
+  if (city) return { countryCode: city.countryCode, city: city.city, kind: 'city' };
+  const country = detectCountryName(rawText);
+  if (country) return { countryCode: country.countryCode, city: null, kind: 'country' };
+  return null;
+}
+
+/**
+ * 主页 vanity slug 专用的宽松匹配：Facebook 用户名常把城市粘在一起
+ * （lagosautos / accramotors），整词匹配会漏掉。只接受长度 ≥4 的别名，
+ * 降低 "wa"/"ho" 这类短词造成的误命中。
+ */
+export function detectLocationLoose(rawText) {
+  const text = normalizeForMatch(rawText);
+  if (text === '') return null;
+  let best = null;
+  for (const entry of CITIES) {
+    for (const alias of entry.aliases) {
+      const needle = normalizeForMatch(alias);
+      if (needle.length < 4 && !/[㐀-鿿]/.test(needle)) continue;
+      const index = text.indexOf(needle);
+      if (index === -1) continue;
+      if (!best || index < best.index || (index === best.index && needle.length > best.alias.length)) {
+        best = { index, alias: needle, countryCode: entry.countryCode, city: entry.city };
+      }
+    }
+  }
+  for (const [alias, code] of Object.entries(COUNTRY_ALIASES)) {
+    const needle = normalizeForMatch(alias);
+    if (needle.length < 4 && !/[㐀-鿿]/.test(needle)) continue;
+    const index = text.indexOf(needle);
+    if (index === -1) continue;
+    if (!best || index < best.index || (index === best.index && needle.length > best.alias.length)) {
+      best = { index, alias: needle, countryCode: code, city: null };
+    }
+  }
+  if (!best) return null;
+  return {
+    countryCode: best.countryCode,
+    city: best.city,
+    kind: best.city ? 'city' : 'country',
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* 电话区号                                                             */
+/* ------------------------------------------------------------------ */
+
+const CALLING_CODES = Object.freeze({
+  234: 'NG', 233: 'GH', 225: 'CI', 221: 'SN', 229: 'BJ', 228: 'TG', 226: 'BF', 223: 'ML', 227: 'NE',
+  237: 'CM', 243: 'CD', 242: 'CG', 241: 'GA',
+  254: 'KE', 255: 'TZ', 256: 'UG', 251: 'ET', 250: 'RW', 257: 'BI',
+  27: 'ZA', 258: 'MZ', 260: 'ZM', 263: 'ZW', 244: 'AO', 20: 'EG', 212: 'MA',
+  84: 'VN', 62: 'ID', 66: 'TH', 60: 'MY', 63: 'PH', 95: 'MM', 855: 'KH', 856: 'LA',
+  7: 'KZ', 998: 'UZ', 996: 'KG', 992: 'TJ',
+  86: 'CN', 81: 'JP', 82: 'KR',
+  971: 'AE', 966: 'SA', 90: 'TR', 974: 'QA', 965: 'KW', 968: 'OM', 962: 'JO', 964: 'IQ',
+  92: 'PK', 91: 'IN', 880: 'BD', 94: 'LK',
+  44: 'GB', 49: 'DE', 33: 'FR', 34: 'ES', 39: 'IT', 31: 'NL', 32: 'BE', 48: 'PL',
+  380: 'UA', 1: 'US', 61: 'AU', 64: 'NZ',
+});
+
+// 本地号码前缀只在文本里出现「电话/WhatsApp/联系」等标签时启用，避免把价格误判成号码。
+const LOCAL_PHONE_PREFIXES = Object.freeze([
+  { countryCode: 'NG', pattern: /^0(?:70|71|80|81|90|91)\d{8}$/ },
+  { countryCode: 'GH', pattern: /^0(?:20|23|24|26|27|50|54|55|56|57|59)\d{7}$/ },
+]);
+
+const PHONE_LABEL = /(?:phone|call|whatsapp|wa\.me|tel|mobile|contact|hotline|电话|手机|联系|微信)/i;
+const PHONE_TOKEN = /(?:\+|00)?\d(?:[\d\s().-]{5,20}\d)/g;
+
+/**
+ * 识别文本中的电话区号。
+ * 返回 { countryCode, confidence, phone }；识别不到返回 null。
+ * 国际号码使用 +<code> / 00<code>；尼日利亚/加纳的本地 0xxx 号码需要电话标签。
+ */
+export function detectPhoneCountry(rawText) {
+  const text = String(rawText ?? '');
+  if (text.trim() === '') return null;
+
+  const intl = /(?:\+|00)\s*(\d{1,3})[\s\-().]*(\d[\d\s\-().]{5,14}\d)/g;
+  let match;
+  while ((match = intl.exec(text)) !== null) {
+    const code = match[1];
+    const countryCode = CALLING_CODES[code] ?? CALLING_CODES[code.replace(/^0+/, '')];
+    if (!countryCode) continue;
+    const digits = `${match[1]}${match[2]}`.replace(/\D/g, '');
+    return { countryCode, confidence: 0.9, phone: `+${digits}` };
+  }
+
+  // wa.me/<digits> 视作国际号码。
+  const wa = /wa\.me\/(\d{7,15})/i.exec(text);
+  if (wa) {
+    for (const [code, countryCode] of Object.entries(CALLING_CODES)) {
+      if (wa[1].startsWith(code) && wa[1].length > code.length + 5) {
+        return { countryCode, confidence: 0.85, phone: `+${wa[1]}` };
+      }
+    }
+  }
+
+  if (!PHONE_LABEL.test(text)) return null;
+
+  for (const token of text.match(PHONE_TOKEN) ?? []) {
+    const digits = token.replace(/\D/g, '');
+    for (const entry of LOCAL_PHONE_PREFIXES) {
+      if (entry.pattern.test(digits)) {
+        return { countryCode: entry.countryCode, confidence: 0.78, phone: digits };
+      }
+    }
+  }
+  return null;
+}
+
+/* ------------------------------------------------------------------ */
+/* 币种                                                                 */
+/* ------------------------------------------------------------------ */
+
+// 顺序即同位置时的优先级；match 用全局正则找最早出现的下标。
+const CURRENCY_PATTERNS = Object.freeze([
+  ['NGN', /₦|\bngn\b|\bnaira\b|\bN(?=[\d.,])/i],
+  ['GHS', /₵|\bghs\b|\bcedis?\b/i],
+  ['KES', /\bkshs?\b|\bkes\b/i],
+  ['TZS', /\btshs?\b|\btzs\b/i],
+  ['UGX', /\bushs?\b|\bugx\b/i],
+  ['ZAR', /\bzar\b|\brands?\b/i],
+  ['EGP', /\begp\b|e£|جنيه/i],
+  ['MAD', /\bmad\b|\bdirhams?\b/i],
+  ['XOF', /\bxof\b|\bfcfa\b|\bcfa\b/i],
+  ['XAF', /\bxaf\b/i],
+  ['VND', /₫|\bvnd\b/i],
+  ['IDR', /\bidr\b|\brp\b|\brupiah\b/i],
+  ['THB', /฿|\bthb\b|\bbaht\b/i],
+  ['MYR', /\bmyr\b|\brm\b|\bringgit\b/i],
+  ['PHP', /₱|\bphp\b|\bpesos?\b/i],
+  ['KZT', /₸|\bkzt\b|\btenge\b/i],
+  ['UZS', /\buzs\b|\bso.?m\b/i],
+  ['KGS', /\bkgs\b|\bsom\b/i],
+  ['TJS', /\btjs\b|\bsomoni\b/i],
+  ['CNY', /¥|\bcny\b|\brmb\b|人民币|元|万/i],
+  ['AED', /\baed\b|\bdhs\b/i],
+  ['SAR', /\bsar\b|\briyals?\b/i],
+  ['USD', /us\$|\$|\busd\b|\bdollars?\b/i],
+  ['EUR', /€|\beur\b|\beuros?\b/i],
+  ['GBP', /£|\bgbp\b|\bpounds?\b/i],
+]);
+
+const CURRENCY_COUNTRY = Object.freeze({
+  NGN: { countryCode: 'NG', region: null, confidence: 0.55 },
+  GHS: { countryCode: 'GH', region: null, confidence: 0.55 },
+  KES: { countryCode: 'KE', region: null, confidence: 0.55 },
+  TZS: { countryCode: 'TZ', region: null, confidence: 0.55 },
+  UGX: { countryCode: 'UG', region: null, confidence: 0.55 },
+  ZAR: { countryCode: 'ZA', region: null, confidence: 0.55 },
+  EGP: { countryCode: 'EG', region: null, confidence: 0.55 },
+  MAD: { countryCode: 'MA', region: null, confidence: 0.55 },
+  // XOF 横跨多个西非国家，只能定位到区域，不能猜国家。
+  XOF: { countryCode: null, region: 'West Africa', confidence: 0.4 },
+  XAF: { countryCode: null, region: 'Central Africa', confidence: 0.4 },
+  VND: { countryCode: 'VN', region: null, confidence: 0.55 },
+  IDR: { countryCode: 'ID', region: null, confidence: 0.55 },
+  THB: { countryCode: 'TH', region: null, confidence: 0.55 },
+  MYR: { countryCode: 'MY', region: null, confidence: 0.55 },
+  PHP: { countryCode: 'PH', region: null, confidence: 0.55 },
+  KZT: { countryCode: 'KZ', region: null, confidence: 0.55 },
+  UZS: { countryCode: 'UZ', region: null, confidence: 0.55 },
+  KGS: { countryCode: 'KG', region: null, confidence: 0.55 },
+  TJS: { countryCode: 'TJ', region: null, confidence: 0.55 },
+  CNY: { countryCode: 'CN', region: null, confidence: 0.5 },
+  AED: { countryCode: 'AE', region: null, confidence: 0.5 },
+  SAR: { countryCode: 'SA', region: null, confidence: 0.5 },
+  USD: { countryCode: null, region: null, confidence: 0 },
+  EUR: { countryCode: null, region: null, confidence: 0 },
+  GBP: { countryCode: null, region: null, confidence: 0 },
+});
+
+/** 返回文本中最早出现的币种（{currency,index}）或 null。 */
+export function detectCurrency(rawText) {
+  const text = String(rawText ?? '');
+  if (text.trim() === '') return null;
+  let best = null;
+  for (const [currency, pattern] of CURRENCY_PATTERNS) {
+    const flags = pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`;
+    const global = new RegExp(pattern.source, flags);
+    const match = global.exec(text);
+    if (!match) continue;
+    if (!best || match.index < best.index) best = { currency, index: match.index };
+  }
+  return best;
+}
+
+/* ------------------------------------------------------------------ */
+/* 语言                                                                 */
+/* ------------------------------------------------------------------ */
+
+const ENGLISH_WORDS = /\b(?:the|and|for|with|this|that|from|car|cars|price|available|selling|buy|sell|used|new)\b/i;
+const FRENCH_WORDS = /\b(?:voiture|vendre|prix|avec|pour|neuf|occasion|bonjour|merci|disponible)\b/i;
+const INDONESIAN_WORDS = /\b(?:mobil|kendaraan|dengan|yang|tersedia|murah|biaya)\b/i;
+const MALAY_WORDS = /\b(?:kereta|kenderaan|boleh|hubungi|tempah)\b/i;
+const FILIPINO_WORDS = /\b(?:kotse|bibili|magkano|presyo|segunda mano|sasakyan)\b/i;
+const SWAHILI_WORDS = /\b(?:gari|bei|nauza|tafadhali|inauzwa|gani)\b/i;
+
+/**
+ * 语言识别（启发式）。返回 { language, countryCode, region, confidence }。
+ * 语言只能作为弱国家信号：英语/法语/阿拉伯语/俄语/斯瓦希里语不定位国家。
+ */
+export function detectLanguage(rawText) {
+  const text = String(rawText ?? '');
+  if (text.trim() === '') return null;
+
+  if (/[฀-๿]/.test(text)) return { language: 'th', countryCode: 'TH', region: null, confidence: 0.4 };
+  if (/[ሀ-፿]/.test(text)) return { language: 'am', countryCode: 'ET', region: null, confidence: 0.4 };
+  if (/[؀-ۿ]/.test(text)) return { language: 'ar', countryCode: null, region: null, confidence: 0.35 };
+  if (/[Ѐ-ӿ]/.test(text)) return { language: 'ru', countryCode: null, region: null, confidence: 0.35 };
+  if (/[㐀-鿿]/.test(text)) return { language: 'zh', countryCode: 'CN', region: null, confidence: 0.4 };
+  if (/[ăâđêôơư]/i.test(text) && /[àáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵ]/i.test(text)) {
+    return { language: 'vi', countryCode: 'VN', region: null, confidence: 0.4 };
+  }
+
+  if (MALAY_WORDS.test(text)) return { language: 'ms', countryCode: 'MY', region: null, confidence: 0.35 };
+  if (INDONESIAN_WORDS.test(text)) return { language: 'id', countryCode: 'ID', region: null, confidence: 0.35 };
+  if (FILIPINO_WORDS.test(text)) return { language: 'fil', countryCode: 'PH', region: null, confidence: 0.35 };
+  if (SWAHILI_WORDS.test(text)) return { language: 'sw', countryCode: null, region: null, confidence: 0.3 };
+  if (FRENCH_WORDS.test(text)) return { language: 'fr', countryCode: null, region: null, confidence: 0.3 };
+  if (ENGLISH_WORDS.test(text)) return { language: 'en', countryCode: null, region: null, confidence: 0.25 };
+  return null;
+}
+
+/* ------------------------------------------------------------------ */
+/* 综合判定                                                             */
+/* ------------------------------------------------------------------ */
+
+const SOURCE_RANK = Object.freeze({
+  profile_location: 0,
+  page_address: 1,
+  phone_prefix: 2,
+  city_mention: 3,
+  currency: 4,
+  language: 5,
+  group: 6,
+});
+
+function slugText(rawUrl) {
+  try {
+    const url = new URL(rawUrl);
+    if (!/facebook\.com$/i.test(url.hostname)) return '';
+    const id = url.searchParams.get('id');
+    const path = decodeURIComponent(url.pathname).replace(/^\/+|\/+$/g, '');
+    return [path.replace(/[/._-]+/g, ' '), id ? ` ${id}` : ''].join(' ');
+  } catch {
+    return '';
+  }
+}
+
+function emptyCountry() {
+  return {
+    countryCode: null,
+    countryName: null,
+    region: null,
+    city: null,
+    countrySource: 'unknown',
+    countryConfidence: 0,
+  };
+}
+
+/**
+ * 综合国家判定。
+ *
+ * 输入（全部可选）：
+ *   profileUrl / pageUrl   Facebook 主页/公共主页地址（vanity slug 里的地名算 page_address）
+ *   bioText                简介/类别/主页头部的合并文本
+ *   postsText              近期帖子正文数组
+ *   groupText              群组名/群组介绍
+ *
+ * 输出：
+ *   { countryCode, countryName, region, city, countrySource, countryConfidence }
+ *
+ * 判定顺序（§4）：主页地址 > Page 地址/电话区号 > 帖子城市 > 币种 > 语言/群组；
+ * 冲突取置信度最高者，同分按上述顺序。无信号时 countryCode=null / source=unknown。
+ */
+export function inferCountry({
+  profileUrl = '',
+  pageUrl = '',
+  bioText = '',
+  postsText = [],
+  groupText = '',
+} = {}) {
+  const candidates = [];
+  const add = (countryCode, city, countrySource, countryConfidence, regionOnly = null) => {
+    if (!countryCode && !regionOnly) return;
+    candidates.push({ countryCode, city, countrySource, countryConfidence, regionOnly });
+  };
+
+  const readLocation = (text, source, cityConfidence, countryConfidence, loose = false) => {
+    const location = detectLocation(text)
+      ?? (loose ? detectLocationLoose(text) : null);
+    if (!location) return;
+    const city = location.kind === 'city' ? location.city : null;
+    add(location.countryCode, city, source, city ? cityConfidence : countryConfidence);
+  };
+
+  // 1) 主页 / Page 地址里的地名。
+  for (const [url, source] of [[profileUrl, 'page_address'], [pageUrl, 'page_address']]) {
+    if (!url) continue;
+    readLocation(slugText(url), source, 0.85, 0.85, true);
+  }
+
+  // 2) 简介 / 类别文本（profile_location）。
+  if (bioText) {
+    readLocation(bioText, 'profile_location', 0.9, 0.88);
+    const phone = detectPhoneCountry(bioText);
+    if (phone) add(phone.countryCode, null, 'phone_prefix', phone.confidence);
+    const currency = detectCurrency(bioText);
+    const currencyInfo = currency ? CURRENCY_COUNTRY[currency.currency] : null;
+    if (currencyInfo && (currencyInfo.countryCode || currencyInfo.region)) {
+      add(currencyInfo.countryCode, null, 'currency', currencyInfo.confidence, currencyInfo.region);
+    }
+    const language = detectLanguage(bioText);
+    if (language && (language.countryCode || language.region)) {
+      add(language.countryCode, null, 'language', language.confidence, language.region);
+    }
+  }
+
+  // 3) 帖子文本：城市名、电话、币种、语言。
+  const posts = Array.isArray(postsText) ? postsText.filter((item) => typeof item === 'string' && item.trim()) : [];
+  for (const text of posts) {
+    readLocation(text, 'city_mention', 0.72, 0.7);
+    const phone = detectPhoneCountry(text);
+    if (phone) add(phone.countryCode, null, 'phone_prefix', Math.min(phone.confidence, 0.75));
+    const currency = detectCurrency(text);
+    const currencyInfo = currency ? CURRENCY_COUNTRY[currency.currency] : null;
+    if (currencyInfo && (currencyInfo.countryCode || currencyInfo.region)) {
+      add(currencyInfo.countryCode, null, 'currency', Math.min(currencyInfo.confidence, 0.55), currencyInfo.region);
+    }
+    const language = detectLanguage(text);
+    if (language && (language.countryCode || language.region)) {
+      add(language.countryCode, null, 'language', Math.min(language.confidence, 0.32), language.region);
+    }
+  }
+
+  // 4) 群组上下文（最弱）。
+  if (groupText) {
+    readLocation(groupText, 'group', 0.5, 0.5);
+    const currency = detectCurrency(groupText);
+    const currencyInfo = currency ? CURRENCY_COUNTRY[currency.currency] : null;
+    if (currencyInfo && (currencyInfo.countryCode || currencyInfo.region)) {
+      add(currencyInfo.countryCode, null, 'currency', Math.min(currencyInfo.confidence, 0.45), currencyInfo.region);
+    }
+  }
+
+  if (candidates.length === 0) return emptyCountry();
+
+  candidates.sort((a, b) => (
+    b.countryConfidence - a.countryConfidence
+    || (SOURCE_RANK[a.countrySource] ?? 99) - (SOURCE_RANK[b.countrySource] ?? 99)
+  ));
+  const best = candidates[0];
+
+  if (!best.countryCode) {
+    return {
+      countryCode: null,
+      countryName: null,
+      region: best.regionOnly ?? null,
+      city: null,
+      countrySource: best.countrySource,
+      countryConfidence: round4(best.countryConfidence),
+    };
+  }
+
+  const info = COUNTRY_TABLE[best.countryCode];
+  return {
+    countryCode: best.countryCode,
+    countryName: info?.name ?? null,
+    region: info?.region ?? best.regionOnly ?? null,
+    city: best.city ?? null,
+    countrySource: best.countrySource,
+    countryConfidence: round4(best.countryConfidence),
+  };
+}
+
+function round4(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return 0;
+  return Math.round(Math.min(1, Math.max(0, number)) * 10000) / 10000;
+}
+
+/**
+ * 是否命中 regions/countries 过滤。两边都为空时一律通过；
+ * 指定过滤时，国家未知视为不命中（不猜）。
+ */
+export function matchesCountryFilters(
+  country,
+  { regions = [], countries = [] } = {},
+) {
+  const list = country && typeof country === 'object' ? country : {};
+  const wantedRegions = (Array.isArray(regions) ? regions : [])
+    .map((value) => String(value ?? '').trim().toLowerCase())
+    .filter(Boolean);
+  const wantedCountries = (Array.isArray(countries) ? countries : [])
+    .map((value) => String(value ?? '').trim().toUpperCase())
+    .filter(Boolean);
+
+  if (wantedCountries.length > 0) {
+    const code = typeof list.countryCode === 'string' ? list.countryCode.toUpperCase() : '';
+    if (!code || !wantedCountries.includes(code)) return false;
+  }
+  if (wantedRegions.length > 0) {
+    const region = typeof list.region === 'string' ? list.region.trim().toLowerCase() : '';
+    if (!region || !wantedRegions.includes(region)) return false;
+  }
+  return true;
+}
+

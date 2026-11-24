@@ -33,7 +33,7 @@ async function walk(dir, base = dir) {
 
 function packageFiles(all) {
   return all
-    .filter((rel) => rel === 'icon.svg' || rel.startsWith('src/'))
+    .filter((rel) => rel === 'icon.svg' || rel.startsWith('src/') || rel.startsWith('data/'))
     .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 

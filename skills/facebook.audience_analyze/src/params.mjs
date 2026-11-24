@@ -489,6 +489,17 @@ function truncate(value, max) {
   return `${text.slice(0, Math.max(0, max - 1))}…`;
 }
 
+/** 与国家标签相关的枚举与归一（需求 21 §4）。 */
+export const COUNTRY_SOURCES = Object.freeze([
+  'profile_location', 'page_address', 'phone_prefix', 'city_mention',
+  'currency', 'language', 'group', 'manual', 'unknown',
+]);
+
+function normalizeCountryCodeField(value) {
+  const text = String(value ?? '').trim().toUpperCase();
+  return /^[A-Z]{2}$/.test(text) ? text : null;
+}
+
 /**
  * 对一个人做词典加权画像。
  *
@@ -896,6 +907,18 @@ export function normalizePerson(raw) {
     source: item.source === 'friends' ? 'friends' : 'following',
     leadType,
     confidence,
+    // 需求 21 §4：关注/好友名单的国家标签。旧报告缺这些字段时给
+    // null/空串/unknown，服务端按「未判定」存储。
+    countryCode: normalizeCountryCodeField(item.countryCode),
+    countryName: truncate(item.countryName, 100) || '',
+    region: truncate(item.region, 100) || '',
+    city: truncate(item.city, 100) || '',
+    countrySource: COUNTRY_SOURCES.includes(String(item.countrySource))
+      ? String(item.countrySource)
+      : 'unknown',
+    countryConfidence: Number.isFinite(Number(item.countryConfidence))
+      ? round4(Number(item.countryConfidence))
+      : 0,
     signals,
     posts,
     lastPostAt: stringOrNull(item.lastPostAt),

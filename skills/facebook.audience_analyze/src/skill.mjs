@@ -27,6 +27,7 @@ import {
   parsePostPermalink,
   parseProfileLink,
 } from './params.mjs';
+import { inferCountry } from './country.mjs';
 
 export const id = 'facebook.audience_analyze';
 export const version = '0.1.0';
@@ -567,16 +568,31 @@ async function analyzeProfile(page, ctx, deadline, person, options) {
     classification.signals.filter((signal) => signal.type === 'post' && signal.url).map((signal) => signal.url),
   );
 
+  const pageUrl = pickPageUrl(header?.links, person.profileUrl);
+  // 需求 21 §4：关注/好友名单的国家标签；判不出时 unknown，不猜。
+  const country = inferCountry({
+    profileUrl: person.profileUrl,
+    pageUrl: pageUrl ?? '',
+    bioText: headline,
+    postsText: posts.map((post) => post.text).filter(Boolean),
+  });
+
   const out = {
     uid: person.userId || person.profileUrl,
     name,
     profileUrl: person.profileUrl,
-    pageUrl: pickPageUrl(header?.links, person.profileUrl),
+    pageUrl,
     profileType: 'person',
     headline: headline || null,
     source: person.source,
     leadType: classification.leadType,
     confidence: classification.confidence,
+    countryCode: country.countryCode,
+    countryName: country.countryName ?? '',
+    region: country.region ?? '',
+    city: country.city ?? '',
+    countrySource: country.countrySource,
+    countryConfidence: country.countryConfidence,
     signals: classification.signals,
     posts: posts.map((post) => ({
       url: post.url,

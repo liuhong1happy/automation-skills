@@ -1,0 +1,181 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  InputError,
+  MAX_REPORT_BYTES,
+  canonicalRegion,
+  computeDeadline,
+  defaultListUrl,
+  buildListUrl,
+  isFacebookHttpsUrl,
+  isWithinWindow,
+  normalizeGroupUrl,
+  normalizePageUrl,
+  normalizeParams,
+  parseFacebookTime,
+  parsePostPermalink,
+  parseProfileLink,
+  sanitizeFacebookUrl,
+  throttleDelayFor,
+} from '../src/params.mjs';
+
+function expectInputError(fn, message) {
+  assert.throws(fn, (error) => {
+    assert.ok(error instanceof InputError, `expected InputError, got ${error?.name}`);
+    assert.equal(error.code, 'invalid_params', message);
+    return true;
+  });
+}
+
+const NOW = new Date('2026-11-22T12:00:00.000Z');
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+test('normalizeParams: documented defaults', () => {
+  const params = normalizeParams();
+  assert.equal(params.accountRef, 'facebook-main');
+  assert.equal(params.source, 'both');
+  assert.deepEqual(params.regions, []);
+  assert.deepEqual(params.countries, []);
+  assert.equal(params.xDays, 30);
+  assert.equal(params.maxPeople, 200);
+  assert.equal(params.maxDealers, 50);
+  assert.equal(params.maxPostsPerDealer, 15);
+  assert.equal(params.includeComments, true);
+  assert.equal(params.maxCommentsPerPost, 15);
+  assert.equal(params.includeOwnPages, false);
+  assert.deepEqual(params.pageUrls, []);
+  assert.deepEqual(params.groupUrls, []);
+  assert.equal(params.dryRun, true);
+  assert.equal(params.headless, false);
+  assert.equal(params.timeoutMs, 1800000);
+  assert.equal(params.minDelayMs, 1200);
+  assert.equal(params.maxDelayMs, 2500);
+  assert.equal(params.profilePauseMs, 8000);
+  assert.equal(params.postPauseMs, 2000);
+  assert.equal(params.commentPauseMs, 2000);
+  assert.equal(params.longPauseEvery, 10);
+  assert.equal(params.longPauseMs, 45000);
+  assert.equal(params.maxProfilesPerHour, 60);
+  assert.equal(params.profileDir, null);
+});
+
+test('normalizeParams: enums, ISO countries, region canonicalization and string lists', () => {
+  assert.equal(normalizeParams({ source: 'friends' }).source, 'friends');
+  assert.equal(normalizeParams({ source: ' FOLLOWING ' }).source, 'following');
+  assert.deepEqual(normalizeParams({ countries: ['ng', 'gh'] }).countries, ['NG', 'GH']);
+  assert.deepEqual(normalizeParams({ countries: 'NG, GH' }).countries, ['NG', 'GH']);
+  assert.deepEqual(normalizeParams({ regions: ['west africa', 'EAST AFRICA'] }).regions, [
+    'West Africa', 'East Africa',
+  ]);
+  assert.equal(canonicalRegion('unknown region'), 'unknown region');
+  assert.equal(normalizeParams({ xDays: '30' }).xDays, 30);
+  assert.equal(normalizeParams({ maxPeople: 500 }).maxPeople, 500);
+  assert.equal(normalizeParams({ maxDealers: 100 }).maxDealers, 100);
+});
+
+test('normalizeParams: rejects invalid enum/bounds/rhythm', () => {
+  expectInputError(() => normalizeParams({ source: 'followers' }));
+  for (const xDays of [0, 91, -1, 2.5, 'month']) expectInputError(() => normalizeParams({ xDays }));
+  for (const maxPeople of [0, 501, -1, 1.5]) expectInputError(() => normalizeParams({ maxPeople }));
+  for (const maxDealers of [0, 101, -1, 1.5]) expectInputError(() => normalizeParams({ maxDealers }));
+  for (const maxPostsPerDealer of [0, 31, -1, 1.5]) {
+    expectInputError(() => normalizeParams({ maxPostsPerDealer }));
+  }
+  for (const maxCommentsPerPost of [0, 31, -1, 1.5]) {
+    expectInputError(() => normalizeParams({ maxCommentsPerPost }));
+  }
+  expectInputError(() => normalizeParams({ countries: ['NGA'] }));
+  expectInputError(() => normalizeParams({ maxProfilesPerHour: 0 }));
+  expectInputError(() => normalizeParams({ maxProfilesPerHour: 241 }));
+  expectInputError(() => normalizeParams({ longPauseMs: 1000 }));
+  expectInputError(() => normalizeParams({ minDelayMs: 3000, maxDelayMs: 2000 }));
+  expectInputError(() => normalizeParams({ dryRun: 'false' }));
+  expectInputError(() => normalizeParams({ headless: 0 }));
+});
+
+test('normalizeParams: timeout is clamped to the 1.8M ms sidecar cap', () => {
+  assert.equal(normalizeParams({ timeoutMs: 1800000 }).timeoutMs, 1800000);
+  assert.equal(normalizeParams({ timeoutMs: 3600000 }).timeoutMs, 1800000);
+  assert.equal(normalizeParams({ timeoutMs: 1000 }).timeoutMs, 60000);
+  expectInputError(() => normalizeParams({ timeoutMs: 'soon' }));
+});
+
+test('normalizeParams: page/group URL filtering requires facebook.com https', () => {
+  const params = normalizeParams({
+    pageUrls: [
+      'https://www.facebook.com/johnautos',
+      'https://facebook.com/dealerlagos',
+    ],
+    groupUrls: [
+      'https://www.facebook.com/groups/123456',
+      'https://www.facebook.com/share/g/abcDEF',
+    ],
+  });
+  assert.deepEqual(params.pageUrls, [
+    'https://www.facebook.com/johnautos',
+    'https://www.facebook.com/dealerlagos',
+  ]);
+  assert.deepEqual(params.groupUrls, [
+    'https://www.facebook.com/groups/123456',
+    'https://www.facebook.com/share/g/abcDEF',
+  ]);
+
+  expectInputError(() => normalizeParams({ pageUrls: ['http://www.facebook.com/dealer'] }));
+  expectInputError(() => normalizeParams({ pageUrls: ['https://evil.example.com/dealer'] }));
+  expectInputError(() => normalizeParams({ groupUrls: ['https://www.facebook.com/groups/123/posts/456'] }));
+  assert.equal(normalizePageUrl('https://m.facebook.com/dealer'), 'https://www.facebook.com/dealer');
+  assert.equal(normalizePageUrl('https://www.facebook.com/me'), null);
+  assert.equal(normalizeGroupUrl('https://facebook.com/groups/123'), 'https://www.facebook.com/groups/123');
+  assert.equal(normalizeGroupUrl('https://www.facebook.com/photo/?fbid=1'), null);
+});
+
+test('URL helpers: sanitize only facebook.com https, preserve post/photo links', () => {
+  assert.equal(isFacebookHttpsUrl('https://www.facebook.com/john'), true);
+  assert.equal(isFacebookHttpsUrl('http://www.facebook.com/john'), false);
+  assert.equal(isFacebookHttpsUrl('https://evil.com/john'), false);
+  assert.equal(sanitizeFacebookUrl('https://m.facebook.com/john?x=1'), 'https://www.facebook.com/john?x=1');
+  assert.equal(sanitizeFacebookUrl('http://www.facebook.com/john'), null);
+  assert.equal(sanitizeFacebookUrl('https://evil.com/john'), null);
+  assert.equal(parsePostPermalink('https://www.facebook.com/john/posts/123'), 'https://www.facebook.com/john/posts/123');
+  assert.equal(parsePostPermalink('https://www.facebook.com/groups/1/posts/2'), null);
+});
+
+test('profile/list helpers: canonical profile URLs and list fallbacks', () => {
+  assert.deepEqual(parseProfileLink('https://m.facebook.com/people/John-Autos/100012345'), {
+    profileUrl: 'https://www.facebook.com/profile.php?id=100012345',
+    userId: '100012345',
+  });
+  assert.equal(defaultListUrl('following'), 'https://www.facebook.com/me/following');
+  assert.equal(defaultListUrl('friends'), 'https://www.facebook.com/me/friends');
+  assert.equal(buildListUrl('https://www.facebook.com/profile.php?id=100012345', 'friends'),
+    'https://www.facebook.com/profile.php?id=100012345&sk=friends');
+});
+
+test('computeDeadline / throttleDelayFor: budget and hourly throttle', () => {
+  assert.equal(computeDeadline(1000, 1800000, null), 1000 + 1780000);
+  assert.equal(computeDeadline(1000, 1800000, 120000), 1000 + 100000);
+  assert.equal(computeDeadline(1000, 1800000, 10000), 1000 + 1000);
+
+  const now = 1_800_000_000_000;
+  assert.equal(throttleDelayFor([], now, 60), 0);
+  assert.equal(throttleDelayFor([now - 1000], now, 60), 0);
+  const starts = Array.from({ length: 5 }, (_, i) => now - (5 - i) * 60 * 1000);
+  assert.equal(throttleDelayFor(starts, now, 5), starts[0] + 3600000 - now);
+  assert.equal(throttleDelayFor([now - 3700000, now - 1000], now, 2), 0);
+});
+
+test('time helpers: ISO/relative parsing and window boundary', () => {
+  assert.equal(parseFacebookTime('2026-11-20T09:30:00.000Z', NOW).toISOString(), '2026-11-20T09:30:00.000Z');
+  assert.equal(parseFacebookTime('3 hrs ago', NOW).getTime(), NOW.getTime() - 3 * 3600000);
+  assert.equal(parseFacebookTime('2天前', NOW).getTime(), NOW.getTime() - 2 * DAY_MS);
+  assert.equal(parseFacebookTime('not a time', NOW), null);
+
+  assert.equal(isWithinWindow(new Date(NOW.getTime() - 90 * DAY_MS), 90, NOW), true);
+  assert.equal(isWithinWindow(new Date(NOW.getTime() - 90 * DAY_MS - 1), 90, NOW), false);
+  assert.equal(isWithinWindow(null, 30, NOW), false);
+});
+
+test('report limits: contract constants', () => {
+  assert.equal(MAX_REPORT_BYTES, 4 * 1024 * 1024);
+});

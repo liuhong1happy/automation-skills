@@ -1,0 +1,196 @@
+{
+  "schemaVersion": 1,
+  "id": "facebook.region_discover",
+  "version": "0.1.0",
+  "name": "Facebook 区域车商发现",
+  "summary": "按国家/城市/语言关键词搜索 Facebook 车商主页、个人与群组，输出候选清单供后续市场扫描或人工筛选；只读，不关注、不加好友、不私信。",
+  "description": "区域发现 skill：当运营账号已有的 following/friends 在目标国家覆盖不足时，用已登录的持久 Chrome profile 打开 Facebook 搜索页，按国家语言包生成查询词，在公共主页（/search/pages/）、个人（/search/people/）、群组（/search/groups/）与指定群组（/groups/<id>/search/）中滚动收集候选，输出 uid / name / profileUrl / pageUrl / candidateType（dealer/importer/group/unknown）/ countryCode / city / matchedKeywords / evidenceUrl / source / confidence，供 facebook.market_scan 或人工筛选使用。\n\n行为约定：\n- 纯只读：不关注、不加好友、不点赞、不评论、不发私信、不点提交类按钮。\n- 单线程：一个浏览器、一个页面，所有搜索串行 await，禁止并发打开搜索页。\n- 默认节奏：搜索页之间 3–8 秒随机间隔（minDelayMs/maxDelayMs），每页滚动 2–4 次（pagePauseMs 控制滚动后的等待）。\n- countries（ISO 3166-1 alpha-2）与 groups 至少给一个；cities 为空时用英文国名作为地理限定词；keywords 为空时按国家语言包（en/fr/pt/ar/sw/vi/id/th/ms/ru/uz/kk）生成默认词条，关键词只按各语言词典做整词匹配，不做翻译。\n- 查询计划有 60 页上限；同一 target + 查询文本只保留第一次出现，先出现的国家/城市作为归属。指定群组优先于通用搜索。\n- 候选 identity 链接只接受 https facebook.com 家族：/profile.php?id=、/people/<name>/<id>、单段 vanity 路径、/groups/<id>。无法可靠区分公共主页与个人主页时按查询入口处理（pages→page，people→profile），这是 best-effort。群组候选没有个人主页，群组地址放在 pageUrl。\n- 字段抽不到时统一为 null / []，不臆造：uid 只在链接里带数字 ID 或 slug 时给出；countryCode/city 只来自查询上下文，不从资料猜测；matchedKeywords 只收 name 与卡片文本中实际出现的词条。\n- confidence 是可见证据的确定性启发式（身份链接 0.45、姓名 0.15、命中词每条约 0.1、类型明确 0.1、国家/城市各 0.05，上限 0.99），不是模型判断。\n- 登录墙、checkpoint、验证码、限流/风控文案命中时立即停止并抛 need_human，不自动登录、不重试、不绕过；群组无权访问记入 skipped，不当作成功。\n- 日志不打印昵称与完整主页 URL，只用 sha256 前 10 位引用；结果中的 evidenceUrl 为触发候选的搜索页或群组页。\n\n错误码：除契约内置的 need_human / page_load_timeout / browser_launch_failed 外，还使用 invalid_params（参数校验失败）、url_not_allowed（URL 不是允许的 Facebook 地址）、no_candidates_found（搜索页可访问但 0 条候选，区别于成功空结果）。",
+  "icon": "icon.svg",
+  "category": "collect",
+  "tags": [
+    "facebook",
+    "区域发现",
+    "车商",
+    "搜索",
+    "候选",
+    "只读",
+    "多语言"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://www.facebook.com/search/pages/",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": false,
+  "accountRef": "facebook-main",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 900000,
+    "maxMs": 1800000
+  },
+  "params": [
+    {
+      "name": "countries",
+      "type": "array<string>",
+      "required": false,
+      "default": [],
+      "description": "目标国家 ISO 3166-1 alpha-2 码数组（如 NG/GH/KE/CI/VN/KZ），最多 50 个；与 groups 至少给一个"
+    },
+    {
+      "name": "cities",
+      "type": "array<string>",
+      "required": false,
+      "default": [],
+      "description": "目标城市数组（如 Lagos/Accra），最多 30 个；为空时用英文国名作为地理限定词。城市与所有国家组合，不校验从属关系"
+    },
+    {
+      "name": "keywords",
+      "type": "array<string>",
+      "required": false,
+      "default": [],
+      "description": "自定义查询词（如 Toyota Hilux、car dealer），最多 20 个；为空时按国家语言包生成"
+    },
+    {
+      "name": "groups",
+      "type": "array<uri>",
+      "required": false,
+      "default": [],
+      "description": "可选指定群组 URL 数组（https://www.facebook.com/groups/<id>），最多 maxGroups 个；指定后优先在群内搜索，不再跑通用群组搜索"
+    },
+    {
+      "name": "maxCandidates",
+      "type": "integer",
+      "required": false,
+      "default": 100,
+      "description": "最多输出的候选数，默认 100，范围 1–300；达到上限后停止搜索"
+    },
+    {
+      "name": "maxGroups",
+      "type": "integer",
+      "required": false,
+      "default": 20,
+      "description": "groups 的最大数量，默认 20，范围 1–50；groups 数量超过时报 invalid_params"
+    },
+    {
+      "name": "headless",
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "默认 false（Facebook 有头模式更稳定，需要可用的图形界面；无显示环境请显式传 true）"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 900000,
+      "description": "执行预算，默认 900000，范围 60000–1800000（sidecar 外层上限）"
+    },
+    {
+      "name": "minDelayMs",
+      "type": "integer",
+      "required": false,
+      "default": 3000,
+      "description": "搜索页之间的最小随机间隔，默认 3000，范围 1000–60000"
+    },
+    {
+      "name": "maxDelayMs",
+      "type": "integer",
+      "required": false,
+      "default": 8000,
+      "description": "搜索页之间的最大随机间隔，默认 8000，范围 1000–60000，且不得小于 minDelayMs"
+    },
+    {
+      "name": "pagePauseMs",
+      "type": "integer",
+      "required": false,
+      "default": 2000,
+      "description": "每页滚动后的等待，默认 2000，范围 500–15000"
+    },
+    {
+      "name": "accountRef",
+      "type": "string",
+      "required": false,
+      "default": "facebook-main",
+      "description": "已登录 Facebook 的持久 Chrome profile 名称，默认 facebook-main"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "site",
+      "type": "string",
+      "description": "固定 facebook.com"
+    },
+    {
+      "name": "countries",
+      "type": "array<string>",
+      "description": "本次任务的国家码（大写去重）"
+    },
+    {
+      "name": "cities",
+      "type": "array<string>",
+      "description": "本次任务的城市名"
+    },
+    {
+      "name": "maxCandidates",
+      "type": "integer",
+      "description": "本次使用的候选上限"
+    },
+    {
+      "name": "searched",
+      "type": "integer",
+      "description": "实际打开的搜索页数（含无结果/无权限页）"
+    },
+    {
+      "name": "groupsScanned",
+      "type": "integer",
+      "description": "实际打开的指定群组搜索页数"
+    },
+    {
+      "name": "candidates",
+      "type": "array<{uid,name,profileUrl,pageUrl,candidateType,countryCode,city,matchedKeywords,evidenceUrl,source,confidence}>",
+      "description": "候选列表，按 confidence 降序，最多 maxCandidates；candidateType 为 dealer/importer/group/unknown；群组候选的 pageUrl 为群组地址；抽不到的字段为 null"
+    },
+    {
+      "name": "candidateCount",
+      "type": "integer",
+      "description": "候选数（candidates.length）"
+    },
+    {
+      "name": "skipped",
+      "type": "array<{stage,target,reason}>",
+      "description": "跳过的搜索页，target 为 URL 的短哈希；reason 如 search_empty、search_unavailable、search_layout_unknown、search_failed、deadline_reached"
+    },
+    {
+      "name": "tookMs",
+      "type": "integer",
+      "description": "总耗时（毫秒）"
+    }
+  ],
+  "permissions": [
+    "network:facebook.com",
+    "account:facebook-main"
+  ],
+  "sites": [
+    "facebook.com"
+  ],
+  "install": {
+    "source": "market",
+    "verified": false,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  },
+  "files": [
+    "icon.svg",
+    "src/params.mjs",
+    "src/skill.mjs"
+  ]
+}

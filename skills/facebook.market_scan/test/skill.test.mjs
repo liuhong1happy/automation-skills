@@ -1,0 +1,399 @@
+// Execute-level coverage for facebook.market_scan with a mock SDK.
+// No browser, no network, no LLM.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { execute } from '../src/skill.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const SKILL_DIR = path.resolve(HERE, '..');
+const SKILL_SOURCE = path.join(SKILL_DIR, 'src', 'skill.mjs');
+
+class FakeSkillError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.name = 'SkillError';
+    this.code = code;
+  }
+}
+
+class FakeAbortError extends Error {
+  constructor() {
+    super('aborted');
+    this.name = 'AbortError';
+  }
+}
+
+const WRITE_METHODS = [
+  'click', 'dblclick', 'fill', 'type', 'press', 'tap', 'submit', 'check',
+  'uncheck', 'selectOption', 'hover', 'dragAndDrop', 'setInputFiles',
+];
+
+const DEFAULT_SESSION = Object.freeze({
+  hasFeed: true,
+  checkpoint: false,
+  loginForm: false,
+  loginText: false,
+  unavailable: false,
+  blocked: false,
+  emptyList: false,
+});
+
+function recentIso(hoursAgo = 2) {
+  return new Date(Date.now() - hoursAgo * 3600 * 1000).toISOString();
+}
+
+function slugOf(url) {
+  try {
+    return new URL(url).pathname.split('/').filter(Boolean).pop() ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function makeHarness(opts = {}) {
+  const calls = [];
+  const writes = [];
+  const logs = [];
+  const progressUpdates = [];
+  let currentUrl = 'about:blank';
+  let listKind = null;
+  const postRounds = new Map();
+
+  const page = {
+    async goto(url) {
+      calls.push({ kind: 'goto', url });
+      currentUrl = opts.loginWall ? 'https://www.facebook.com/login?next=%2Fme' : url;
+      try {
+        const pathname = new URL(currentUrl).pathname;
+        if (pathname.endsWith('/following')) listKind = 'following';
+        else if (pathname.endsWith('/friends')) listKind = 'friends';
+        else listKind = null;
+      } catch {
+        listKind = null;
+      }
+    },
+    url() {
+      return currentUrl;
+    },
+    async waitForSelector() {
+      calls.push({ kind: 'waitForSelector' });
+    },
+    async evaluate(fn, arg) {
+      const name = typeof fn === 'function' ? fn.name : '';
+      calls.push({ kind: 'evaluate', name });
+      if (name === 'extractListCandidates') {
+        return opts.listCandidates ? opts.listCandidates(listKind) : [];
+      }
+      if (name === 'extractProfileHeader') {
+        return opts.headerFor ? opts.headerFor(currentUrl) : { name: null, headline: '', links: [] };
+      }
+      if (name === 'extractProfilePosts') {
+        const round = postRounds.get(currentUrl) ?? 0;
+        postRounds.set(currentUrl, round + 1);
+        return opts.postsFor ? opts.postsFor(currentUrl, round, arg) : [];
+      }
+      if (name === 'extractSelfPageLinks') return opts.selfPages ?? [];
+      if (name === 'extractGroupHeader') return opts.groupHeader ?? { name: null, text: '' };
+      if (name === 'expandMoreComments') return false;
+      if (name === 'extractCommentThread') {
+        const comments = opts.commentsFor ? opts.commentsFor(currentUrl) : [];
+        return { comments, visibleCount: comments.length };
+      }
+      const source = String(fn);
+      if (/loginForm|checkpoint|emptyList/.test(source)) {
+        return typeof opts.session === 'function' ? opts.session(currentUrl) : (opts.session ?? DEFAULT_SESSION);
+      }
+      if (/scrollHeight/.test(source)) return 4000;
+      if (/scrollBy/.test(source)) return undefined;
+      return undefined;
+    },
+  };
+  for (const method of WRITE_METHODS) {
+    page[method] = (...args) => writes.push({ method, args });
+  }
+  page.keyboard = {
+    press: (...args) => writes.push({ method: 'keyboard.press', args }),
+    down: (...args) => writes.push({ method: 'keyboard.down', args }),
+    up: (...args) => writes.push({ method: 'keyboard.up', args }),
+  };
+
+  const handle = {
+    page,
+    async close() {
+      calls.push({ kind: 'close' });
+    },
+  };
+
+  const sdk = {
+    SkillError: FakeSkillError,
+    AbortError: FakeAbortError,
+    abortable: (promise) => promise,
+    sleep: () => Promise.resolve(),
+    ensureProfileDir: () => '/tmp/fake-facebook-profile',
+    launchChrome: () => Promise.resolve(handle),
+  };
+
+  const ctx = {
+    sdk,
+    signal: new AbortController().signal,
+    timeoutMs: 600000,
+    log: (level, message) => logs.push({ level, message: String(message) }),
+    progress: (percent, note) => progressUpdates.push({ percent, note: String(note) }),
+  };
+
+  return { ctx, calls, writes, logs, progressUpdates, page };
+}
+
+function dealerProfile(slug, { name = 'Alpha Motors', headline = 'Car dealer in Lagos, Nigeria | Tokunbo cars', postText, pageSlug } = {}) {
+  return {
+    name,
+    headline,
+    postText: postText ?? '2019 Toyota Camry for sale, price N8,500,000, 45,000km',
+    pageUrl: pageSlug ? `https://www.facebook.com/${pageSlug}` : null,
+    posts: [{
+      url: `https://www.facebook.com/${slug}/posts/1`,
+      text: postText ?? '2019 Toyota Camry for sale, price N8,500,000, 45,000km',
+      postedAt: recentIso(),
+    }],
+  };
+}
+
+function profileHarness(profiles, listCandidates, extra = {}) {
+  return makeHarness({
+    listCandidates,
+    headerFor: (url) => {
+      const slug = slugOf(url);
+      const profile = profiles[slug];
+      if (!profile) return { name: null, headline: '', links: [] };
+      return {
+        name: profile.name,
+        headline: profile.headline,
+        links: profile.pageUrl
+          ? [{ href: profile.pageUrl, text: `${profile.name} Page`, label: 'Page' }]
+          : [],
+      };
+    },
+    postsFor: (url, round) => {
+      const slug = slugOf(url);
+      const profile = profiles[slug];
+      if (!profile || round > 0) return [];
+      return profile.posts.map((post) => ({
+        hrefs: [post.url, `https://www.facebook.com/${slug}`],
+        links: [{ href: post.url, text: '' }, { href: `/${slug}`, text: profile.name }],
+        text: post.text,
+        postedAt: post.postedAt,
+      }));
+    },
+    ...extra,
+  });
+}
+
+function comment(profileSlug, uid, name, text, hoursAgo = 1) {
+  return {
+    ariaLabel: `Comment by ${name}`,
+    anchors: [{ href: `/${profileSlug}`, text: name }],
+    comment: text,
+    postedAt: recentIso(hoursAgo),
+    userId: uid,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+
+test('execute: dealer + comment inquiry produces contract-shaped report', async () => {
+  const profile = dealerProfile('alphamotors', { pageSlug: 'alphamotorspage' });
+  const commentsFor = (url) => (url.includes('/alphamotors/posts/1')
+    ? [comment('john.buyer', '9001', 'John Buyer', 'How much is this car?')]
+    : []);
+  const harness = profileHarness(
+    { alphamotors: profile },
+    (kind) => (kind === 'following' ? [{ href: '/alphamotors', text: 'Alpha Motors' }] : []),
+    { commentsFor },
+  );
+
+  const report = await execute({
+    params: {
+      source: 'following',
+      maxPeople: 5,
+      maxCommentsPerPost: 5,
+      includeComments: true,
+    },
+    ctx: harness.ctx,
+  });
+
+  assert.deepEqual(Object.keys(report), [
+    'site', 'sourceMode', 'xDays', 'regions', 'countries', 'scanned',
+    'counts', 'customers', 'skipped', 'ignoredCount', 'tookMs',
+  ]);
+  assert.equal(report.site, 'facebook.com');
+  assert.equal(report.sourceMode, 'following');
+  assert.equal(report.scanned, 1);
+  assert.equal(report.counts.people, 1);
+  assert.equal(report.counts.dealers, 1);
+  assert.equal(report.counts.buyers, 1);
+  assert.equal(report.counts.listings, 1);
+  assert.equal(report.counts.inquiries, 1);
+  assert.equal(report.ignoredCount, 0);
+  assert.deepEqual(report.skipped, []);
+
+  const dealer = report.customers.find((entry) => entry.customerType === 'dealer');
+  assert.equal(dealer.countryCode, 'NG');
+  assert.equal(dealer.countryName, 'Nigeria');
+  assert.equal(dealer.region, 'West Africa');
+  assert.equal(dealer.city, 'Lagos');
+  assert.equal(dealer.countrySource, 'profile_location');
+  assert.equal(dealer.pageUrl, 'https://www.facebook.com/alphamotorspage');
+  assert.equal(dealer.vehicles.length, 1);
+  const sell = dealer.vehicles[0];
+  assert.equal(sell.relationType, 'sell');
+  assert.equal(sell.brand, 'Toyota');
+  assert.equal(sell.model, 'Camry');
+  assert.equal(sell.year, 2019);
+  assert.equal(sell.price, 8500000);
+  assert.equal(sell.currency, 'NGN');
+  assert.equal(sell.mileageKm, 45000);
+  assert.equal(sell.sourcePostUrl, 'https://www.facebook.com/alphamotors/posts/1');
+  assert.match(sell.evidence, /\[hit: /);
+  assert.deepEqual(Object.keys(dealer), [
+    'uid', 'name', 'profileUrl', 'pageUrl', 'customerType', 'segment',
+    'countryCode', 'countryName', 'region', 'city', 'countrySource', 'countryConfidence',
+    'language', 'confidence', 'score', 'grade', 'source', 'isNew', 'socialAccounts',
+    'contact', 'notes', 'tags', 'evidence', 'recentPosts', 'lastPostAt', 'vehicles',
+  ]);
+
+  const buyer = report.customers.find((entry) => entry.customerType === 'buyer');
+  assert.ok(buyer);
+  assert.equal(buyer.uid, '9001');
+  assert.equal(buyer.source, 'comment');
+  assert.equal(buyer.vehicles.length, 1);
+  assert.equal(buyer.vehicles[0].relationType, 'buy_intent');
+  assert.equal(buyer.vehicles[0].targetPostUrl, 'https://www.facebook.com/alphamotors/posts/1');
+  assert.equal(buyer.vehicles[0].brand, 'Toyota');
+  assert.equal(buyer.vehicles[0].model, 'Camry');
+  assert.match(buyer.vehicles[0].evidence, /how much/);
+});
+
+test('execute: pure photo / repair ad is ignored, not skipped, no customer', async () => {
+  const harness = profileHarness(
+    {
+      mechanic: {
+        name: 'Mike Mechanic',
+        headline: 'Mechanic | car repairs and car wash',
+        posts: [{
+          url: 'https://www.facebook.com/mechanic/posts/1',
+          text: 'Auto repair services available',
+          postedAt: recentIso(),
+        }],
+      },
+    },
+    () => [{ href: '/mechanic', text: 'Mike Mechanic' }],
+  );
+  const report = await execute({ params: { source: 'following', maxPeople: 5 }, ctx: harness.ctx });
+  assert.equal(report.customers.length, 0);
+  assert.deepEqual(report.skipped, []);
+  assert.equal(report.ignoredCount, 2); // 1 post ignored + 1 无客户类型主页
+});
+
+test('execute: weak comment without vehicle/price context is ignored', async () => {
+  const profile = dealerProfile('bravoautos', { name: 'Bravo Autos' });
+  const harness = profileHarness(
+    { bravoautos: profile },
+    () => [{ href: '/bravoautos', text: 'Bravo Autos' }],
+    {
+      commentsFor: (url) => (url.includes('/bravoautos/posts/1')
+        ? [comment('weak.buyer', '9002', 'Weak Buyer', 'PM me')]
+        : []),
+    },
+  );
+  const report = await execute({ params: { source: 'following', maxPeople: 5 }, ctx: harness.ctx });
+  assert.equal(report.customers.filter((entry) => entry.customerType === 'buyer').length, 0);
+  assert.equal(report.counts.inquiries, 0);
+  assert.ok(report.ignoredCount >= 1);
+});
+
+test('execute: seller self-reply and negative comment are ignored', async () => {
+  const profile = dealerProfile('charlie', { name: 'Charlie Cars' });
+  const harness = profileHarness(
+    { charlie: profile },
+    () => [{ href: '/charlie', text: 'Charlie Cars' }],
+    {
+      commentsFor: (url) => (url.includes('/charlie/posts/1')
+        ? [
+          { ariaLabel: 'Comment by Charlie Cars', anchors: [{ href: '/charlie', text: 'Charlie Cars' }], comment: 'Thanks for your interest', postedAt: recentIso() },
+          comment('no.buyer', '9003', 'No Buyer', 'Not interested'),
+        ]
+        : []),
+    },
+  );
+  const report = await execute({ params: { source: 'following', maxPeople: 5 }, ctx: harness.ctx });
+  assert.equal(report.customers.filter((entry) => entry.customerType === 'buyer').length, 0);
+  assert.ok(report.ignoredCount >= 2);
+});
+
+test('execute: regions/countries filter drops non-matching profiles with skipped reason', async () => {
+  const harness = profileHarness(
+    { ghdealer: dealerProfile('ghdealer', { name: 'Ghana Dealer', headline: 'Car dealer in Accra, Ghana', postText: '2019 Toyota Camry for sale, price GHS 120,000' }) },
+    () => [{ href: '/ghdealer', text: 'Ghana Dealer' }],
+  );
+  const report = await execute({
+    params: { source: 'following', countries: ['NG'], maxPeople: 5 },
+    ctx: harness.ctx,
+  });
+  assert.equal(report.customers.length, 0);
+  assert.ok(report.skipped.some((entry) => entry.reason === 'country_unmatched'));
+  assert.equal(report.countries[0], 'NG');
+});
+
+test('execute: login wall raises need_human and performs no write action', async () => {
+  const harness = makeHarness({ loginWall: true, listCandidates: () => [] });
+  await assert.rejects(
+    execute({ params: { source: 'following' }, ctx: harness.ctx }),
+    (error) => {
+      assert.ok(error instanceof FakeSkillError, `expected SkillError, got ${error?.name}`);
+      assert.equal(error.code, 'need_human');
+      return true;
+    },
+  );
+  assert.deepEqual(harness.writes, []);
+});
+
+test('execute: progress/logs never expose names or profile URLs', async () => {
+  const name = 'Alpha Secret Dealer';
+  const harness = profileHarness(
+    { secretdealer: dealerProfile('secretdealer', { name }) },
+    () => [{ href: '/secretdealer', text: name }],
+  );
+  const report = await execute({ params: { source: 'following', maxPeople: 5 }, ctx: harness.ctx });
+  assert.equal(report.customers.length, 1);
+  const lines = [
+    ...harness.logs.map((entry) => entry.message),
+    ...harness.progressUpdates.map((entry) => entry.note),
+  ].join('\n');
+  assert.equal(lines.includes(name), false, lines);
+  assert.equal(lines.toLowerCase().includes('/secretdealer'), false, lines);
+  assert.ok(harness.progressUpdates.some((entry) => /profile #1 \([0-9a-f]{10}\)/.test(entry.note)));
+});
+
+test('static: the only click in the skill is the read-only comment expander', async () => {
+  const source = await readFile(SKILL_SOURCE, 'utf8');
+  for (const pattern of [
+    /\.dblclick\s*\(/,
+    /\.fill\s*\(/,
+    /\.type\s*\(/,
+    /\.press\s*\(/,
+    /\.submit\s*\(/,
+    /keyboard\./,
+    /page\.click\s*\(/,
+  ]) {
+    assert.equal(pattern.test(source), false, `skill.mjs contains a write-capable call: ${pattern}`);
+  }
+  // 唯一允许的点击是 expandMoreComments 内的 element.click()。
+  const clicks = source.match(/\.click\s*\(/g) ?? [];
+  assert.equal(clicks.length, 1);
+  assert.match(source, /element\.click\(\)/);
+});

@@ -1,0 +1,1442 @@
+// skill: facebook.market_scan@0.1.0
+//
+// 一次会话完成 Facebook 车商调研：
+//   关注/好友名单 → 逐人主页（简介 + 近 xDays 帖）→ 车辆术语判定
+//   → 在售车型 / 采购意愿 / 购买意向 → 帖子评论询价 → 契约 §3 报告。
+//
+// 硬约束（需求 21 §8 / §12）：
+//   - 单线程：一个浏览器上下文、一个页面，所有采集串行 await；不并发打开主页/帖子；
+//   - 节奏：列表滚动、主页、时间线、评论、车商之间都有随机间隔；每 N 个车商长停；
+//   - 术语表本地判定（data/vehicle_terms.json、data/buyer_terms.json），不调 LLM、不联网补判；
+//   - 判不了的人/帖直接 ignore，不输出 customer/vehicle，只累计 ignoredCount；
+//   - 登录墙 / checkpoint / 验证码 / 限流 → need_human，立即停止，不重试、不绕过；
+//   - 只读：不点赞、不评论、不关注、不加好友、不私信、不发帖。
+
+import { createHash } from 'node:crypto';
+
+import {
+  InputError,
+  buildListUrl,
+  buildMarketReport,
+  classifyCustomerByTerms,
+  cleanInline,
+  computeDeadline,
+  defaultListUrl,
+  detectLanguage,
+  extractContact,
+  extractVehiclesFromText,
+  filterProfileLinks,
+  inferCountry,
+  isWithinWindow,
+  matchesCountryFilters,
+  normalizeParams,
+  parseCommentAuthorName,
+  parseFacebookTime,
+  parsePostPermalink,
+  parseProfileLink,
+  refHash,
+  sanitizeFacebookUrl,
+  scoreCustomer,
+  throttleDelayFor,
+} from './params.mjs';
+import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs';
+
+export const id = 'facebook.market_scan';
+export const version = '0.1.0';
+
+const NAV_TIMEOUT_MAX = 45000;
+const WAIT_FIRST_ARTICLE_MS = 15000;
+const MAX_SCROLL_ROUNDS = 40;
+const IDLE_ROUNDS = 3;
+const MAX_RAW_POSTS_PER_PROFILE = 60;
+const MAX_COMMENT_SCROLL = 4;
+const COMMENT_EXPAND_WAIT_MS = 1800;
+const MAX_COMMENTERS_PER_POST = 30;
+
+/* ------------------------------------------------------------------ */
+/* 基础工具                                                             */
+/* ------------------------------------------------------------------ */
+
+function toSkillError(error, sdk) {
+  if (error instanceof InputError) return new sdk.SkillError(error.code, error.message);
+  return error;
+}
+
+function isAbort(error, sdk) {
+  return error instanceof sdk.AbortError || error?.name === 'AbortError';
+}
+
+/** 日志中只出现不可逆短哈希，绝不打印昵称或完整主页 URL。 */
+function hashRef(value) {
+  try {
+    return createHash('sha256').update(String(value ?? '')).digest('hex').slice(0, 10);
+  } catch {
+    return 'unknown';
+  }
+}
+
+function scrubMessage(value) {
+  const text = typeof value === 'string' ? value : String(value?.message ?? value ?? '');
+  return text.replace(/https?:\/\/[^\s"'<>]+/gi, '[url]').slice(0, 400);
+}
+
+function log(ctx, level, message) {
+  try {
+    ctx.log(level, message);
+  } catch {
+    // 日志失败不影响主流程。
+  }
+}
+
+function progress(ctx, percent, note) {
+  try {
+    ctx.progress(percent, note);
+  } catch {
+    // 进度上报失败不影响主流程。
+  }
+}
+
+function timeoutFor(deadline, cap = NAV_TIMEOUT_MAX) {
+  return Math.max(1000, Math.min(deadline - Date.now(), cap));
+}
+
+async function sleepAbortable(ctx, ms) {
+  if (!Number.isFinite(ms) || ms <= 0) return;
+  await ctx.sdk.abortable(ctx.sdk.sleep(ms), ctx.signal);
+}
+
+function jitter(base, ratio = 0.4) {
+  const delta = Math.floor(base * ratio * Math.random());
+  return base + delta;
+}
+
+async function navigate(page, url, ctx, deadline, label = 'page') {
+  try {
+    await ctx.sdk.abortable(
+      page.goto(url, { waitUntil: 'domcontentloaded', timeout: timeoutFor(deadline) }),
+      ctx.signal,
+    );
+  } catch (error) {
+    if (isAbort(error, ctx.sdk)) throw error;
+    throw new ctx.sdk.SkillError(
+      'page_load_timeout',
+      `failed to open ${label}: ${scrubMessage(error)}`,
+    );
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 页面内执行的抽取函数（必须自包含）                                   */
+/* ------------------------------------------------------------------ */
+
+/** 关注/好友列表页的主页锚点候选；最终过滤在 Node 侧 filterProfileLinks。 */
+function extractListCandidates() {
+  const clean = (value) => String(value || '').replace(/\s+/g, ' ').trim();
+
+  const looksLikeProfileHref = (href) => {
+    if (!href) return false;
+    if (/^\/profile\.php\?id=\d+/.test(href)) return !/[?&]sk=/.test(href);
+    if (!/^\/[A-Za-z0-9._-]{2,120}\/?$/.test(href)) return false;
+    return !/^\/(?:groups|pages|photo|reel|reels|watch|story|stories|share|marketplace|hashtag|events|home|comet|me|friends|followers|following|search|notifications|messages|bookmarks|saved|settings|help|live|gaming|fundraisers|memories|photos|albums|about|reviews|services|shop|ads|business|developer|notes|places|weather|offers|jobs|public|watchparty|music|podcast|meta|terms|cookie|legal|payments|feed|email|pokes|lists|media|community)\/?$/i.test(href);
+  };
+
+  const scope = document.querySelector('div[role="main"]') || document.body;
+  const out = [];
+  const seen = new Set();
+
+  for (const anchor of scope.querySelectorAll('a[href]')) {
+    if (anchor.closest('nav, [role="navigation"], [role="banner"], [role="contentinfo"], [role="complementary"]')) {
+      continue;
+    }
+    const href = anchor.getAttribute('href');
+    if (!looksLikeProfileHref(href) || seen.has(href)) continue;
+    seen.add(href);
+
+    const text = clean(anchor.innerText || anchor.textContent)
+      || clean(anchor.getAttribute('aria-label'))
+      || clean(anchor.querySelector('img')?.getAttribute('alt'));
+
+    out.push({ href, text: text.slice(0, 120) });
+    if (out.length >= 1500) break;
+  }
+
+  return out;
+}
+
+/** 主页头部：姓名、简介/类别文本行、锚点候选。 */
+function extractProfileHeader() {
+  const clean = (value) => String(value || '')
+    .replace(/​/g, '')
+    .replace(/[ \t]+/g, ' ')
+    .trim();
+  const uiLabels = /^(like|comment|share|reply|see more|view more|follow|following|message|more|add friend|friends|about|photos|videos|reels|check in|点赞|评论|分享|回复|查看更多|关注|发消息|更多|加好友|好友|关于|照片|视频)$/i;
+
+  const main = document.querySelector('div[role="main"]') || document.body;
+  const name = clean(document.querySelector('h1')?.innerText || document.querySelector('h1')?.textContent) || null;
+
+  const lines = [];
+  const seen = new Set();
+  for (const node of main.querySelectorAll('div[dir="auto"], span[dir="auto"]')) {
+    if (node.closest('nav, [role="navigation"], [role="banner"]')) continue;
+    const value = clean(node.innerText);
+    if (!value || value.length < 2 || value.length > 300 || uiLabels.test(value)) continue;
+    if (value === name || seen.has(value)) continue;
+    seen.add(value);
+    lines.push(value);
+    if (lines.length >= 12) break;
+  }
+
+  const links = [];
+  for (const anchor of main.querySelectorAll('a[href]')) {
+    const href = anchor.getAttribute('href');
+    if (!href) continue;
+    links.push({
+      href,
+      text: clean(anchor.innerText || anchor.textContent).slice(0, 160),
+      label: clean(anchor.getAttribute('aria-label')).slice(0, 160),
+    });
+    if (links.length >= 200) break;
+  }
+
+  return { name, headline: lines.slice(0, 4).join(' · '), links };
+}
+
+/** 主页时间线帖子：正文、时间、锚点候选。 */
+function extractProfilePosts({ limit }) {
+  const clean = (value) => String(value || '')
+    .replace(/​/g, '')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  const uiLabels = /^(like|comment|share|reply|see more|view more|follow|following|message|more|点赞|评论|分享|回复|查看更多|关注|发消息|更多)$/i;
+
+  const topLevel = [];
+  for (const article of document.querySelectorAll('div[role="article"], [role="article"]')) {
+    const parent = article.parentElement;
+    if (parent && parent.closest('[role="article"]')) continue;
+    topLevel.push(article);
+  }
+
+  const posts = [];
+  for (const article of topLevel) {
+    if (posts.length >= limit) break;
+
+    const message = article.querySelector(
+      'div[data-ad-preview="message"], div[data-testid="post_message"]',
+    );
+    let text = clean(message?.innerText);
+    if (text) text = text.replace(/\s*(?:see more|查看更多|voir plus)$/i, '').trim() || null;
+    if (!text) {
+      let best = null;
+      for (const element of article.querySelectorAll('div[dir="auto"]')) {
+        if (element.closest('[role="article"]') !== article) continue;
+        const value = clean(element.innerText);
+        if (!value || value.length < 2 || uiLabels.test(value)) continue;
+        if (!best || value.length > best.length) best = value;
+      }
+      text = best;
+    }
+
+    const hrefs = [];
+    for (const anchor of article.querySelectorAll('a[href]')) {
+      const href = anchor.getAttribute('href');
+      if (!href) continue;
+      hrefs.push(href);
+      if (hrefs.length >= 40) break;
+    }
+
+    let postedAt = null;
+    const time = article.querySelector('time');
+    if (time) postedAt = clean(time.getAttribute('datetime')) || clean(time.innerText) || null;
+    if (!postedAt) {
+      for (const anchor of article.querySelectorAll('a[href][aria-label]')) {
+        const href = anchor.getAttribute('href') || '';
+        if (!/(?:\/posts\/|\/permalink\/|story\.php|permalink\.php)/.test(href)) continue;
+        const label = clean(anchor.getAttribute('aria-label'));
+        if (label) {
+          postedAt = label;
+          break;
+        }
+      }
+    }
+
+    if (!text && hrefs.length === 0) continue;
+    posts.push({ hrefs, text: text ?? null, postedAt });
+  }
+
+  return posts;
+}
+
+/** 群组 / 主页信息流：作者主页链接 + 帖子正文 + 时间。 */
+function extractFeedPosts({ limit }) {
+  const clean = (value) => String(value || '')
+    .replace(/​/g, '')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  const uiLabels = /^(like|comment|share|reply|see more|view more|follow|following|message|more|join|joined|点赞|评论|分享|回复|查看更多|关注|发消息|更多|加入)$/i;
+
+  const topLevel = [];
+  for (const article of document.querySelectorAll('div[role="article"], [role="article"]')) {
+    const parent = article.parentElement;
+    if (parent && parent.closest('[role="article"]')) continue;
+    topLevel.push(article);
+  }
+
+  const posts = [];
+  for (const article of topLevel) {
+    if (posts.length >= limit) break;
+
+    const message = article.querySelector(
+      'div[data-ad-preview="message"], div[data-testid="post_message"]',
+    );
+    let text = clean(message?.innerText);
+    if (!text) {
+      let best = null;
+      for (const element of article.querySelectorAll('div[dir="auto"]')) {
+        if (element.closest('[role="article"]') !== article) continue;
+        const value = clean(element.innerText);
+        if (!value || value.length < 2 || uiLabels.test(value)) continue;
+        if (!best || value.length > best.length) best = value;
+      }
+      text = best;
+    }
+
+    const hrefs = [];
+    let authorHref = null;
+    let authorName = null;
+    for (const anchor of article.querySelectorAll('a[href]')) {
+      const href = anchor.getAttribute('href');
+      if (!href) continue;
+      hrefs.push(href);
+      if (authorHref) continue;
+      const isProfile = /^\/profile\.php\?id=\d+/.test(href)
+        || (/^\/[A-Za-z0-9._-]{2,120}\/?$/.test(href) && !/^\/(?:groups|pages|photo|reel|watch|story|marketplace|hashtag|events|share|login|help|settings|notifications|messages|friends|followers|following|search|watch|videos|photos)\/?$/i.test(href));
+      const label = clean(anchor.innerText || anchor.textContent);
+      if (isProfile && label && label.length <= 100 && !uiLabels.test(label)) {
+        authorHref = href;
+        authorName = label;
+      }
+      if (hrefs.length >= 60) break;
+    }
+
+    let postedAt = null;
+    const time = article.querySelector('time');
+    if (time) postedAt = clean(time.getAttribute('datetime')) || clean(time.innerText) || null;
+
+    if (!text && !authorHref) continue;
+    posts.push({ text: text || null, hrefs, authorHref, authorName, postedAt });
+  }
+
+  return posts;
+}
+
+/** 点开 "View more comments" / "查看更多评论"，只点展开，不点赞/回复/分享。 */
+function expandMoreComments() {
+  const pattern = /^(?:view more comments|view previous comments|view \d+ more comments|see more comments|查看更多评论|查看以前的评论|查看更多|ver más comentarios|afficher plus de commentaires|показать больше комментариев)$/i;
+  const candidates = document.querySelectorAll(
+    'div[role="button"], button, span[role="button"], div[tabindex]',
+  );
+
+  for (const element of candidates) {
+    const label = String(element.innerText || element.textContent || '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!pattern.test(label)) continue;
+    const lower = label.toLowerCase();
+    if (lower.includes('reply') || lower.includes('回复')) continue;
+    try {
+      element.click();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+/** 帖子详情页一级评论：作者锚点候选、aria-label、正文、时间。 */
+function extractCommentThread() {
+  const clean = (value) => String(value || '')
+    .replace(/​/g, '')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  const uiLabels = /^(like|reply|share|comment|see more|view more|follow|following|message|more|edited|点赞|回复|分享|评论|查看更多|关注|发消息|更多|已编辑)$/i;
+
+  const articles = Array.from(document.querySelectorAll('div[role="article"], [role="article"]'));
+  const topLevel = articles.filter((article) => {
+    const parent = article.parentElement;
+    return !parent || !parent.closest('[role="article"]');
+  });
+  const post = topLevel[0] ?? null;
+  if (!post) return { comments: [], visibleCount: null };
+
+  const readComment = (element) => {
+    const ariaLabel = clean(element.getAttribute('aria-label')) || null;
+
+    const anchors = [];
+    for (const anchor of element.querySelectorAll('a[href]')) {
+      const nearest = anchor.parentElement?.closest('[role="article"]');
+      if (nearest !== element) continue;
+      const href = anchor.getAttribute('href');
+      if (!href) continue;
+      anchors.push({
+        href,
+        text: clean(anchor.innerText || anchor.textContent).slice(0, 120),
+      });
+      if (anchors.length >= 10) break;
+    }
+
+    let comment = null;
+    for (const node of element.querySelectorAll('div[dir="auto"], div[data-ad-preview="message"]')) {
+      const nearest = node.parentElement?.closest('[role="article"]');
+      if (nearest !== element) continue;
+      if (node.closest('a')) continue;
+      const value = clean(node.innerText);
+      if (!value || uiLabels.test(value)) continue;
+      if (!comment || value.length > comment.length) comment = value;
+    }
+
+    let postedAt = null;
+    const time = element.querySelector('time');
+    if (time) postedAt = clean(time.getAttribute('datetime')) || clean(time.innerText) || null;
+
+    if (!ariaLabel && !comment && anchors.length === 0) return null;
+    return { ariaLabel, anchors, comment, postedAt };
+  };
+
+  const comments = [];
+  for (const element of post.querySelectorAll('[role="article"]')) {
+    const owner = element.parentElement?.closest('[role="article"]');
+    if (owner !== post) continue;
+    const parsed = readComment(element);
+    if (parsed) comments.push(parsed);
+    if (comments.length >= 100) break;
+  }
+
+  return { comments, visibleCount: comments.length };
+}
+
+/* ------------------------------------------------------------------ */
+/* 会话状态 / 登录墙                                                    */
+/* ------------------------------------------------------------------ */
+
+async function readSessionState(page, ctx) {
+  return ctx.sdk.abortable(
+    page.evaluate(() => {
+      const body = (document.body?.innerText || '').toLowerCase();
+      return {
+        hasFeed: Boolean(document.querySelector('div[role="feed"], div[role="main"]')),
+        checkpoint: Boolean(document.querySelector(
+          'form[action*="checkpoint"], input[name="approvals_code"], #checkpoint, [data-testid="checkpoint"]',
+        )),
+        loginForm: Boolean(document.querySelector(
+          'input[name="email"][type="text"], input[name="pass"]',
+        )),
+        loginText: /log in to facebook|you must log in|登录 facebook|登录以继续|iniciar sesión|войти в facebook|connectez-vous à facebook/.test(body),
+        unavailable: /this content isn't available|content not available|该内容暂时无法显示|内容暂时无法显示|you don't have permission|无权查看/.test(body),
+        blocked: /temporarily blocked|we limit how often|unusual activity|account has been (?:locked|disabled|suspended)|temporarily restricted|操作过于频繁|账号已被限制|账号已被锁定|确认你是真人|安全检查/.test(body),
+        emptyList: /not following anyone|aren't following anyone|no friends to show|no one to show|还没有关注|未关注任何人|还没有好友|暂无好友/.test(body),
+      };
+    }),
+    ctx.signal,
+  );
+}
+
+async function assertSession(page, ctx, accountRef, headless, label) {
+  let pathname = '';
+  try {
+    pathname = new URL(page.url()).pathname;
+  } catch {
+    pathname = '';
+  }
+
+  if (/^\/(?:login|checkpoint|recover|two_step_verification)(?:[/?#]|$)/i.test(pathname)) {
+    throw new ctx.sdk.SkillError(
+      'need_human',
+      `account ${accountRef} is not logged in while opening ${label}; `
+        + 'sign in once in the persistent profile and rerun',
+    );
+  }
+
+  const state = await readSessionState(page, ctx);
+  if (state.checkpoint || (state.loginForm && !state.hasFeed) || (state.loginText && !state.hasFeed)) {
+    throw new ctx.sdk.SkillError(
+      'need_human',
+      `Facebook requires login or human verification for account ${accountRef} while opening ${label}; `
+        + `complete it in the persistent profile${headless ? ' (headless=false is recommended)' : ''}`,
+    );
+  }
+  if (state.blocked) {
+    throw new ctx.sdk.SkillError(
+      'need_human',
+      `Facebook returned a risk-control/rate-limit notice for account ${accountRef} while opening ${label}; `
+        + 'stop the run, wait at least 24 hours, and complete any challenge manually in the persistent profile',
+    );
+  }
+  return state;
+}
+
+/* ------------------------------------------------------------------ */
+/* 滚动采集                                                             */
+/* ------------------------------------------------------------------ */
+
+async function scrollCollect(page, ctx, deadline, { extract, args, merge, done, scrollWaitMs }) {
+  let idle = 0;
+  let rounds = 0;
+
+  while (rounds < MAX_SCROLL_ROUNDS && idle < IDLE_ROUNDS) {
+    if (ctx.signal?.aborted) throw new ctx.sdk.AbortError();
+    if (Date.now() >= deadline) return { deadlineReached: true, stoppedBy: 'deadline' };
+
+    let data;
+    try {
+      data = await ctx.sdk.abortable(page.evaluate(extract, args), ctx.signal);
+    } catch (error) {
+      if (isAbort(error, ctx.sdk)) throw error;
+      throw new ctx.sdk.SkillError('page_load_timeout', `failed to read page: ${scrubMessage(error)}`);
+    }
+
+    const added = merge(data);
+    if (done()) return { deadlineReached: Date.now() >= deadline, stoppedBy: 'done' };
+
+    const heightBefore = await ctx.sdk.abortable(
+      page.evaluate(() => document.body?.scrollHeight || 0),
+      ctx.signal,
+    );
+    if (Date.now() >= deadline) return { deadlineReached: true, stoppedBy: 'deadline' };
+
+    await ctx.sdk.abortable(
+      page.evaluate(() => {
+        window.scrollBy(0, Math.max(window.innerHeight * 1.5, 1200));
+      }),
+      ctx.signal,
+    );
+    await sleepAbortable(ctx, scrollWaitMs);
+    const heightAfter = await ctx.sdk.abortable(
+      page.evaluate(() => document.body?.scrollHeight || 0),
+      ctx.signal,
+    );
+
+    if (added > 0) idle = 0;
+    else if (heightAfter === heightBefore) idle += 1;
+
+    rounds += 1;
+  }
+
+  const deadlineReached = Date.now() >= deadline;
+  return {
+    deadlineReached,
+    stoppedBy: deadlineReached ? 'deadline' : (idle >= IDLE_ROUNDS ? 'idle' : 'max_rounds'),
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* 名单采集                                                             */
+/* ------------------------------------------------------------------ */
+
+async function resolveSelfProfile(page, ctx, deadline, { accountRef, headless }) {
+  try {
+    await navigate(page, 'https://www.facebook.com/me', ctx, deadline, 'self profile');
+    await assertSession(page, ctx, accountRef, headless, 'self profile');
+    const profile = parseProfileLink(page.url());
+    if (profile) return profile.profileUrl;
+  } catch (error) {
+    if (isAbort(error, ctx.sdk)) throw error;
+    if (error instanceof ctx.sdk.SkillError && error.code === 'need_human') throw error;
+    log(ctx, 'warn', `could not resolve current account: ${scrubMessage(error)}`);
+  }
+  return null;
+}
+
+async function collectList(page, ctx, deadline, options) {
+  const { kind, accountRef, headless, maxPeople, selfProfileUrl, scrollWaitMs, minDelayMs, maxDelayMs } = options;
+  const users = [];
+  const seen = new Set();
+
+  const mergeCandidates = (candidates) => {
+    const filtered = filterProfileLinks(candidates, undefined, {
+      excludeProfileUrls: selfProfileUrl ? [selfProfileUrl] : [],
+    });
+    let added = 0;
+    for (const user of filtered) {
+      if (seen.has(user.profileUrl)) continue;
+      seen.add(user.profileUrl);
+      users.push({ name: user.name, profileUrl: user.profileUrl, userId: user.userId, source: kind });
+      added += 1;
+      if (users.length >= maxPeople) break;
+    }
+    return added;
+  };
+
+  const attempt = async (url, label) => {
+    await navigate(page, url, ctx, deadline, label);
+    const state = await assertSession(page, ctx, accountRef, headless, label);
+    if (state.unavailable) return { state, deadlineReached: false };
+    const outcome = await scrollCollect(page, ctx, deadline, {
+      extract: extractListCandidates,
+      args: undefined,
+      merge: mergeCandidates,
+      done: () => users.length >= maxPeople,
+      scrollWaitMs: jitter(Math.round((minDelayMs + maxDelayMs) / 2)),
+    });
+    if (outcome.deadlineReached) log(ctx, 'warn', `scroll stopped by deadline while reading ${label}`);
+    return { state, deadlineReached: outcome.deadlineReached, stoppedBy: outcome.stoppedBy };
+  };
+
+  let result = await attempt(defaultListUrl(kind), `${kind} list`);
+  log(ctx, 'info', `opened ${kind} list, ${users.length} profile link(s) so far`);
+
+  if (users.length === 0 && Date.now() < deadline && selfProfileUrl) {
+    const fallback = buildListUrl(selfProfileUrl, kind);
+    if (fallback) {
+      progress(ctx, 12, `trying profile ${kind} tab`);
+      try {
+        result = await attempt(fallback, `profile ${kind} tab`);
+      } catch (error) {
+        if (isAbort(error, ctx.sdk)) throw error;
+        if (error instanceof ctx.sdk.SkillError && error.code === 'need_human') throw error;
+        log(ctx, 'warn', `profile ${kind} tab fallback failed: ${scrubMessage(error)}`);
+      }
+    }
+  }
+
+  return { users, state: result?.state ?? null, deadlineReached: result?.deadlineReached ?? false };
+}
+
+/* ------------------------------------------------------------------ */
+/* 帖子 → 车型                                                          */
+/* ------------------------------------------------------------------ */
+
+function pickPermalink(hrefs) {
+  const list = Array.isArray(hrefs) ? hrefs : [];
+  const isPhotoHref = (href) => /\/photo(?:\.php)?(?:\/|\?|$)|\/[^/]+\/photos\//i.test(href);
+  for (const href of list) {
+    if (isPhotoHref(href)) continue;
+    const permalink = parsePostPermalink(href);
+    if (permalink) return permalink;
+  }
+  for (const href of list) {
+    const permalink = parsePostPermalink(href);
+    if (permalink) return permalink;
+  }
+  return null;
+}
+
+/**
+ * 用本地术语表把一条帖子变成车辆关联。
+ * 返回 { kind, vehicles, analysis }；kind=ignore 时 vehicles 为空。
+ */
+function vehiclesFromPost(post, terms) {
+  const text = post?.text;
+  const analysis = classifyPostText(text, terms);
+  if (analysis.kind === 'ignore') return { kind: 'ignore', analysis, vehicles: [] };
+
+  const relationType = analysis.kind === 'sell'
+    ? 'sell'
+    : analysis.kind === 'procure_intent'
+      ? 'procure_intent'
+      : 'buy_intent';
+  const vehicles = extractVehiclesFromText(text, {
+    terms,
+    relationType,
+    sourcePostUrl: post.url ?? null,
+    targetPostUrl: null,
+    postedAt: post.postedAt ?? null,
+  });
+  return { kind: analysis.kind, analysis, vehicles };
+}
+
+/* ------------------------------------------------------------------ */
+/* 单人主页分析                                                         */
+/* ------------------------------------------------------------------ */
+
+function pickPageUrl(links, profileUrl) {
+  for (const link of Array.isArray(links) ? links : []) {
+    const parsed = parseProfileLink(link?.href);
+    if (!parsed || parsed.profileUrl === profileUrl) continue;
+    const context = `${link.text || ''} ${link.label || ''}`.toLowerCase();
+    if (/page|主页|公共主页/.test(context)) return parsed.profileUrl;
+  }
+  return null;
+}
+
+/**
+ * 打开帖子永久链接，读取一级评论里的询价客户。
+ * 只在 includeComments=true 且帖子被判定为 sell 时调用。
+ */
+async function collectCommenters(page, ctx, deadline, { postUrl, postVehicles, terms, maxCommentsPerPost, commentPauseMs }) {
+  const result = { customers: [], skipped: [], ignored: 0, commentCount: 0 };
+  await navigate(page, postUrl, ctx, deadline, 'post permalink');
+
+  try {
+    await ctx.sdk.abortable(
+      page.waitForSelector('div[role="article"], [role="article"]', {
+        state: 'attached',
+        timeout: timeoutFor(deadline, WAIT_FIRST_ARTICLE_MS),
+      }),
+      ctx.signal,
+    );
+  } catch (error) {
+    if (isAbort(error, ctx.sdk)) throw error;
+    log(ctx, 'warn', 'post permalink showed no article; comments may be unavailable');
+  }
+
+  for (let round = 0; round < MAX_COMMENT_SCROLL; round += 1) {
+    if (Date.now() >= deadline) break;
+    let clicked = false;
+    try {
+      clicked = await ctx.sdk.abortable(page.evaluate(expandMoreComments), ctx.signal);
+    } catch (error) {
+      if (isAbort(error, ctx.sdk)) throw error;
+      break;
+    }
+    if (!clicked) break;
+    await sleepAbortable(ctx, COMMENT_EXPAND_WAIT_MS + Math.floor(Math.random() * 900));
+  }
+
+  let thread;
+  try {
+    thread = await ctx.sdk.abortable(page.evaluate(extractCommentThread), ctx.signal);
+  } catch (error) {
+    if (isAbort(error, ctx.sdk)) throw error;
+    result.skipped.push({ stage: 'comments', target: postUrl, reason: 'comments_unavailable' });
+    return result;
+  }
+
+  const comments = Array.isArray(thread?.comments) ? thread.comments : [];
+  result.commentCount = comments.length;
+  if (comments.length === 0) return result;
+
+  const seen = new Set();
+  for (const comment of comments) {
+    if (result.customers.length >= maxCommentsPerPost) break;
+
+    const text = cleanInline(comment?.comment);
+    if (!text) {
+      result.ignored += 1;
+      continue;
+    }
+    const verdict = classifyInquiryText(text, terms);
+    if (!verdict.valid) {
+      result.ignored += 1;
+      continue;
+    }
+
+    const candidates = filterProfileLinks(
+      (Array.isArray(comment?.anchors) ? comment.anchors : []).map((anchor) => ({
+        href: anchor.href,
+        text: anchor.text,
+      })),
+    );
+    const profile = candidates[0];
+    if (!profile) {
+      result.ignored += 1;
+      continue;
+    }
+    if (seen.has(profile.profileUrl)) continue;
+    seen.add(profile.profileUrl);
+
+    const name = cleanInline(parseCommentAuthorName(comment?.ariaLabel)) || profile.name || null;
+    const wanted = postVehicles[0] ?? null;
+    const vehicles = [{
+      relationType: 'buy_intent',
+      vehicleStatus: 'unknown',
+      brand: wanted?.brand ?? null,
+      brandNormalized: wanted?.brandNormalized ?? null,
+      model: wanted?.model ?? null,
+      modelNormalized: wanted?.modelNormalized ?? null,
+      year: null,
+      price: null,
+      currency: null,
+      priceUsd: null,
+      mileageKm: null,
+      condition: 'unknown',
+      quantity: 1,
+      sourcePostUrl: sanitizeFacebookUrl(postUrl),
+      targetPostUrl: sanitizeFacebookUrl(postUrl),
+      postedAt: comment?.postedAt ?? null,
+      confidence: Math.min(0.9, 0.6 + Math.min(0.3, verdict.matchedTerms.length * 0.05)),
+      evidence: `[hit: ${verdict.matchedTerms.join(', ')}] ${text.slice(0, 300)}`,
+    }];
+
+    // 评论作者只凭「命中购买术语」入客户表：类型 buyer，b2c，证据为客户原句。
+    const scored = scoreCustomer({ customerType: 'buyer', vehicles, recentPosts: 1 });
+    const uid = cleanInline(comment?.userId) || profile.userId || profile.profileUrl;
+    result.customers.push({
+      uid,
+      name,
+      profileUrl: profile.profileUrl,
+      pageUrl: null,
+      customerType: 'buyer',
+      segment: 'b2c',
+      countryCode: null,
+      countryName: null,
+      region: null,
+      city: null,
+      countrySource: 'unknown',
+      countryConfidence: 0,
+      confidence: vehicles[0].confidence,
+      score: scored.score,
+      grade: scored.grade,
+      source: 'comment',
+      headline: '',
+      posts: [{ text, url: postUrl, postedAt: comment?.postedAt ?? null }],
+      vehicles,
+      contact: null,
+      language: null,
+      socialAccounts: [{
+        platform: 'facebook',
+        uid,
+        url: profile.profileUrl,
+        role: 'profile',
+        isPrimary: true,
+        source: 'auto',
+      }],
+      evidence: [{
+        type: 'comment',
+        text: text.slice(0, 200),
+        url: sanitizeFacebookUrl(postUrl),
+        postedAt: comment?.postedAt ?? null,
+      }],
+      recentPosts: 1,
+      lastPostAt: comment?.postedAt ?? null,
+    });
+  }
+
+  if (result.customers.length > 0 && commentPauseMs > 0 && Date.now() < deadline) {
+    await sleepAbortable(ctx, jitter(commentPauseMs));
+  }
+  return result;
+}
+
+async function analyzeProfile(page, ctx, deadline, person, options) {
+  const {
+    accountRef, headless, xDays, now, label, terms, includeComments,
+    maxPostsPerDealer, maxCommentsPerPost, postPauseMs, commentPauseMs,
+  } = options;
+  const skipped = [];
+  let ignored = 0;
+  let scannedPosts = 0;
+
+  await navigate(page, person.profileUrl, ctx, deadline, label);
+  const state = await assertSession(page, ctx, accountRef, headless, label);
+  if (state.unavailable) {
+    skipped.push({ stage: 'profile', target: person.profileUrl, reason: 'profile_unavailable' });
+    return { customer: null, skipped, ignored };
+  }
+
+  try {
+    await ctx.sdk.abortable(
+      page.waitForSelector('div[role="article"], [role="article"], h1', {
+        state: 'attached',
+        timeout: timeoutFor(deadline, WAIT_FIRST_ARTICLE_MS),
+      }),
+      ctx.signal,
+    );
+  } catch (error) {
+    if (isAbort(error, ctx.sdk)) throw error;
+    log(ctx, 'warn', `no profile header appeared on ${label}`);
+  }
+
+  let header;
+  try {
+    header = await ctx.sdk.abortable(page.evaluate(extractProfileHeader), ctx.signal);
+  } catch (error) {
+    if (isAbort(error, ctx.sdk)) throw error;
+    header = { name: null, headline: '', links: [] };
+  }
+
+  const rawPosts = [];
+  const seenPosts = new Set();
+  const mergePosts = (incoming) => {
+    let added = 0;
+    for (const raw of Array.isArray(incoming) ? incoming : []) {
+      const url = pickPermalink(raw?.hrefs);
+      const text = cleanInline(raw?.text);
+      const postedAt = typeof raw?.postedAt === 'string' ? raw.postedAt : null;
+      if (!url && !text) continue;
+      const key = url ?? `text:${text}|${postedAt ?? ''}`;
+      if (seenPosts.has(key)) continue;
+      seenPosts.add(key);
+      rawPosts.push({ url, text: text || null, postedAt });
+      added += 1;
+      if (rawPosts.length >= MAX_RAW_POSTS_PER_PROFILE) break;
+    }
+    return added;
+  };
+
+  let outcome;
+  try {
+    outcome = await scrollCollect(page, ctx, deadline, {
+      extract: extractProfilePosts,
+      args: { limit: MAX_RAW_POSTS_PER_PROFILE },
+      merge: mergePosts,
+      done: () => rawPosts.length >= MAX_RAW_POSTS_PER_PROFILE,
+      scrollWaitMs: jitter(postPauseMs),
+    });
+  } catch (error) {
+    if (isAbort(error, ctx.sdk)) throw error;
+    if (error instanceof ctx.sdk.SkillError && error.code === 'need_human') throw error;
+    skipped.push({ stage: 'profile', target: person.profileUrl, reason: 'feed_read_failed' });
+    return { customer: null, skipped, ignored };
+  }
+  if (outcome.deadlineReached) {
+    skipped.push({ stage: 'profile', target: person.profileUrl, reason: 'deadline_reached' });
+  }
+
+  // 只保留窗口内、时间可解析的帖子；时间缺失的不当作「最近」。
+  const posts = [];
+  for (const raw of rawPosts) {
+    const date = parseFacebookTime(raw.postedAt, now);
+    if (!date || !isWithinWindow(date, xDays, now)) continue;
+    posts.push({ url: raw.url ?? null, text: raw.text ?? '', postedAt: date.toISOString() });
+    if (posts.length >= maxPostsPerDealer) break;
+  }
+
+  const vehicles = [];
+  const salePosts = [];
+  for (const post of posts) {
+    if (Date.now() >= deadline) break;
+    if (!post.text) {
+      ignored += 1;
+      continue;
+    }
+    const parsed = vehiclesFromPost(post, terms);
+    if (parsed.kind === 'ignore') {
+      ignored += 1;
+      continue;
+    }
+    scannedPosts += 1;
+    vehicles.push(...parsed.vehicles);
+    if (parsed.kind === 'sell' && post.url && includeComments && parsed.vehicles.length > 0) {
+      salePosts.push({ post, vehicles: parsed.vehicles });
+    }
+  }
+
+  let customerType = '';
+  let confidence = 0;
+  let language = null;
+  let segment = null;
+  if (vehicles.length > 0 || header?.headline) {
+    const classified = classifyCustomerByTerms({
+      headline: header?.headline ?? '',
+      texts: posts.map((post) => post.text).filter(Boolean),
+      vehicles,
+      terms,
+    });
+    customerType = classified.customerType;
+    confidence = classified.confidence;
+    language = classified.language;
+    segment = classified.segment;
+  }
+
+  if (!customerType) {
+    // 术语表判不了：直接忽略，不输出 customer，也不进 skipped。
+    return { customer: null, skipped, ignored: ignored + 1, commenters: [], salePosts };
+  }
+
+  const profileUrl = person.profileUrl;
+  const country = inferCountry({
+    profileUrl,
+    pageUrl: pickPageUrl(header?.links, profileUrl),
+    bioText: header?.headline ?? '',
+    postsText: posts.map((post) => post.text).filter(Boolean),
+  });
+  if (!matchesCountryFilters(country, options.filters)) {
+    skipped.push({ stage: 'profile', target: profileUrl, reason: 'country_unmatched' });
+    return { customer: null, skipped, ignored, commenters: [], salePosts };
+  }
+
+  const contact = extractContact([
+    header?.headline ?? '',
+    ...posts.map((post) => post.text),
+  ]);
+  const scored = scoreCustomer({ customerType, vehicles, recentPosts: posts.length, contact });
+
+  const evidence = [];
+  if (header?.headline) {
+    evidence.push({
+      type: 'bio',
+      text: header.headline.slice(0, 200),
+      url: sanitizeFacebookUrl(profileUrl),
+      postedAt: null,
+    });
+  }
+  for (const post of posts) {
+    if (evidence.length >= 5) break;
+    if (!post.text) continue;
+    evidence.push({
+      type: 'post',
+      text: post.text.slice(0, 200),
+      url: sanitizeFacebookUrl(post.url),
+      postedAt: post.postedAt,
+    });
+  }
+
+  const lastPostAt = posts.reduce((latest, post) => (
+    !latest || post.postedAt > latest ? post.postedAt : latest
+  ), null);
+
+  const customer = {
+    uid: person.userId || profileUrl,
+    name: cleanInline(header?.name) || person.name || null,
+    profileUrl,
+    pageUrl: pickPageUrl(header?.links, profileUrl),
+    customerType,
+    segment,
+    countryCode: country.countryCode,
+    countryName: country.countryName,
+    region: country.region,
+    city: country.city,
+    countrySource: country.countrySource,
+    countryConfidence: country.countryConfidence,
+    language: language ?? detectLanguage(posts.map((post) => post.text).join(' '))?.language ?? null,
+    confidence,
+    score: scored.score,
+    grade: scored.grade,
+    source: person.source,
+    socialAccounts: [{
+      platform: 'facebook',
+      uid: person.userId || profileUrl,
+      url: profileUrl,
+      role: 'profile',
+      isPrimary: true,
+      source: 'auto',
+    }],
+    contact,
+    notes: '',
+    tags: [],
+    evidence,
+    recentPosts: posts.length,
+    lastPostAt,
+    vehicles,
+  };
+
+  return {
+    customer,
+    skipped,
+    ignored,
+    scannedPosts,
+    commenters: salePosts,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* 群组 / 自有主页信息流                                                */
+/* ------------------------------------------------------------------ */
+
+function customersFromFeedPosts(posts, { source, groupText, terms, filters }) {
+  const byAuthor = new Map();
+  for (const post of posts) {
+    const profile = post.authorHref ? parseProfileLink(post.authorHref) : null;
+    if (!profile) continue;
+    const key = profile.profileUrl;
+    if (!byAuthor.has(key)) {
+      byAuthor.set(key, {
+        uid: profile.userId || profile.profileUrl,
+        name: post.authorName ?? null,
+        profileUrl: profile.profileUrl,
+        pageUrl: null,
+        source,
+        headline: '',
+        posts: [],
+        vehicles: [],
+        contact: null,
+        language: null,
+      });
+    }
+    const entry = byAuthor.get(key);
+    if (post.text) entry.posts.push({ text: post.text, url: post.url ?? null, postedAt: post.postedAt ?? null });
+    const parsed = vehiclesFromPost({ text: post.text, url: post.url, postedAt: post.postedAt }, terms);
+    entry.vehicles.push(...parsed.vehicles);
+  }
+
+  const customers = [];
+  for (const entry of byAuthor.values()) {
+    const classified = classifyCustomerByTerms({
+      headline: entry.headline,
+      texts: entry.posts.map((post) => post.text),
+      vehicles: entry.vehicles,
+      terms,
+    });
+    if (!classified.customerType) continue;
+    const country = inferCountry({
+      profileUrl: entry.profileUrl,
+      bioText: '',
+      postsText: entry.posts.map((post) => post.text),
+      groupText,
+    });
+    if (!matchesCountryFilters(country, filters)) continue;
+    const scored = scoreCustomer({
+      customerType: classified.customerType,
+      vehicles: entry.vehicles,
+      recentPosts: entry.posts.length,
+    });
+    customers.push({
+      ...entry,
+      customerType: classified.customerType,
+      segment: classified.segment,
+      confidence: classified.confidence,
+      language: classified.language,
+      countryCode: country.countryCode,
+      countryName: country.countryName,
+      region: country.region,
+      city: country.city,
+      countrySource: country.countrySource,
+      countryConfidence: country.countryConfidence,
+      score: scored.score,
+      grade: scored.grade,
+      socialAccounts: [{
+        platform: 'facebook',
+        uid: entry.uid,
+        url: entry.profileUrl,
+        role: 'profile',
+        isPrimary: true,
+        source: 'auto',
+      }],
+      evidence: entry.posts.slice(0, 5).map((post) => ({
+        type: 'post',
+        text: (post.text || '').slice(0, 200),
+        url: sanitizeFacebookUrl(post.url),
+        postedAt: post.postedAt,
+      })),
+      lastPostAt: entry.posts.reduce((latest, post) => (
+        !latest || (post.postedAt && post.postedAt > latest) ? post.postedAt : latest
+      ), null),
+    });
+  }
+  return customers;
+}
+
+/* ------------------------------------------------------------------ */
+/* 入口                                                                 */
+/* ------------------------------------------------------------------ */
+
+export async function execute({ params, ctx }) {
+  const { sdk, signal } = ctx;
+
+  let options;
+  try {
+    options = normalizeParams(params);
+  } catch (error) {
+    throw toSkillError(error, sdk);
+  }
+
+  const startedAt = Date.now();
+  const now = new Date();
+  const deadline = computeDeadline(startedAt, options.timeoutMs, ctx.timeoutMs);
+
+  let terms;
+  try {
+    terms = await loadTermSets(import.meta.url);
+  } catch (error) {
+    throw new sdk.SkillError('invalid_params', `failed to load local term lists: ${scrubMessage(error)}`);
+  }
+
+  const skipped = [];
+  let ignoredCount = 0;
+  const customers = [];
+  let scanned = 0;
+  let dealerSeen = 0;
+
+  let profileDir;
+  try {
+    profileDir = options.profileDir ?? sdk.ensureProfileDir(options.accountRef);
+  } catch (error) {
+    throw new sdk.SkillError(
+      'browser_launch_failed',
+      `failed to prepare profile dir for ${options.accountRef}: ${scrubMessage(error)}`,
+    );
+  }
+
+  let handle = null;
+  try {
+    progress(ctx, 3, 'launching browser');
+    const launchPromise = sdk.launchChrome({ profileDir, headless: options.headless }).then((late) => {
+      handle = late;
+      if (signal?.aborted) Promise.resolve(late.close?.()).catch(() => {});
+      return late;
+    });
+
+    try {
+      handle = await sdk.abortable(launchPromise, signal);
+    } catch (error) {
+      if (isAbort(error, sdk)) throw error;
+      throw new sdk.SkillError('browser_launch_failed', `failed to launch Chrome: ${scrubMessage(error)}`);
+    }
+
+    const page = handle.page
+      ?? handle.context?.pages?.()[0]
+      ?? await sdk.abortable(handle.context.newPage(), signal);
+
+    const selfProfileUrl = await resolveSelfProfile(page, ctx, deadline, {
+      accountRef: options.accountRef,
+      headless: options.headless,
+    });
+
+    /* -------------------- 1) 名单 -------------------- */
+
+    const people = [];
+    const seenProfiles = new Set();
+    const kinds = options.source === 'both' ? ['following', 'friends'] : [options.source];
+
+    for (const kind of kinds) {
+      if (Date.now() >= deadline) {
+        skipped.push({ stage: 'list', target: kind, reason: 'deadline_reached' });
+        break;
+      }
+      progress(ctx, 8, `opening ${kind} list`);
+      let collected;
+      try {
+        collected = await collectList(page, ctx, deadline, {
+          kind,
+          accountRef: options.accountRef,
+          headless: options.headless,
+          maxPeople: options.maxPeople - people.length,
+          selfProfileUrl,
+          scrollWaitMs: jitter(Math.round((options.minDelayMs + options.maxDelayMs) / 2)),
+          minDelayMs: options.minDelayMs,
+          maxDelayMs: options.maxDelayMs,
+        });
+      } catch (error) {
+        if (isAbort(error, sdk)) throw error;
+        if (error instanceof sdk.SkillError && error.code === 'need_human') throw error;
+        skipped.push({ stage: 'list', target: kind, reason: 'list_read_failed' });
+        log(ctx, 'warn', `${kind} list failed: ${scrubMessage(error)}`);
+        continue;
+      }
+      if (collected.users.length === 0 && collected.state?.unavailable) {
+        skipped.push({ stage: 'list', target: kind, reason: 'unavailable' });
+      }
+      for (const person of collected.users) {
+        if (seenProfiles.has(person.profileUrl)) continue;
+        seenProfiles.add(person.profileUrl);
+        people.push(person);
+        if (people.length >= options.maxPeople) break;
+      }
+      log(ctx, 'info', `${kind} list: ${people.length} profile(s) queued`);
+      if (people.length >= options.maxPeople) break;
+    }
+
+    // 自有公共主页：includeOwnPages 时从本人主页链接里找出 Page。
+    if (options.includeOwnPages && options.pageUrls.length === 0 && selfProfileUrl && Date.now() < deadline) {
+      try {
+        await navigate(page, selfProfileUrl, ctx, deadline, 'self profile');
+        const header = await sdk.abortable(page.evaluate(extractProfileHeader), signal);
+        const pageUrl = pickPageUrl(header?.links, selfProfileUrl);
+        if (pageUrl) options.pageUrls.push(pageUrl);
+      } catch (error) {
+        if (isAbort(error, sdk)) throw error;
+        if (error instanceof sdk.SkillError && error.code === 'need_human') throw error;
+        log(ctx, 'warn', `could not resolve own pages: ${scrubMessage(error)}`);
+      }
+    }
+
+    /* -------------------- 2) 逐人分析 -------------------- */
+
+    const profileStarts = [];
+    const filters = { regions: options.regions, countries: options.countries };
+    let deadlineReached = false;
+
+    for (const person of people) {
+      if (Date.now() >= deadline) {
+        deadlineReached = true;
+        skipped.push({ stage: 'profile', target: person.profileUrl, reason: 'deadline_reached' });
+        break;
+      }
+
+      // 同一账号每小时最多打开多少人；超出时先等，等到剩余预算不足就停。
+      const throttle = throttleDelayFor(profileStarts, Date.now(), options.maxProfilesPerHour);
+      if (throttle > 0) {
+        if (Date.now() + throttle >= deadline) {
+          deadlineReached = true;
+          skipped.push({ stage: 'profile', target: person.profileUrl, reason: 'hourly_limit' });
+          break;
+        }
+        progress(ctx, Math.min(95, 20 + Math.round((70 * scanned) / people.length)), 'hourly limit: waiting');
+        await sleepAbortable(ctx, throttle);
+      }
+
+      scanned += 1;
+      profileStarts.push(Date.now());
+      const label = `profile #${scanned} (${hashRef(person.profileUrl)})`;
+      progress(ctx, Math.min(95, 20 + Math.round((70 * (scanned - 1)) / people.length)), `analyzing ${label}`);
+
+      let result;
+      try {
+        result = await analyzeProfile(page, ctx, deadline, person, {
+          accountRef: options.accountRef,
+          headless: options.headless,
+          xDays: options.xDays,
+          now,
+          label,
+          terms,
+          includeComments: options.includeComments,
+          maxPostsPerDealer: options.maxPostsPerDealer,
+          maxCommentsPerPost: options.maxCommentsPerPost,
+          postPauseMs: options.postPauseMs,
+          commentPauseMs: options.commentPauseMs,
+          filters,
+        });
+      } catch (error) {
+        if (isAbort(error, sdk)) throw error;
+        if (error instanceof sdk.SkillError && error.code === 'need_human') throw error;
+        skipped.push({ stage: 'profile', target: person.profileUrl, reason: 'analyze_failed' });
+        log(ctx, 'warn', `could not analyze ${label}: ${scrubMessage(error)}`);
+        continue;
+      }
+
+      skipped.push(...result.skipped);
+      ignoredCount += result.ignored ?? 0;
+      if (result.customer) {
+        if (result.customer.customerType === 'dealer') dealerSeen += 1;
+        customers.push(result.customer);
+      }
+
+      // 帖子评论询价：逐帖串行打开，读完再开下一帖。
+      if (Array.isArray(result.commenters) && result.commenters.length > 0) {
+        for (const { post, vehicles } of result.commenters) {
+          if (Date.now() >= deadline) {
+            skipped.push({ stage: 'comments', target: post.url, reason: 'deadline_reached' });
+            break;
+          }
+          try {
+            const commentResult = await collectCommenters(page, ctx, deadline, {
+              postUrl: post.url,
+              postVehicles: vehicles,
+              terms,
+              maxCommentsPerPost: options.maxCommentsPerPost,
+              commentPauseMs: options.commentPauseMs,
+            });
+            ignoredCount += commentResult.ignored ?? 0;
+            skipped.push(...commentResult.skipped);
+            customers.push(...commentResult.customers);
+          } catch (error) {
+            if (isAbort(error, sdk)) throw error;
+            if (error instanceof sdk.SkillError && error.code === 'need_human') throw error;
+            skipped.push({ stage: 'comments', target: post.url, reason: 'comments_unavailable' });
+            log(ctx, 'warn', `could not read comments: ${scrubMessage(error)}`);
+          }
+          await sleepAbortable(ctx, jitter(options.postPauseMs));
+        }
+      }
+
+      // 车商之间 8–15 秒；每 N 个车商长停一次。
+      if (scanned < people.length && Date.now() < deadline) {
+        if (options.longPauseEvery > 0 && scanned % options.longPauseEvery === 0) {
+          log(ctx, 'info', `long pause after ${scanned} profiles`);
+          await sleepAbortable(ctx, jitter(options.longPauseMs, 0.2));
+        } else {
+          await sleepAbortable(ctx, jitter(options.profilePauseMs));
+        }
+      }
+    }
+
+    /* -------------------- 3) 自有主页 / 群组信息流 -------------------- */
+
+    const feedTargets = [
+      ...options.pageUrls.map((url) => ({ url, source: 'search', kind: 'page' })),
+      ...options.groupUrls.map((url) => ({ url, source: 'group', kind: 'group' })),
+    ];
+    for (const target of feedTargets) {
+      if (Date.now() >= deadline) {
+        skipped.push({ stage: target.kind, target: target.url, reason: 'deadline_reached' });
+        break;
+      }
+      progress(ctx, 92, `reading ${target.kind} feed`);
+      try {
+        await navigate(page, target.url, ctx, deadline, `${target.kind} feed`);
+        const state = await assertSession(page, ctx, options.accountRef, options.headless, `${target.kind} feed`);
+        if (state.unavailable) {
+          skipped.push({ stage: target.kind, target: target.url, reason: 'unavailable' });
+          continue;
+        }
+        const posts = [];
+        await scrollCollect(page, ctx, deadline, {
+          extract: extractFeedPosts,
+          args: { limit: options.maxPostsPerDealer * 2 },
+          merge: (incoming) => {
+            let added = 0;
+            for (const raw of Array.isArray(incoming) ? incoming : []) {
+              const url = pickPermalink(raw?.hrefs);
+              const key = url ?? `text:${raw?.text ?? ''}|${raw?.postedAt ?? ''}`;
+              if (posts.some((post) => (post.url ?? `text:${post.text}|${post.postedAt}`) === key)) continue;
+              posts.push({
+                text: cleanInline(raw?.text) || null,
+                url,
+                authorHref: raw?.authorHref ?? null,
+                authorName: cleanInline(raw?.authorName) || null,
+                postedAt: raw?.postedAt ?? null,
+              });
+              added += 1;
+            }
+            return added;
+          },
+          done: () => posts.length >= options.maxPostsPerDealer * 2,
+          scrollWaitMs: jitter(options.postPauseMs),
+        });
+        const feedCustomers = customersFromFeedPosts(posts, {
+          source: target.source,
+          groupText: target.kind === 'group' ? target.url : '',
+          terms,
+          filters,
+        });
+        customers.push(...feedCustomers);
+        log(ctx, 'info', `${target.kind} feed: ${posts.length} post(s), ${feedCustomers.length} customer(s)`);
+      } catch (error) {
+        if (isAbort(error, sdk)) throw error;
+        if (error instanceof sdk.SkillError && error.code === 'need_human') throw error;
+        skipped.push({ stage: target.kind, target: target.url, reason: 'feed_read_failed' });
+        log(ctx, 'warn', `${target.kind} feed failed: ${scrubMessage(error)}`);
+      }
+    }
+
+    /* -------------------- 4) 报告 -------------------- */
+
+    if (scanned === 0 && customers.length === 0) {
+      if (deadlineReached || Date.now() >= deadline) {
+        throw new sdk.SkillError('page_load_timeout', 'run timed out before any profile could be read');
+      }
+      throw new sdk.SkillError(
+        'no_data_found',
+        `no people could be read from the ${options.source} list of account ${options.accountRef}; `
+          + 'check the login state and list visibility',
+      );
+    }
+
+    const report = buildMarketReport({
+      sourceMode: options.source,
+      xDays: options.xDays,
+      regions: options.regions,
+      countries: options.countries,
+      scanned,
+      customers,
+      skipped,
+      ignoredCount,
+      maxDealers: options.maxDealers,
+      tookMs: Date.now() - startedAt,
+    });
+
+    log(
+      ctx,
+      'info',
+      `done: ${report.scanned} scanned, ${report.customers.length} customer(s), `
+        + `${report.counts.listings} listing(s), ${report.counts.inquiries} inquir(ies), `
+        + `${report.ignoredCount} ignored, ${report.skipped.length} skipped`,
+    );
+    progress(ctx, 100, 'done');
+    return report;
+  } catch (error) {
+    throw toSkillError(error, sdk);
+  } finally {
+    if (handle?.close) {
+      try {
+        await handle.close();
+      } catch {
+        // 关闭失败不影响结果；sidecar 退出前还会兜底清理。
+      }
+    }
+  }
+}

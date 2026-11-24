@@ -1,0 +1,179 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import {
+  buildTermSets,
+  classifyInquiryText,
+  classifyPostText,
+} from '../src/params.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const DATA = path.join(HERE, '..', 'data');
+
+async function loadTerms() {
+  const [vehicle, buyer] = await Promise.all([
+    readFile(path.join(DATA, 'vehicle_terms.json'), 'utf8').then(JSON.parse),
+    readFile(path.join(DATA, 'buyer_terms.json'), 'utf8').then(JSON.parse),
+  ]);
+  return { vehicle, buyer, terms: buildTermSets(vehicle, buyer) };
+}
+
+const REQUIRED_LANGUAGES = ['en', 'fr', 'pt', 'ar', 'sw', 'vi', 'id', 'th', 'ms', 'ru', 'uz', 'kk', 'zh'];
+const REQUIRED_CHINESE_BRANDS = [
+  'BYD', 'Chery', 'Geely', 'GWM', 'Haval', 'Changan', 'DFSK', 'JAC',
+  'Jetour', 'Omoda', 'Jaecoo', 'Wuling', 'GAC', 'Hongqi', 'Exeed', 'Tank',
+  'MG', 'Zeekr', 'Li Auto', 'NIO', 'XPeng',
+];
+
+test('term files: multilingual coverage and required Chinese brands', async () => {
+  const { vehicle, buyer, terms } = await loadTerms();
+  for (const language of REQUIRED_LANGUAGES) {
+    assert.ok(vehicle.languages.includes(language), `vehicle_terms missing ${language}`);
+    assert.ok(buyer.languages.includes(language), `buyer_terms missing ${language}`);
+  }
+  for (const section of ['vehicleNouns', 'body', 'trade', 'condition', 'price', 'dealerRoles', 'importerRoles']) {
+    assert.ok(vehicle[section], `vehicle_terms missing ${section}`);
+    for (const language of REQUIRED_LANGUAGES) {
+      assert.ok(Array.isArray(vehicle[section][language]), `${section}.${language} must be an array`);
+      assert.ok(vehicle[section][language].length > 0, `${section}.${language} is empty`);
+    }
+  }
+  for (const section of ['strong', 'weak']) {
+    for (const category of Object.keys(buyer[section])) {
+      for (const language of REQUIRED_LANGUAGES) {
+        assert.ok(Array.isArray(buyer[section][category][language]), `${section}.${category}.${language}`);
+        assert.ok(buyer[section][category][language].length > 0, `${section}.${category}.${language} empty`);
+      }
+    }
+  }
+  for (const brand of REQUIRED_CHINESE_BRANDS) {
+    assert.ok(terms.brands.some((entry) => entry.name === brand), `missing brand ${brand}`);
+  }
+});
+
+test('classifyPostText: vehicle sale posts are sell', async () => {
+  const { terms } = await loadTerms();
+  const result = classifyPostText('2019 Toyota Camry for sale, price N8,500,000, Lagos', terms);
+  assert.equal(result.kind, 'sell');
+  assert.equal(result.containsVehicle, true);
+  assert.equal(result.isSale, true);
+  assert.ok(result.matchedTerms.includes('for sale'));
+  assert.ok(result.matchedTerms.includes('toyota'));
+});
+
+test('classifyPostText: pure vehicle photo, repair ad, news, job posts are ignored', async () => {
+  const { terms } = await loadTerms();
+  for (const text of [
+    'Got my new car today',
+    'Just washed my car, very clean',
+    'Auto repair services available',
+    'Toyota is my favourite brand',
+    'My car is at the mechanic today',
+    'Looking for a driver, good salary',
+    'Nice weather today at the beach',
+  ]) {
+    const result = classifyPostText(text, terms);
+    assert.equal(result.kind, 'ignore', text);
+    assert.equal(result.isSale, false, text);
+  }
+});
+
+test('classifyPostText: buyer and procurement posts are recognized', async () => {
+  const { terms } = await loadTerms();
+  assert.equal(
+    classifyPostText('Looking for a clean Corolla 2016, budget 8m, DM me', terms).kind,
+    'buy_intent',
+  );
+  assert.equal(
+    classifyPostText('我想买一台丰田凯美瑞，预算 8 万', terms).kind,
+    'buy_intent',
+  );
+  assert.equal(
+    classifyPostText('We buy in bulk, need 20 units of Toyota Hilux', terms).kind,
+    'procure_intent',
+  );
+  assert.equal(
+    classifyPostText('采购 20 台比亚迪宋 Plus，请联系', terms).kind,
+    'procure_intent',
+  );
+});
+
+test('classifyPostText: multilingual sale posts (fr/vi/id/th/ms/ru/ar/zh)', async () => {
+  const { terms } = await loadTerms();
+  const samples = [
+    'Toyota Camry à vendre, prix 8 500 000',
+    'Toyota Camry đang bán, giá tốt',
+    'Toyota Camry dijual, harga 200 juta',
+    'Toyota Camry ขายแล้ว ราคาดี',
+    'Toyota Camry untuk dijual, harga rendah',
+    'Toyota Camry продается, цена хорошая',
+    'تويوتا كامري للبيع، السعر 8500000',
+    '出售2019年丰田凯美瑞，价格18万',
+  ];
+  for (const text of samples) {
+    const result = classifyPostText(text, terms);
+    assert.equal(result.kind, 'sell', text);
+    assert.equal(result.containsVehicle, true, text);
+  }
+});
+
+test('classifyInquiryText: how much / availability / interested are valid inquiries', async () => {
+  const { terms } = await loadTerms();
+  const price = classifyInquiryText('How much is this car?', terms);
+  assert.equal(price.valid, true);
+  assert.equal(price.intent, 'price_ask');
+  assert.ok(price.matchedTerms.includes('how much'));
+
+  const availability = classifyInquiryText('Is it still available?', terms);
+  assert.equal(availability.valid, true);
+  assert.equal(availability.intent, 'availability');
+
+  const intent = classifyInquiryText("I'm interested, please PM me", terms);
+  assert.equal(intent.valid, true);
+  assert.equal(intent.intent, 'buy');
+
+  assert.equal(classifyInquiryText('多少钱？', terms).intent, 'price_ask');
+  assert.equal(classifyInquiryText('还有吗', terms).intent, 'availability');
+  assert.equal(classifyInquiryText('我要买，请联系我', terms).intent, 'buy');
+});
+
+test('classifyInquiryText: negations, weak-only, emoji and non-buyer chatter are ignored', async () => {
+  const { terms } = await loadTerms();
+  for (const text of [
+    'Not interested',
+    "I'm not buying",
+    'No longer interested',
+    '我不买',
+    '买不起',
+    'PM me',
+    'Details?',
+    'Contact me',
+    '👍👍🔥',
+    'Nice car',
+    'Beautiful weather today',
+  ]) {
+    const result = classifyInquiryText(text, terms);
+    assert.equal(result.valid, false, text);
+    assert.equal(result.intent, 'other', text);
+  }
+
+  const weakWithContext = classifyInquiryText('Where is the car?', terms);
+  assert.equal(weakWithContext.valid, true);
+  assert.equal(weakWithContext.intent, 'contact');
+
+  const weakWithPrice = classifyInquiryText('PM me your price', terms);
+  assert.equal(weakWithPrice.valid, true);
+  assert.equal(weakWithPrice.intent, 'price_ask');
+});
+
+test('classification is deterministic and uses only local term tables', async () => {
+  const { terms } = await loadTerms();
+  const args = ['Toyota Camry 2016 for sale, price N8.5m'];
+  const first = classifyPostText(...args, terms);
+  const second = classifyPostText(...args, terms);
+  assert.deepEqual(first, second);
+  assert.ok(first.matchedTerms.length > 0);
+});

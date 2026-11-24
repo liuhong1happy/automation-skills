@@ -81,6 +81,35 @@ test('classifyPostText: pure vehicle photo, repair ad, news, job posts are ignor
   }
 });
 
+test('classifyPostText: price/availability questions without seller context are buy_intent', async () => {
+  const { terms } = await loadTerms();
+  for (const text of [
+    'Toyota Camry 2015 what price?',
+    'Toyota Camry 2015 still available?',
+    'Toyota Camry 2015 is it available?',
+    'Toyota Camry 2015 how much?',
+    'Toyota Camry 2015 in stock?',
+  ]) {
+    const result = classifyPostText(text, terms);
+    assert.equal(result.kind, 'buy_intent', text);
+    assert.equal(result.isSale, false, text);
+    assert.equal(result.isBuy, true, text);
+  }
+
+  // 明确卖家语境仍然优先：车况、库存陈述、多车列表。
+  assert.equal(classifyPostText('2017 Toyota Camry, tokunbo, 45,000km', terms).kind, 'sell');
+  assert.equal(classifyPostText('Toyota Camry 2015 in stock, call us', terms).kind, 'sell');
+  assert.equal(
+    classifyPostText('Toyota Camry 2015, Honda Accord 2016, Lexus RX 2017', terms).kind,
+    'sell',
+  );
+  // 买家列多个备选不算多车列表。
+  assert.equal(
+    classifyPostText('Looking for a 2015 Camry or a 2018 Accord', terms).kind,
+    'buy_intent',
+  );
+});
+
 test('classifyPostText: buyer and procurement posts are recognized', async () => {
   const { terms } = await loadTerms();
   assert.equal(

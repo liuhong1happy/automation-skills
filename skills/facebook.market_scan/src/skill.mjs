@@ -38,12 +38,13 @@ import {
   refHash,
   sanitizeFacebookUrl,
   scoreCustomer,
+  shouldReportCommentsUnavailable,
   throttleDelayFor,
 } from './params.mjs';
 import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.1.2';
+export const version = '0.1.3';
 
 const NAV_TIMEOUT_MAX = 45000;
 const WAIT_FIRST_ARTICLE_MS = 15000;
@@ -417,7 +418,32 @@ function extractCommentThread() {
     if (comments.length >= 100) break;
   }
 
-  return { comments, visibleCount: comments.length };
+  // 页面上「12 comments / 查看全部 12 条评论」等可见计数。抽不到给 null，
+  // 由 collectCommenters 用 shouldReportCommentsUnavailable 判断
+  // “显示有评论但一条都没抽到”。
+  const readVisibleCount = () => {
+    const pattern = /([\d][\d.,]*\s*[kKmM]?)\s*(?:comments?|commentaires|comentarios|комментари\w*|条评论|条留言|則留言)/i;
+    let max = null;
+    const nodes = document.querySelectorAll('[aria-label], [role="button"], span, a[href]');
+    let inspected = 0;
+    for (const node of nodes) {
+      if (inspected >= 600) break;
+      inspected += 1;
+      const label = `${node.getAttribute?.('aria-label') || ''} ${node.innerText || node.textContent || ''}`;
+      const match = pattern.exec(label);
+      if (!match) continue;
+      const raw = match[1].trim();
+      const suffix = /([kKmM])$/.exec(raw);
+      const numberPart = raw.replace(/[kKmM]$/i, '').replace(/,/g, '');
+      const base = Number(suffix ? numberPart : numberPart.replace(/\.(?=\d{3}$)/, ''));
+      if (!Number.isFinite(base)) continue;
+      const value = Math.round(base * (suffix ? (suffix[1].toLowerCase() === 'k' ? 1000 : 1000000) : 1));
+      if (max === null || value > max) max = value;
+    }
+    return max;
+  };
+
+  return { comments, visibleCount: readVisibleCount() ?? comments.length };
 }
 
 /* ------------------------------------------------------------------ */
@@ -685,8 +711,16 @@ function pickPageUrl(links, profileUrl) {
  * 打开帖子永久链接，读取一级评论里的询价客户。
  * 只在 includeComments=true 且帖子被判定为 sell 时调用。
  */
-async function collectCommenters(page, ctx, deadline, { postUrl, postVehicles, terms, maxCommentsPerPost, commentPauseMs }) {
+async function collectCommenters(page, ctx, deadline, {
+  postUrl, postVehicles, terms, maxCommentsPerPost, commentPauseMs, ownerProfileUrls = [],
+}) {
   const result = { customers: [], skipped: [], ignored: 0, commentCount: 0 };
+  // 帖子作者/主页本人：其一级评论不是买家询价，直接忽略。
+  const ownerProfiles = new Set(
+    (Array.isArray(ownerProfileUrls) ? ownerProfileUrls : [ownerProfileUrls])
+      .map((value) => parseProfileLink(value)?.profileUrl)
+      .filter(Boolean),
+  );
   await navigate(page, postUrl, ctx, deadline, 'post permalink');
 
   try {
@@ -702,8 +736,13 @@ async function collectCommenters(page, ctx, deadline, { postUrl, postVehicles, t
     log(ctx, 'warn', 'post permalink showed no article; comments may be unavailable');
   }
 
+  let deadlineHit = false;
   for (let round = 0; round < MAX_COMMENT_SCROLL; round += 1) {
-    if (Date.now() >= deadline) break;
+    if (Date.now() >= deadline) {
+      deadlineHit = true;
+      result.skipped.push({ stage: 'comments', target: postUrl, reason: 'deadline_reached' });
+      break;
+    }
     let clicked = false;
     try {
       clicked = await ctx.sdk.abortable(page.evaluate(expandMoreComments), ctx.signal);
@@ -713,6 +752,11 @@ async function collectCommenters(page, ctx, deadline, { postUrl, postVehicles, t
     }
     if (!clicked) break;
     await sleepAbortable(ctx, COMMENT_EXPAND_WAIT_MS + Math.floor(Math.random() * 900));
+  }
+
+  if (deadlineHit) {
+    // 到点不再冒险多做一次页面求值，把已读到的部分留在结果里。
+    return result;
   }
 
   let thread;
@@ -726,7 +770,13 @@ async function collectCommenters(page, ctx, deadline, { postUrl, postVehicles, t
 
   const comments = Array.isArray(thread?.comments) ? thread.comments : [];
   result.commentCount = comments.length;
-  if (comments.length === 0) return result;
+  if (comments.length === 0) {
+    // 页面明确显示有评论（可见计数 > 0）但抽到 0 条：记 comments_unavailable。
+    if (shouldReportCommentsUnavailable(thread?.visibleCount, comments.length)) {
+      result.skipped.push({ stage: 'comments', target: postUrl, reason: 'comments_unavailable' });
+    }
+    return result;
+  }
 
   const seen = new Set();
   for (const comment of comments) {
@@ -751,6 +801,11 @@ async function collectCommenters(page, ctx, deadline, { postUrl, postVehicles, t
     );
     const profile = candidates[0];
     if (!profile) {
+      result.ignored += 1;
+      continue;
+    }
+    if (ownerProfiles.has(profile.profileUrl)) {
+      // 卖家/发帖主页自己的一级评论（补充价格、库存等）不是买家。
       result.ignored += 1;
       continue;
     }
@@ -835,13 +890,13 @@ async function collectCommenters(page, ctx, deadline, { postUrl, postVehicles, t
  * 每帖之间 postPauseMs 随机停顿；读完一帖再开下一帖，不并发。
  */
 async function readCommentersForSalePosts(page, ctx, deadline, salePosts, {
-  terms, maxCommentsPerPost, postPauseMs, commentPauseMs,
+  terms, maxCommentsPerPost, postPauseMs, commentPauseMs, ownerProfileUrls = [],
 }) {
   const customers = [];
   const skipped = [];
   let ignored = 0;
 
-  for (const { post, vehicles } of Array.isArray(salePosts) ? salePosts : []) {
+  for (const { post, vehicles, ownerProfileUrls: postOwnerUrls } of Array.isArray(salePosts) ? salePosts : []) {
     if (!post?.url) continue;
     if (Date.now() >= deadline) {
       skipped.push({ stage: 'comments', target: post.url, reason: 'deadline_reached' });
@@ -854,6 +909,8 @@ async function readCommentersForSalePosts(page, ctx, deadline, salePosts, {
         terms,
         maxCommentsPerPost,
         commentPauseMs,
+        // 信息流路径按每帖作者；个人主页路径用调用方的默认值（本人主页）。
+        ownerProfileUrls: postOwnerUrls ?? ownerProfileUrls,
       });
       ignored += result.ignored ?? 0;
       skipped.push(...result.skipped);
@@ -957,7 +1014,10 @@ async function analyzeProfile(page, ctx, deadline, person, options) {
   const vehicles = [];
   const salePosts = [];
   for (const post of posts) {
-    if (Date.now() >= deadline) break;
+    if (Date.now() >= deadline) {
+      skipped.push({ stage: 'posts', target: person.profileUrl, reason: 'deadline_reached' });
+      break;
+    }
     if (!post.text) {
       ignored += 1;
       continue;
@@ -1381,6 +1441,7 @@ export async function execute({ params, ctx }) {
           maxCommentsPerPost: options.maxCommentsPerPost,
           postPauseMs: options.postPauseMs,
           commentPauseMs: options.commentPauseMs,
+          ownerProfileUrls: [person.profileUrl],
         });
         ignoredCount += commentRead.ignored;
         skipped.push(...commentRead.skipped);
@@ -1418,7 +1479,7 @@ export async function execute({ params, ctx }) {
           continue;
         }
         const posts = [];
-        await scrollCollect(page, ctx, deadline, {
+        const scrollOutcome = await scrollCollect(page, ctx, deadline, {
           extract: extractFeedPosts,
           args: { limit: options.maxPostsPerDealer * 2 },
           merge: (incoming) => {
@@ -1441,7 +1502,20 @@ export async function execute({ params, ctx }) {
           done: () => posts.length >= options.maxPostsPerDealer * 2,
           scrollWaitMs: jitter(options.postPauseMs),
         });
-        const feedCustomers = customersFromFeedPosts(posts, {
+        if (scrollOutcome.deadlineReached) {
+          skipped.push({ stage: target.kind, target: target.url, reason: 'deadline_reached' });
+        }
+
+        // 群组/Page 信息流与个人主页一样只保留 xDays 窗口内、时间可解析的帖子；
+        // 时间缺失或过旧的帖子不当作近期线索。
+        const windowPosts = [];
+        for (const post of posts) {
+          const date = parseFacebookTime(post.postedAt, now);
+          if (!date || !isWithinWindow(date, options.xDays, now)) continue;
+          windowPosts.push({ ...post, postedAt: date.toISOString() });
+        }
+
+        const feedCustomers = customersFromFeedPosts(windowPosts, {
           source: target.source,
           groupText: target.kind === 'group' ? target.url : '',
           terms,
@@ -1454,11 +1528,16 @@ export async function execute({ params, ctx }) {
         // 每群/页最多读 10 帖评论，每帖最多 maxCommentsPerPost 条；纯晒车帖不打开。
         if (options.includeComments) {
           const salePosts = [];
-          for (const post of posts) {
+          for (const post of windowPosts) {
             if (!post.url || !post.text) continue;
             const parsed = vehiclesFromPost(post, terms, options.exchangeRates);
             if (parsed.kind === 'sell' && parsed.vehicles.length > 0) {
-              salePosts.push({ post, vehicles: parsed.vehicles });
+              salePosts.push({
+                post,
+                vehicles: parsed.vehicles,
+                // 信息流里帖子作者就是卖家/主页，其一级评论不是买家。
+                ownerProfileUrls: post.authorHref ? [post.authorHref] : [],
+              });
             }
             if (salePosts.length >= MAX_FEED_COMMENT_POSTS) break;
           }
@@ -1474,7 +1553,7 @@ export async function execute({ params, ctx }) {
             customers.push(...commentRead.customers);
           }
         }
-        log(ctx, 'info', `${target.kind} feed: ${posts.length} post(s), ${feedCustomers.length} customer(s)`);
+        log(ctx, 'info', `${target.kind} feed: ${windowPosts.length} post(s) in window, ${feedCustomers.length} customer(s)`);
       } catch (error) {
         if (isAbort(error, sdk)) throw error;
         if (error instanceof sdk.SkillError && error.code === 'need_human') throw error;

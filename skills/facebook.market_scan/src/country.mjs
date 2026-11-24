@@ -737,9 +737,10 @@ export function detectLocation(rawText) {
 }
 
 /**
- * 主页 vanity slug 专用的宽松匹配：Facebook 用户名常把城市粘在一起
- * （lagosautos / accramotors），整词匹配会漏掉。只接受长度 ≥4 的别名，
- * 降低 "wa"/"ho" 这类短词造成的误命中。
+ * 主页 vanity slug 专用的保守匹配：只接受「整词」命中（slug 里的
+ * lagos-autos → 归一为 "lagos autos" 能命中 lagos），不再做裸子串匹配。
+ * 这样 "lagosautosmotors" 这类把地名嵌进任意单词的 slug 不会误判国家；
+ * 仍只接受长度 ≥4 的别名，降低 "wa"/"ho" 这类短词造成的误命中。
  */
 export function detectLocationLoose(rawText) {
   const text = normalizeForMatch(rawText);
@@ -749,7 +750,7 @@ export function detectLocationLoose(rawText) {
     for (const alias of entry.aliases) {
       const needle = normalizeForMatch(alias);
       if (needle.length < 4 && !/[㐀-鿿]/.test(needle)) continue;
-      const index = text.indexOf(needle);
+      const index = findTerm(text, needle);
       if (index === -1) continue;
       if (!best || index < best.index || (index === best.index && needle.length > best.alias.length)) {
         best = { index, alias: needle, countryCode: entry.countryCode, city: entry.city };
@@ -759,7 +760,7 @@ export function detectLocationLoose(rawText) {
   for (const [alias, code] of Object.entries(COUNTRY_ALIASES)) {
     const needle = normalizeForMatch(alias);
     if (needle.length < 4 && !/[㐀-鿿]/.test(needle)) continue;
-    const index = text.indexOf(needle);
+    const index = findTerm(text, needle);
     if (index === -1) continue;
     if (!best || index < best.index || (index === best.index && needle.length > best.alias.length)) {
       best = { index, alias: needle, countryCode: code, city: null };
@@ -939,25 +940,28 @@ const SWAHILI_WORDS = /\b(?:gari|bei|nauza|tafadhali|inauzwa|gani)\b/i;
 
 /**
  * 语言识别（启发式）。返回 { language, countryCode, region, confidence }。
- * 语言只能作为弱国家信号：英语/法语/阿拉伯语/俄语/斯瓦希里语不定位国家。
+ *
+ * 语言/文字只作为区域级弱信号，**不再直接定国家**：泰文可能来自泰国也可能来自
+ * 跨境卖家，中文/越南文/阿姆哈拉文同理。countryCode 恒为 null，只给 region；
+ * 需要国家时必须另有主页地址、城市、电话区号、币种等明确信号。
  */
 export function detectLanguage(rawText) {
   const text = String(rawText ?? '');
   if (text.trim() === '') return null;
 
-  if (/[฀-๿]/.test(text)) return { language: 'th', countryCode: 'TH', region: null, confidence: 0.4 };
-  if (/[ሀ-፿]/.test(text)) return { language: 'am', countryCode: 'ET', region: null, confidence: 0.4 };
+  if (/[฀-๿]/.test(text)) return { language: 'th', countryCode: null, region: 'Southeast Asia', confidence: 0.4 };
+  if (/[ሀ-፿]/.test(text)) return { language: 'am', countryCode: null, region: 'East Africa', confidence: 0.4 };
   if (/[؀-ۿ]/.test(text)) return { language: 'ar', countryCode: null, region: null, confidence: 0.35 };
   if (/[Ѐ-ӿ]/.test(text)) return { language: 'ru', countryCode: null, region: null, confidence: 0.35 };
-  if (/[㐀-鿿]/.test(text)) return { language: 'zh', countryCode: 'CN', region: null, confidence: 0.4 };
+  if (/[㐀-鿿]/.test(text)) return { language: 'zh', countryCode: null, region: 'East Asia', confidence: 0.4 };
   if (/[ăâđêôơư]/i.test(text) && /[àáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵ]/i.test(text)) {
-    return { language: 'vi', countryCode: 'VN', region: null, confidence: 0.4 };
+    return { language: 'vi', countryCode: null, region: 'Southeast Asia', confidence: 0.4 };
   }
 
-  if (MALAY_WORDS.test(text)) return { language: 'ms', countryCode: 'MY', region: null, confidence: 0.35 };
-  if (INDONESIAN_WORDS.test(text)) return { language: 'id', countryCode: 'ID', region: null, confidence: 0.35 };
-  if (FILIPINO_WORDS.test(text)) return { language: 'fil', countryCode: 'PH', region: null, confidence: 0.35 };
-  if (SWAHILI_WORDS.test(text)) return { language: 'sw', countryCode: null, region: null, confidence: 0.3 };
+  if (MALAY_WORDS.test(text)) return { language: 'ms', countryCode: null, region: 'Southeast Asia', confidence: 0.35 };
+  if (INDONESIAN_WORDS.test(text)) return { language: 'id', countryCode: null, region: 'Southeast Asia', confidence: 0.35 };
+  if (FILIPINO_WORDS.test(text)) return { language: 'fil', countryCode: null, region: 'Southeast Asia', confidence: 0.35 };
+  if (SWAHILI_WORDS.test(text)) return { language: 'sw', countryCode: null, region: 'East Africa', confidence: 0.3 };
   if (FRENCH_WORDS.test(text)) return { language: 'fr', countryCode: null, region: null, confidence: 0.3 };
   if (ENGLISH_WORDS.test(text)) return { language: 'en', countryCode: null, region: null, confidence: 0.25 };
   return null;

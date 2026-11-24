@@ -5,6 +5,7 @@ import {
   detectCity,
   detectCurrency,
   detectLanguage,
+  detectLocationLoose,
   detectPhoneCountry,
   inferCountry,
   matchesCountryFilters,
@@ -104,7 +105,7 @@ test('inferCountry: bio location gives country/region/city with profile_location
 
 test('inferCountry: page address beats post/currency signals', () => {
   const result = inferCountry({
-    profileUrl: 'https://www.facebook.com/lagosautos',
+    profileUrl: 'https://www.facebook.com/lagos-autos',
     bioText: 'Vehicle importer',
     postsText: ['Container arriving from Ghana, prices in cedis'],
   });
@@ -112,6 +113,15 @@ test('inferCountry: page address beats post/currency signals', () => {
   assert.equal(result.city, 'Lagos');
   assert.equal(result.countrySource, 'page_address');
   assert.ok(result.countryConfidence >= 0.8);
+});
+
+test('detectLocationLoose: vanity slugs match whole words only, never bare substrings', () => {
+  assert.equal(detectLocationLoose('lagos autos').countryCode, 'NG');
+  assert.equal(detectLocationLoose('lagosautos'), null);
+  assert.equal(detectLocationLoose('accramotors'), null);
+  assert.equal(detectLocationLoose('accra motors').countryCode, 'GH');
+  // 裸子串不再臆造国家。
+  assert.equal(inferCountry({ profileUrl: 'https://www.facebook.com/lagosautos' }).countryCode, null);
 });
 
 test('inferCountry: post city/currency used only when no stronger signal', () => {
@@ -190,6 +200,32 @@ test('detectLanguage: script/language weak signals', () => {
   assert.equal(detectLanguage('Mobil Toyota Camry dijual').language, 'id');
   assert.equal(detectLanguage('Kereta Toyota Camry untuk dijual').language, 'ms');
   assert.equal(detectLanguage('Toyota Camry for sale, price 9m').language, 'en');
+});
+
+test('detectLanguage: language/script yields only a region, never a country', () => {
+  const cases = [
+    ['Toyota Camry ขายแล้ว', 'th', 'Southeast Asia'],
+    ['出售 丰田凯美瑞', 'zh', 'East Asia'],
+    ['Xe Toyota Camry đang bán', 'vi', 'Southeast Asia'],
+    ['ተጎዳኝ መኪና', 'am', 'East Africa'],
+    ['Mobil Toyota Camry dijual', 'id', 'Southeast Asia'],
+    ['Kereta Toyota Camry untuk dijual', 'ms', 'Southeast Asia'],
+    ['Toyota Camry for sale, price 9m', 'en', null],
+  ];
+  for (const [text, language, region] of cases) {
+    const detected = detectLanguage(text);
+    assert.equal(detected.language, language, text);
+    assert.equal(detected.countryCode, null, text);
+    assert.equal(detected.region, region, text);
+  }
+
+  // 泰文/中文/越南文/阿姆哈拉文单独出现时，inferCountry 只给区域。
+  const thai = inferCountry({ bioText: 'Toyota Camry ขายแล้ว' });
+  assert.equal(thai.countryCode, null);
+  assert.equal(thai.region, 'Southeast Asia');
+  const zh = inferCountry({ bioText: '丰田凯美瑞，车况很好' });
+  assert.equal(zh.countryCode, null);
+  assert.equal(zh.region, 'East Asia');
 });
 
 test('matchesCountryFilters: country/region filters, unknown does not match', () => {

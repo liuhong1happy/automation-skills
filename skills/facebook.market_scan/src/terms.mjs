@@ -48,6 +48,73 @@ function makeEntries(list) {
   return out;
 }
 
+/**
+ * 明确卖家语境词（仍来自 data/vehicle_terms.json 的 trade 段，这里只做白名单筛选）。
+ *   explicit  明确在售：for sale / selling / 出售 / 在售……
+ *   inventory 库存/展厅：stock / showroom / 现货……疑问句里不当卖家语境。
+ * 价格、可用性（available / in stock 询问）、里程/年款/车型等中性规格词刻意不在白名单里。
+ */
+const EXPLICIT_SALE_TERMS = Object.freeze([
+  // en
+  'for sale', 'on sale', 'selling', 'sell', 'sold',
+  // fr
+  'à vendre', 'en vente', 'vends', 'vendu',
+  // pt
+  'à venda', 'vende-se', 'vendido',
+  // ar
+  'للبيع', 'معروض للبيع', 'بيع', 'مباع',
+  // sw
+  'inauzwa', 'kuuza', 'imeuzwa',
+  // vi
+  'bán', 'đang bán', 'đã bán',
+  // id
+  'dijual', 'jual', 'terjual',
+  // th
+  'ขาย', 'ขายแล้ว', 'พร้อมขาย',
+  // ms
+  'untuk dijual', 'dijual', 'jual', 'terjual',
+  // ru
+  'продается', 'продаю', 'продано',
+  // uz
+  'sotiladi', 'sotaman', 'sotildi',
+  // kk
+  'сатылады', 'сату', 'сатылды',
+  // zh
+  '出售', '售车', '在售', '已售',
+]);
+
+const INVENTORY_TERMS = Object.freeze([
+  // en
+  'in stock', 'stock', 'showroom', 'dealership',
+  // fr
+  'en stock', 'stock', 'concession',
+  // pt
+  'em stock', 'estoque', 'loja',
+  // ar
+  'في المخزون', 'معرض',
+  // sw
+  'stock', 'kituo',
+  // vi
+  'tồn kho', 'showroom',
+  // id
+  'stok', 'showroom',
+  // th
+  'สต็อก', 'โชว์รูม',
+  // ms
+  'stok', 'showroom',
+  // ru
+  'на складе', 'автосалон',
+  // uz
+  'omborda', 'salon',
+  // kk
+  'қоймада', 'автосалон',
+  // zh
+  '现货', '车源', '展厅',
+]);
+
+const EXPLICIT_SALE_NORMS = new Set(EXPLICIT_SALE_TERMS.map(normalizeForMatch));
+const INVENTORY_NORMS = new Set(INVENTORY_TERMS.map(normalizeForMatch));
+
 function assertTermDoc(doc, name) {
   if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
     throw new Error(`${name} must be a JSON object`);
@@ -94,6 +161,15 @@ export function buildTermSets(vehicleDoc, buyerDoc) {
   const importerRoles = makeEntries(flattenTerms(vehicleDoc.importerRoles, []));
   const negative = makeEntries(flattenTerms(vehicleDoc.negative, []));
 
+  // 卖家语境只取 trade 里明确的「在售/库存」词；available/in stock 这类
+  // 既可能是卖家挂牌也可能是买家询问，单列出来由 classifyPostText 结合问句判断。
+  const sellerExplicit = makeEntries(
+    trade.filter((entry) => EXPLICIT_SALE_NORMS.has(entry.norm)).map((entry) => entry.raw),
+  );
+  const sellerInventory = makeEntries(
+    trade.filter((entry) => INVENTORY_NORMS.has(entry.norm)).map((entry) => entry.raw),
+  );
+
   const brandTerms = makeEntries(brands.flatMap((brand) => brand.aliases.map((entry) => entry.raw)));
   const modelTerms = makeEntries(models.flatMap((model) => model.aliases.map((entry) => entry.raw)));
 
@@ -127,6 +203,8 @@ export function buildTermSets(vehicleDoc, buyerDoc) {
     // containsVehicle 只认可「车辆身份」术语：品牌/车型/车辆名词/车身。
     identityTerms: [...vehicleNouns, ...body, ...brandTerms, ...modelTerms],
     saleTerms: [...trade, ...condition],
+    // 明确卖家语境（用于区分「在售」与「买家询价」）。
+    sellerContext: { explicit: sellerExplicit, inventory: sellerInventory },
     buyer: {
       strong: buyerStrong,
       weak: buyerWeak,
@@ -208,6 +286,23 @@ export function matchBuyerTerms(rawText, terms) {
   };
 }
 
+/**
+ * 多车列表启发式：至少 2 个不同品牌/车型，且至少 2 个年款。
+ * 只作为「没有明确买家强词」时的卖家语境补充，避免把
+ * "looking for 2015 Camry or 2018 Accord" 这类买家帖判成 sell。
+ */
+function looksLikeMultiVehicleList(rawText, terms) {
+  const text = normalizeForMatch(rawText);
+  if (!text || !Array.isArray(terms?.brands) || !Array.isArray(terms?.models)) return false;
+  const countDistinct = (entries) => entries.filter(
+    (entry) => entry.aliases.some((alias) => findTerm(text, alias.norm) !== -1),
+  ).length;
+  const identities = Math.max(countDistinct(terms.brands), countDistinct(terms.models));
+  if (identities < 2) return false;
+  const years = text.match(/\b(?:19[5-9]\d|20[0-2]\d)\b/g) ?? [];
+  return years.length >= 2;
+}
+
 /* ------------------------------------------------------------------ */
 /* 否定 / 无文字                                                        */
 /* ------------------------------------------------------------------ */
@@ -258,8 +353,12 @@ export function hasMeaningfulText(rawText) {
 /**
  * 发帖硬判定（契约 §12.2）：
  *   containsVehicle = 命中品牌/车型/车辆名词/车身；
- *   isSalePost      = containsVehicle && 命中交易/车况/价格；
- *   isBuyPost       = containsVehicle && 命中至少一个 buyer_terms。
+ *   sell            = containsVehicle && 有明确卖家语境
+ *                     （for sale/selling/出售/在售、车况、库存、多车列表）；
+ *   procure_intent  = 采购强词；
+ *   buy_intent      = 没有卖家语境，但命中买家强词（询价/可用性/购买意向/采购）
+ *                     或弱词（DM/详情/位置等）。
+ * 单独的价格/可用性不再算在售证据：没有卖家语境时它们归入买家询价。
  * 返回 { kind: sell|buy_intent|procure_intent|ignore, ... , matchedTerms }。
  */
 export function classifyPostText(rawText, terms) {
@@ -297,10 +396,18 @@ export function classifyPostText(rawText, terms) {
   const tradeHits = matchTermList(text, terms.trade);
   const conditionHits = matchTermList(text, terms.condition);
   const priceHits = matchTermList(text, terms.price);
+  const explicitSaleHits = matchTermList(text, terms.sellerContext?.explicit ?? []);
+  const inventoryHits = matchTermList(text, terms.sellerContext?.inventory ?? []);
 
   const isProcure = buyer.strong.procurement.length > 0;
-  // 价格词同时属于买家术语，但单独出现时更可能是车商挂牌，故只作为 sale 信号；
-  // 真正的买家帖必须还有 intent/availability/weak 等购买语境，或明确采购语。
+  // 买家强词（询价 / 可用性 / 购买意向 / 采购）。没有卖家语境时，它们才是
+  // 判定 buy_intent 的主证据；价格与可用性不再单独作为 sale 证据。
+  const buyerStrong = [
+    ...buyer.strong.price,
+    ...buyer.strong.availability,
+    ...buyer.strong.intent,
+    ...buyer.strong.procurement,
+  ];
   const buyerContext = [
     ...buyer.strong.intent,
     ...buyer.strong.availability,
@@ -308,32 +415,44 @@ export function classifyPostText(rawText, terms) {
     ...buyer.weak.tradeMethod,
     ...buyer.weak.generic,
   ];
-  const strongSale = tradeHits.length > 0 || conditionHits.length > 0;
-  const isBuy = isProcure || buyerContext.length > 0 || buyer.strong.price.length > 0;
-  const isSale = strongSale || priceHits.length > 0;
+
+  // 明确的在售/车况词永远算卖家语境；库存词在问句里（"is it in stock?"）
+  // 更像买家询价，只有非问句才采信；多车列表是弱卖家语境。
+  const questionLike = /[?？]/.test(text);
+  const multiVehicle = buyerStrong.length === 0 && looksLikeMultiVehicleList(text, terms);
+  const sellerContext = explicitSaleHits.length > 0
+    || conditionHits.length > 0
+    || (!questionLike && inventoryHits.length > 0)
+    || multiVehicle;
 
   let kind = 'ignore';
   const reason = 'no_signal';
   if (isProcure) {
     kind = 'procure_intent';
-  } else if (strongSale) {
-    // 有明确交易/车况词 → 车商在售（即使文案里带 "looking for" 也是招揽买家）。
+  } else if (sellerContext) {
+    // 有明确交易/车况/库存语境 → 车商在售（即使文案里带 "looking for" 也是招揽买家）。
     kind = 'sell';
-  } else if (buyerContext.length > 0) {
+  } else if (buyerStrong.length > 0 || buyerContext.length > 0) {
     kind = 'buy_intent';
-  } else if (priceHits.length > 0) {
-    kind = 'sell';
   }
 
   return {
     kind,
     containsVehicle: true,
-    isSale,
-    isBuy,
-    isProcure,
-    matchedTerms: [...vehicle, ...tradeHits, ...conditionHits, ...priceHits, ...buyer.all],
+    isSale: kind === 'sell',
+    isBuy: kind === 'buy_intent',
+    isProcure: kind === 'procure_intent',
+    matchedTerms: [
+      ...vehicle,
+      ...explicitSaleHits,
+      ...inventoryHits,
+      ...tradeHits,
+      ...conditionHits,
+      ...priceHits,
+      ...buyer.all,
+    ],
     vehicleTerms: vehicle,
-    saleTerms: [...tradeHits, ...conditionHits, ...priceHits],
+    saleTerms: [...explicitSaleHits, ...inventoryHits, ...tradeHits, ...conditionHits, ...priceHits],
     buyerTerms: buyer.all,
     reason: kind === 'ignore' ? reason : 'ok',
   };

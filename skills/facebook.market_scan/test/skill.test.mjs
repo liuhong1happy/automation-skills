@@ -7,7 +7,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { execute } from '../src/skill.mjs';
+import { execute, version } from '../src/skill.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SKILL_DIR = path.resolve(HERE, '..');
@@ -104,6 +104,10 @@ function makeHarness(opts = {}) {
       if (name === 'extractGroupHeader') return opts.groupHeader ?? { name: null, text: '' };
       if (name === 'expandMoreComments') return false;
       if (name === 'extractCommentThread') {
+        if (opts.commentThreadFor) {
+          const thread = opts.commentThreadFor(currentUrl);
+          if (thread) return thread;
+        }
         const comments = opts.commentsFor ? opts.commentsFor(currentUrl) : [];
         return { comments, visibleCount: comments.length };
       }
@@ -460,6 +464,147 @@ test('execute: progress/logs never expose names or profile URLs', async () => {
   assert.equal(lines.includes(name), false, lines);
   assert.equal(lines.toLowerCase().includes('/secretdealer'), false, lines);
   assert.ok(harness.progressUpdates.some((entry) => /profile #1 \([0-9a-f]{10}\)/.test(entry.note)));
+});
+
+test('manifest.version matches the module version', async () => {
+  const manifest = JSON.parse(await readFile(path.join(SKILL_DIR, 'manifest.json'), 'utf8'));
+  assert.equal(manifest.version, version);
+});
+
+test('execute: feed posts outside xDays are excluded from customers and comments', async () => {
+  const groupUrl = 'https://www.facebook.com/groups/123456';
+  const oldUrl = 'https://www.facebook.com/groups/123456/posts/7001';
+  const newUrl = 'https://www.facebook.com/groups/123456/posts/7002';
+  const oldIso = new Date(Date.now() - 60 * 24 * 3600 * 1000).toISOString();
+  const commentReads = [];
+  const harness = makeHarness({
+    listCandidates: () => [],
+    feedPostsFor: (url) => (url.includes('/groups/123456')
+      ? [
+        {
+          text: '2018 Honda Accord for sale, price N9,000,000',
+          hrefs: [oldUrl],
+          authorHref: '/alphamotors',
+          authorName: 'Alpha Motors',
+          postedAt: oldIso,
+        },
+        {
+          text: '2019 Toyota Camry for sale, price N8,500,000',
+          hrefs: [newUrl],
+          authorHref: '/alphamotors',
+          authorName: 'Alpha Motors',
+          postedAt: recentIso(),
+        },
+      ]
+      : []),
+    commentsFor: (url) => {
+      commentReads.push(url);
+      return [];
+    },
+  });
+
+  const report = await execute({
+    params: {
+      source: 'following',
+      maxPeople: 5,
+      groupUrls: [groupUrl],
+      includeComments: true,
+      xDays: 30,
+    },
+    ctx: harness.ctx,
+  });
+
+  const dealer = report.customers.find((entry) => entry.customerType === 'dealer');
+  assert.ok(dealer);
+  assert.equal(dealer.vehicles.length, 1);
+  assert.equal(dealer.vehicles[0].sourcePostUrl, newUrl);
+  assert.deepEqual(commentReads, [newUrl]);
+});
+
+test('execute: post author commenting on their own sell post is not a buyer', async () => {
+  const groupUrl = 'https://www.facebook.com/groups/123456';
+  const sellUrl = 'https://www.facebook.com/groups/123456/posts/7100';
+  const harness = makeHarness({
+    listCandidates: () => [],
+    feedPostsFor: (url) => (url.includes('/groups/123456')
+      ? [{
+        text: '2019 Toyota Camry for sale, price N8,500,000',
+        hrefs: [sellUrl],
+        authorHref: '/alphamotors',
+        authorName: 'Alpha Motors',
+        postedAt: recentIso(),
+      }]
+      : []),
+    commentsFor: (url) => (url === sellUrl
+      ? [comment('alphamotors', '7700', 'Alpha Motors', 'How much is this car?')]
+      : []),
+  });
+
+  const report = await execute({
+    params: {
+      source: 'following',
+      maxPeople: 5,
+      groupUrls: [groupUrl],
+      includeComments: true,
+    },
+    ctx: harness.ctx,
+  });
+
+  assert.equal(report.customers.filter((entry) => entry.customerType === 'buyer').length, 0);
+  assert.equal(report.counts.inquiries, 0);
+  const dealer = report.customers.find((entry) => entry.customerType === 'dealer');
+  assert.ok(dealer);
+  assert.equal(dealer.vehicles.length, 1);
+  assert.equal(dealer.vehicles[0].relationType, 'sell');
+});
+
+test('execute: profile owner self-comment is not a buyer on the personal path', async () => {
+  const profile = dealerProfile('charlie', { name: 'Charlie Cars' });
+  const harness = profileHarness(
+    { charlie: profile },
+    () => [{ href: '/charlie', text: 'Charlie Cars' }],
+    {
+      commentsFor: (url) => (url.includes('/charlie/posts/1')
+        ? [comment('charlie', '7800', 'Charlie Cars', 'How much is this car?')]
+        : []),
+    },
+  );
+  const report = await execute({ params: { source: 'following', maxPeople: 5 }, ctx: harness.ctx });
+  assert.equal(report.customers.filter((entry) => entry.customerType === 'buyer').length, 0);
+  assert.equal(report.counts.inquiries, 0);
+  const dealer = report.customers.find((entry) => entry.customerType === 'dealer');
+  assert.ok(dealer);
+  assert.equal(dealer.vehicles.length, 1);
+});
+
+test('execute: visible comment count with zero extracted records comments_unavailable', async () => {
+  const groupUrl = 'https://www.facebook.com/groups/123456';
+  const sellUrl = 'https://www.facebook.com/groups/123456/posts/7200';
+  const harness = makeHarness({
+    listCandidates: () => [],
+    feedPostsFor: (url) => (url.includes('/groups/123456')
+      ? [{
+        text: '2019 Toyota Camry for sale, price N8,500,000',
+        hrefs: [sellUrl],
+        authorHref: '/alphamotors',
+        authorName: 'Alpha Motors',
+        postedAt: recentIso(),
+      }]
+      : []),
+    commentThreadFor: (url) => (url === sellUrl ? { comments: [], visibleCount: 3 } : null),
+  });
+
+  const report = await execute({
+    params: {
+      source: 'following',
+      maxPeople: 5,
+      groupUrls: [groupUrl],
+      includeComments: true,
+    },
+    ctx: harness.ctx,
+  });
+
+  assert.ok(report.skipped.some((entry) => entry.reason === 'comments_unavailable'));
 });
 
 test('static: the only click in the skill is the read-only comment expander', async () => {

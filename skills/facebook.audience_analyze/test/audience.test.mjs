@@ -24,7 +24,7 @@ import {
   isWithinWindow,
   normalizePerson,
 } from '../src/params.mjs';
-import { execute } from '../src/skill.mjs';
+import { execute, version } from '../src/skill.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SKILL_DIR = path.resolve(HERE, '..');
@@ -233,6 +233,11 @@ function profileHarness(profiles, listCandidates, extra = {}) {
 /* ------------------------------------------------------------------ */
 /* source + dedup                                                      */
 /* ------------------------------------------------------------------ */
+
+test('manifest.version matches the module version', async () => {
+  const manifest = JSON.parse(await readFile(MANIFEST_PATH, 'utf8'));
+  assert.equal(manifest.version, version);
+});
 
 test('execute: source=following|friends|both dedupes by profileUrl, first list wins', async () => {
   const profiles = {

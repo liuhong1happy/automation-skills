@@ -8,6 +8,7 @@ import {
   computeDeadline,
   defaultListUrl,
   buildListUrl,
+  extractContact,
   isFacebookHttpsUrl,
   isWithinWindow,
   normalizeGroupUrl,
@@ -202,6 +203,21 @@ test('time helpers: ISO/relative parsing and window boundary', () => {
   assert.equal(isWithinWindow(new Date(NOW.getTime() - 90 * DAY_MS), 90, NOW), true);
   assert.equal(isWithinWindow(new Date(NOW.getTime() - 90 * DAY_MS - 1), 90, NOW), false);
   assert.equal(isWithinWindow(null, 30, NOW), false);
+});
+
+test('extractContact: bare prices are not phones; labels and country codes are', () => {
+  // "N12,000,000" 是价格，不是电话。
+  assert.deepEqual(extractContact(['Toyota Camry for sale N12,000,000']), {
+    phone: null, whatsapp: null, email: null,
+  });
+  assert.equal(extractContact(['Price 12,000,000']).phone, null);
+
+  // 有电话标签的本地号码仍可收。
+  assert.equal(extractContact(['Call 0803 123 4567']).phone, '08031234567');
+  // 已知国家码前缀无需标签。
+  assert.equal(extractContact(['+234 803 123 4567']).phone, '+2348031234567');
+  // wa.me 链接仍识别为 WhatsApp。
+  assert.equal(extractContact(['chat wa.me/2348031234567']).whatsapp, '+2348031234567');
 });
 
 test('report limits: contract constants', () => {

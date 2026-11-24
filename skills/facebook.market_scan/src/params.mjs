@@ -937,10 +937,14 @@ export function isWithinWindow(rawPostedAt, xDays = X_DAYS_DEFAULT, now = new Da
 
 const EMAIL_PATTERN = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/;
 const GENERIC_PHONE = /(?:\+|00)?\d(?:[\d\s().-]{6,18}\d)/g;
+// 裸数字兜底只在文本明确带「电话/WhatsApp/联系」等标签时启用，
+// 避免把 "N12,000,000" 这类价格当成电话。
+const CONTACT_LABEL = /\b(?:phone|call|whatsapp|tel|mobile|contact|hotline)\b|wa\.me|电话|手机|联系|微信/i;
 
 /**
  * 从简介/帖子文本抽取 phone / whatsapp / email。抽不到给 null，不臆造。
- * 只保留 8–15 位数字；价格里的千分位逗号不会被当成电话。
+ * 电话只来自 detectPhoneCountry（国际区号 +xxx / 00xxx、wa.me、带标签的本地号码）；
+ * 没有标签时不再对 8–15 位裸数字做兜底，价格/里程不会被误收。
  */
 export function extractContact(texts, { detectPhone = detectPhoneCountry } = {}) {
   const list = Array.isArray(texts) ? texts : [texts];
@@ -956,7 +960,7 @@ export function extractContact(texts, { detectPhone = detectPhoneCountry } = {})
       break;
     }
   }
-  if (!phone) {
+  if (!phone && CONTACT_LABEL.test(joined)) {
     for (const token of joined.match(GENERIC_PHONE) ?? []) {
       const digits = token.replace(/\D/g, '');
       if (digits.length >= 8 && digits.length <= 15) {

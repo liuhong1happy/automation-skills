@@ -45,7 +45,7 @@ import {
 import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.1.14';
+export const version = '0.1.15';
 
 const NAV_TIMEOUT_MAX = 45000;
 const WAIT_FIRST_ARTICLE_MS = 15000;
@@ -612,7 +612,8 @@ async function scrollCollect(page, ctx, deadline, { extract, args, merge, done, 
 
     if (beforeExtract) {
       try {
-        await ctx.sdk.abortable(page.evaluate(beforeExtract), ctx.signal);
+        const clicked = await ctx.sdk.abortable(page.evaluate(beforeExtract), ctx.signal);
+        if (Number(clicked) > 0) log(ctx, 'info', `expanded ${clicked} collapsed block(s)`);
         // 展开是 React 状态更新，等一帧再读正文。
         await sleepAbortable(ctx, 500);
       } catch (error) {

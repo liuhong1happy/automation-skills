@@ -44,7 +44,7 @@ import {
 import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.1.4';
+export const version = '0.1.6';
 
 const NAV_TIMEOUT_MAX = 45000;
 const WAIT_FIRST_ARTICLE_MS = 15000;

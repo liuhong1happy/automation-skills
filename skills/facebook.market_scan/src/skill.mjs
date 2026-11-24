@@ -45,7 +45,7 @@ import {
 import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.1.12';
+export const version = '0.1.13';
 
 const NAV_TIMEOUT_MAX = 45000;
 const WAIT_FIRST_ARTICLE_MS = 15000;
@@ -360,7 +360,7 @@ function expandSeeMore() {
     } catch {
       // 展开失败不影响后续文本抽取。
     }
-    if (clicked >= 5) break;
+    if (clicked >= 15) break;
   }
   return clicked;
 }
@@ -602,13 +602,21 @@ async function assertSession(page, ctx, accountRef, headless, label) {
 /* 滚动采集                                                             */
 /* ------------------------------------------------------------------ */
 
-async function scrollCollect(page, ctx, deadline, { extract, args, merge, done, scrollWaitMs }) {
+async function scrollCollect(page, ctx, deadline, { extract, args, merge, done, scrollWaitMs, beforeExtract = null }) {
   let idle = 0;
   let rounds = 0;
 
   while (rounds < MAX_SCROLL_ROUNDS && idle < IDLE_ROUNDS) {
     if (ctx.signal?.aborted) throw new ctx.sdk.AbortError();
     if (Date.now() >= deadline) return { deadlineReached: true, stoppedBy: 'deadline' };
+
+    if (beforeExtract) {
+      try {
+        await ctx.sdk.abortable(page.evaluate(beforeExtract), ctx.signal);
+      } catch (error) {
+        if (isAbort(error, ctx.sdk)) throw error;
+      }
+    }
 
     let data;
     try {
@@ -1610,6 +1618,9 @@ export async function execute({ params, ctx }) {
           },
           done: () => rawPosts.length >= options.maxPostsPerDealer * 2,
           scrollWaitMs: jitter(options.postPauseMs),
+          // 群组卡片正文默认折叠在「… 展开」后，先展开再抽取，否则价格/在售词
+          // 读不到，所有帖子都会被误判为无关。
+          beforeExtract: expandSeeMore,
         });
         if (scrollOutcome.deadlineReached) {
           skipped.push({ stage: target.kind, target: target.url, reason: 'deadline_reached' });

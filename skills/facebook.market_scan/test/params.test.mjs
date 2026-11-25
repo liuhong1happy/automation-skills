@@ -11,6 +11,7 @@ import {
   extractContact,
   isFacebookHttpsUrl,
   isWithinWindow,
+  normalizeCustomer,
   normalizeGroupUrl,
   normalizePageUrl,
   normalizeParams,
@@ -186,6 +187,30 @@ test('comment permalinks keep comment_id and drop tracking params', () => {
   );
   assert.equal(parseCommentPermalink('https://www.facebook.com/john/posts/123'), null);
   assert.equal(parseCommentPermalink('https://evil.com/john/posts/123?comment_id=1'), null);
+});
+
+test('group provenance survives report normalization', () => {
+  const customer = normalizeCustomer({
+    uid: '1001',
+    name: 'Dealer',
+    customerType: 'dealer',
+    source: 'group',
+    groupId: '273503030440267',
+    groupUrl: 'https://www.facebook.com/groups/273503030440267/?ref=share',
+    groupName: 'Car Dealers Ghana',
+  });
+  assert.equal(customer.groupId, '273503030440267');
+  assert.equal(customer.groupUrl, 'https://www.facebook.com/groups/273503030440267');
+  assert.equal(customer.groupName, 'Car Dealers Ghana');
+  const noGroup = normalizeCustomer({ uid: '1002', customerType: 'buyer' });
+  assert.equal(noGroup.groupId, null);
+  assert.equal(noGroup.groupUrl, null);
+  // 非 Facebook 群链接被丢弃。
+  const bad = normalizeCustomer({
+    uid: '1003', customerType: 'buyer', groupUrl: 'https://evil.example/groups/1', groupName: 'x',
+  });
+  assert.equal(bad.groupUrl, null);
+  assert.equal(bad.groupId, null);
 });
 
 test('profile/list helpers: canonical profile URLs and list fallbacks', () => {

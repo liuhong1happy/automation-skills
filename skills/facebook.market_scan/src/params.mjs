@@ -1788,6 +1788,12 @@ export function normalizeCustomer(raw) {
     .map((tag) => truncate(tag, 40))
     .filter(Boolean)
     .slice(0, 20);
+  // 群组来源：链接只保留可复用的 /groups/<id>，id 以链接为准，名称截断。
+  const groupUrl = normalizeGroupUrl(item.groupUrl);
+  const groupIdFromUrl = groupUrl?.match(/\/groups\/([^/?#]+)$/)?.[1] ?? null;
+  const rawGroupId = stringOrNull(item.groupId);
+  const groupId = groupIdFromUrl
+    ?? (rawGroupId && /^[A-Za-z0-9._-]{2,120}$/.test(rawGroupId) ? rawGroupId : null);
 
   return {
     uid,
@@ -1802,6 +1808,9 @@ export function normalizeCustomer(raw) {
     city: country.city,
     countrySource: country.countrySource,
     countryConfidence: country.countryConfidence,
+    groupId,
+    groupUrl,
+    groupName: stringOrNull(item.groupName) ? truncate(String(item.groupName), 200) : null,
     language: stringOrNull(item.language) && /^[a-z]{2,3}$/i.test(String(item.language))
       ? String(item.language).toLowerCase()
       : null,
@@ -1865,6 +1874,11 @@ export function mergeCustomerRecords(customers) {
       existing.countryConfidence = customer.countryConfidence;
     }
     if (!existing.language && customer.language) existing.language = customer.language;
+    if (!existing.groupId && customer.groupId) {
+      existing.groupId = customer.groupId;
+      existing.groupUrl = customer.groupUrl;
+      existing.groupName = customer.groupName;
+    }
 
     existing.contact = {
       phone: existing.contact.phone ?? customer.contact.phone,

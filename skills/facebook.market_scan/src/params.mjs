@@ -170,6 +170,8 @@ export const REPORT_BYTE_RESERVE = 64 * 1024;
 export const EVIDENCE_TEXT_MAX = 500;
 export const CUSTOMER_EVIDENCE_MAX = 5;
 export const CUSTOMER_EVIDENCE_TEXT_MAX = 200;
+export const POST_TEXT_MAX = 2000;
+export const COMMENT_TEXT_MAX = 1000;
 
 export const SOURCE_MODES = Object.freeze(['following', 'friends', 'both']);
 export const CUSTOMER_TYPES = Object.freeze(['dealer', 'importer', 'procurement', 'buyer']);
@@ -1623,6 +1625,10 @@ export function normalizeVehicle(raw) {
     postedAt: isoOrNull(item.postedAt),
     confidence: roundConfidence(item.confidence),
     evidence: truncate(cleanText(item.evidence), EVIDENCE_TEXT_MAX) || '',
+    // 原文留档：帖子全文、评论全文与抓到的评论数。
+    postText: truncate(cleanText(item.postText), POST_TEXT_MAX) || '',
+    commentText: truncate(cleanText(item.commentText), COMMENT_TEXT_MAX) || '',
+    commentCount: toNullableNumber(item.commentCount, { min: 0, max: 1000000, integer: true }),
   };
 }
 

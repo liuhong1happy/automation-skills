@@ -1,4 +1,4 @@
-// skill: facebook.market_scan@0.1.33
+// skill: facebook.market_scan@0.1.34
 //
 // 一次会话完成 Facebook 车商调研：
 //   关注/好友名单 → 逐人主页（简介 + 近 xDays 帖）→ 车辆术语判定
@@ -46,7 +46,7 @@ import {
 import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.1.33';
+export const version = '0.1.34';
 
 const NAV_TIMEOUT_MAX = 45000;
 const WAIT_FIRST_ARTICLE_MS = 15000;
@@ -865,7 +865,7 @@ function vehiclesFromPost(post, terms, exchangeRates) {
     targetPostUrl: null,
     postedAt: post.postedAt ?? null,
     exchangeRates,
-  });
+  }).map((vehicle) => ({ ...vehicle, postText: text }));
   return { kind: analysis.kind, analysis, vehicles };
 }
 
@@ -1031,6 +1031,8 @@ async function collectCommenters(page, ctx, deadline, {
       postedAt: comment?.postedAt ?? null,
       confidence: Math.min(0.9, 0.6 + Math.min(0.3, verdict.matchedTerms.length * 0.05)),
       evidence: `[hit: ${verdict.matchedTerms.join(', ')}] ${text.slice(0, 300)}`,
+      commentText: text,
+      commentCount: result.commentCount,
     }];
 
     // 评论作者只凭「命中购买术语」入客户表：类型 buyer，b2c，证据为客户原句。
@@ -1907,6 +1909,10 @@ export async function execute({ params, ctx }) {
               });
               ignoredCount += commentResult.ignored ?? 0;
               skipped.push(...commentResult.skipped);
+              // 同一帖的卖家车源也记录评论数，便于运营判断热度。
+              for (const vehicle of parsed.vehicles) {
+                vehicle.commentCount = commentResult.commentCount ?? 0;
+              }
               customers.push(...commentResult.customers.map((customer) => ({ ...groupFields, ...customer })));
             }
           } catch (error) {

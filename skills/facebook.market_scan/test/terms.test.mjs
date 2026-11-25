@@ -96,6 +96,11 @@ test('classifyPostText: price/availability questions without seller context are 
     assert.equal(result.isBuy, true, text);
   }
 
+  // 强购买意图压过“车况”这类弱卖家证据：买家也会说 wants a used car。
+  assert.equal(
+    classifyPostText('A client wants 2015 Nigerian used Toyota Highlander. Send your picture and prize', terms).kind,
+    'buy_intent',
+  );
   // 明确卖家语境仍然优先：车况、库存陈述、多车列表。
   assert.equal(classifyPostText('2017 Toyota Camry, tokunbo, 45,000km', terms).kind, 'sell');
   assert.equal(classifyPostText('Toyota Camry 2015 in stock, call us', terms).kind, 'sell');

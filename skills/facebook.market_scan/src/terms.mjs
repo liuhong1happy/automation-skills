@@ -416,13 +416,16 @@ export function classifyPostText(rawText, terms) {
     ...buyer.weak.generic,
   ];
 
-  // 明确的在售/车况词永远算卖家语境；库存词在问句里（"is it in stock?"）
-  // 更像买家询价，只有非问句才采信；多车列表是弱卖家语境。
+  // 明确的在售词（for sale/selling/出售）永远算卖家语境。车况词（used/
+  // tokunbo/clean）与库存词是弱卖家证据：买家也会说 "wants a used
+  // Highlander"，所以只要出现强购买意图（wants/looking for/interested），
+  // 弱卖家证据就不能把帖子翻成 sell。库存问句（"is it in stock?"）同理。
   const questionLike = /[?？]/.test(text);
   const multiVehicle = buyerStrong.length === 0 && looksLikeMultiVehicleList(text, terms);
+  const strongBuyerIntent = buyer.strong.intent.length > 0;
   const sellerContext = explicitSaleHits.length > 0
-    || conditionHits.length > 0
-    || (!questionLike && inventoryHits.length > 0)
+    || (!strongBuyerIntent && conditionHits.length > 0)
+    || (!questionLike && !strongBuyerIntent && inventoryHits.length > 0)
     || multiVehicle;
 
   let kind = 'ignore';

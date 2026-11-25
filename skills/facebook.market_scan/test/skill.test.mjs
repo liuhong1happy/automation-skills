@@ -269,6 +269,7 @@ test('execute: dealer + comment inquiry produces contract-shaped report', async 
   assert.deepEqual(Object.keys(dealer), [
     'uid', 'name', 'profileUrl', 'pageUrl', 'customerType', 'segment',
     'countryCode', 'countryName', 'region', 'city', 'countrySource', 'countryConfidence',
+    'groupId', 'groupUrl', 'groupName',
     'language', 'confidence', 'score', 'grade', 'source', 'isNew', 'socialAccounts',
     'contact', 'notes', 'tags', 'evidence', 'recentPosts', 'lastPostAt', 'vehicles',
   ]);

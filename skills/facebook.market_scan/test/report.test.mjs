@@ -64,6 +64,7 @@ test('normalizeCustomer: fixed shape, country fields and vehicle caps', () => {
   assert.deepEqual(Object.keys(normalized), [
     'uid', 'name', 'profileUrl', 'pageUrl', 'customerType', 'segment',
     'countryCode', 'countryName', 'region', 'city', 'countrySource', 'countryConfidence',
+    'groupId', 'groupUrl', 'groupName',
     'language', 'confidence', 'score', 'grade', 'source', 'isNew', 'socialAccounts',
     'contact', 'notes', 'tags', 'evidence', 'recentPosts', 'lastPostAt', 'vehicles',
   ]);

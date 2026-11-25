@@ -417,16 +417,19 @@ export function classifyPostText(rawText, terms) {
   const explicitSaleHits = matchTermList(text, terms.sellerContext?.explicit ?? []);
   const inventoryHits = matchTermList(text, terms.sellerContext?.inventory ?? []);
 
-  const isProcure = buyer.strong.procurement.length > 0;
-  // 帖子作者的买家证据只认「明确求购意图」（wants/looking for/need/
-  // interested）。price/available 是车商挂牌的常用词：把它当买家证据会把
+  // need/needs/buy/buying 单独出现时不是求购证据：车源帖也写
+  // “URGENT FUNDS NEEDED”“Gear needs attention”“buy and drive”。
+  const noisyIntent = new Set(['need', 'needs', 'needed', 'buy', 'buying', 'purchase', 'purchasing']);
+  const buyerIntentHits = buyer.strong.intent.filter((term) => !noisyIntent.has(String(term).toLowerCase()));
+  // 只有明确的第一人称/请求式求购才算买家意图。
+  const buyRequest = /\b(?:i|we)\s+(?:need|want|am looking for|are looking for|am searching for|are searching for)\b|\b(?:looking for|searching for|wanted|who has|anyone selling|anybody selling|client wants|customer wants|needed\s+(?:today|now|asap|urgently)|inbox me with (?:the )?price|send (?:your|ur|me your) price)\b/i.test(text);
+  const procurementHits = buyer.strong.procurement
+    .filter((term) => !noisyIntent.has(String(term).toLowerCase()));
+  const isProcure = procurementHits.length > 0;
+  // 帖子作者的买家证据只认「明确求购意图」（wants/looking for/需要）。
+  // price/available 是车商挂牌的常用词：把它当买家证据会把
   // “BYD … Price is negotiable WhatsApp …” 这类在售帖误判成买家。
-  // 真正的询价买家主要来自车商帖下的评论（classifyInquiryText 仍保留价格/
-  // 可用性作为评论强词）。
-  const buyerStrong = [
-    ...buyer.strong.intent,
-    ...buyer.strong.procurement,
-  ];
+  const buyerStrong = [...buyerIntentHits, ...buyer.strong.procurement];
 
   // 明确的在售词（for sale/selling/出售）永远算卖家语境。车况词（used/
   // tokunbo/clean）、现车词与价格/电话是弱卖家证据：买家也会说 "wants a
@@ -434,20 +437,20 @@ export function classifyPostText(rawText, terms) {
   // "still available?"）是买家询价，不算卖家语境。
   const questionLike = /[?？]/.test(text);
   const multiVehicle = buyerStrong.length === 0 && looksLikeMultiVehicleList(text, terms);
-  const strongBuyerIntent = buyer.strong.intent.length > 0;
+  const strongBuyerIntent = buyerIntentHits.length > 0 || buyRequest;
   const numericPrice = hasPriceAmount(text);
   const phoneCTA = hasContactCTA(text);
-  // 第一人称求购（"I need sienna bus to buy if you have ... for sale"）里
-  // 常夹带 for sale；这是买家在问卖家，不是卖家挂牌。
-  const firstPersonBuy = !questionLike
-    && (/\b(?:i|we)\s+(?:need|want|am looking for|are looking for|am searching for|are searching for)\b/i.test(text)
-      || (/\b(?:looking for|searching for)\b/i.test(text)
-        && !/\b(?:i am|i'm|we are|we're|we)\s+(?:selling|sell)\b/i.test(text)));
+  // 求购帖（"I need sienna bus to buy ... for sale"、"Anyone Selling His Car"）
+  // 里常夹带 for sale/selling；这是买家在问卖家，不是卖家挂牌。
+  const firstPersonBuy = !questionLike && buyRequest
+    && !/\b(?:i am|i'm|we are|we're|we)\s+(?:selling|sell)\b/i.test(text);
   // 带金额且自称 owner/distress/tokunbo 的帖子是车源挂牌，哪怕句子里有
   // “need money”；否则 "Distresse GL450 5.5m Owner need money" 会被当成求购。
   const sellerDistress = !questionLike
-    && numericPrice
-    && /\b(?:owner|distress|distressed|tokunbo|duty paid|cleared|direct toks?|urv|accidented)\b/i.test(text);
+    && ((numericPrice
+      && /\b(?:owner|distress|distressed|tokunbo|duty paid|cleared|direct toks?|urv|accidented)\b/i.test(text))
+      // “buy and travel/drive from owner, all car documents” 是卖家的成交话术。
+      || (/\bowner\b/i.test(text) && /\bbuy and (?:travel|drive)\b/i.test(text)));
   const sellerContext = explicitSaleHits.length > 0
     || (!strongBuyerIntent && conditionHits.length > 0)
     || (!questionLike && !strongBuyerIntent && inventoryHits.length > 0)
@@ -532,7 +535,7 @@ export function classifyInquiryText(rawText, terms) {
   const vehicleHits = matchVehicleTerms(text, terms);
 
   // 车商在求购帖下的“我有货/我私信你了/for sale”是卖家回复，不是意向买家。
-  const sellerReply = /(?:\bi\s+(?:have|sent|am selling|sell)\b|\bi've sent\b|check your dm i sent|\bfor sale\b|\bprice is\b|\bmy price\b|\bavailable for\b|\bi can offer\b)/i;
+  const sellerReply = /(?:\bi\s+(?:have|sent|am selling|sell)\b|\bi've sent\b|check your dm i sent|\bfor\s+sale\b|\bforsale\b|\bprice is\b|\bmy price\b|\bavailable for\b|\bi can offer\b)/i;
   if (sellerReply.test(text) && vehicleHits.length > 0) {
     return { ...empty, matchedTerms: vehicleHits, reason: 'seller_reply' };
   }
@@ -543,6 +546,12 @@ export function classifyInquiryText(rawText, terms) {
     && /(?:owner|distress|selling|for sale|tokunbo|duty paid|registered|cleared|direct toks?|available for)/i.test(text)
     && !/[?？]/.test(text);
   if (sellerListing) {
+    return { ...empty, matchedTerms: vehicleHits, reason: 'seller_listing' };
+  }
+  // 整段评论用帖子规则再判一次：带价格/车况/电话/“going for/urgent funds”
+  // 的评论本身就是车源，不是询价。买家问价通常只有 How much/last price。
+  const postVerdict = classifyPostText(text, terms);
+  if (postVerdict.kind === 'sell' && !/\bbudget\b/i.test(text)) {
     return { ...empty, matchedTerms: vehicleHits, reason: 'seller_listing' };
   }
 

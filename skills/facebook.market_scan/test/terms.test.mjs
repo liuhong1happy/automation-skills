@@ -147,6 +147,35 @@ test('classifyPostText: buyer posts with incidental "for sale" stay procurement'
   );
 });
 
+test('classifyPostText: seller listings are not procurement just because of need/buy', async () => {
+  const { terms } = await loadTerms();
+  assert.equal(
+    classifyPostText('Anyone Selling His Car Kindly WhatsApp 0729253461 or Inbox tuuze ASAP', terms).kind,
+    'procure_intent',
+  );
+  for (const text of [
+    'TOYOTA RAV4 2004 SHARP SYSTEM AC NOT CHILLING URGENT FUNDS NEEDED PRICE 2.6M NET BUYER SET',
+    'Toyota RAV4 2008 model Engine Gear(needs attention) Ac NB: (Gear delays hence it needs fix) Price 3.2m',
+    'Lexus Rx 330 in good condition with engine, gear and AC cooling well, buy and travel from owner, all car documents',
+  ]) {
+    assert.equal(classifyPostText(text, terms).kind, 'sell', text);
+  }
+});
+
+test('classifyInquiryText: priced car listings in comments are not inquiries', async () => {
+  const { terms } = await loadTerms();
+  for (const text of [
+    'RM 75800 LOAN/CASH Assalamualaikum wbt & Selamat Sejahtera Toyota Fortuner 2.7 SRZ 4x4 Year 2017 Price RM75800',
+    'PRICE:1.7Million naira FOR MORE PICS YOU CAN CHAT ME Make: Honda Model: Accord Year:2005 Condition: Sound engine',
+    '2014 Range Rover Vouge super sound untampered engine Price: 26M location: Abuja. Call/Dm 09039653346',
+    'Neatly used Toyota Camry For details 08130635809 Automatic transmission Going forsale Ilorin Ac, gear and engine',
+  ]) {
+    assert.equal(classifyInquiryText(text, terms).valid, false, text);
+  }
+  assert.equal(classifyInquiryText('Last price', terms).valid, true);
+  assert.equal(classifyInquiryText('Is it available am interested', terms).valid, true);
+});
+
 test('classifyPostText: distress/owner listings with "need money" stay sell', async () => {
   const { terms } = await loadTerms();
   for (const text of [

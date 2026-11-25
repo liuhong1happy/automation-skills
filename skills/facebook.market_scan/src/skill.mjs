@@ -1,4 +1,4 @@
-// skill: facebook.market_scan@0.1.34
+// skill: facebook.market_scan@0.1.35
 //
 // 一次会话完成 Facebook 车商调研：
 //   关注/好友名单 → 逐人主页（简介 + 近 xDays 帖）→ 车辆术语判定
@@ -46,7 +46,7 @@ import {
 import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.1.34';
+export const version = '0.1.35';
 
 const NAV_TIMEOUT_MAX = 45000;
 const WAIT_FIRST_ARTICLE_MS = 15000;
@@ -418,6 +418,34 @@ function extractPostPage() {
     text = best ?? '';
   }
 
+  // 作者锚点只认个人主页/群组作者链接。群组帖子页也常见
+  // permalink.php?story_fbid=...&id=<uid>（Page 作者），id 就是作者主页 id。
+  const authorFromHref = (href) => {
+    if (!href) return null;
+    try {
+      const u = new URL(href, 'https://www.facebook.com');
+      if (!/(^|\.)facebook\.com$/i.test(u.hostname)) return null;
+      if (u.pathname === '/profile.php') {
+        const id = u.searchParams.get('id');
+        return id && /^\d+$/.test(id) ? `https://www.facebook.com/profile.php?id=${id}` : null;
+      }
+      if (u.pathname === '/permalink.php') {
+        const id = u.searchParams.get('id');
+        return id && /^\d+$/.test(id) ? `https://www.facebook.com/profile.php?id=${id}` : null;
+      }
+      const groupUser = u.pathname.match(/^\/groups\/\d+\/user\/(\d+)\/?$/);
+      if (groupUser) return `https://www.facebook.com/profile.php?id=${groupUser[1]}`;
+      if (/^\/[A-Za-z0-9._-]{2,80}\/?$/.test(u.pathname)) {
+        const slug = u.pathname.replace(/\/+$/, '');
+        if (/^\/(?:groups|pages|photo|reel|watch|story|marketplace|hashtag|events|share|login|help|settings|notifications|messages|friends|followers|following|search|videos|photos)$/i.test(slug)) return null;
+        return `https://www.facebook.com${slug}`;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  };
+
   let authorHref = null;
   let authorName = null;
   for (const anchor of post.querySelectorAll('a[href]')) {
@@ -426,23 +454,32 @@ function extractPostPage() {
     // 评论也是嵌套的 role=article；作者锚点必须属于本帖本身。
     const owner = anchor.parentElement?.closest('[role="article"]');
     if (owner && owner !== post) continue;
-    const ok = /^https?:\/\/(?:www\.|m\.)?facebook\.com\/profile\.php\?id=\d+/.test(href)
-      || /^\/profile\.php\?id=\d+/.test(href)
-      || /^\/groups\/\d+\/user\/\d+/.test(href)
-      || /^https?:\/\/(?:www\.|m\.)?facebook\.com\/[A-Za-z0-9._-]{2,80}\/?$/.test(href)
-      || /^\/[A-Za-z0-9._-]{2,80}\/?$/.test(href);
-    if (!ok) continue;
+    const resolved = authorFromHref(href);
+    if (!resolved) continue;
     const label = clean(anchor.innerText || anchor.textContent);
     // 群组页作者锚点同样可能带「在线状态指示标」；保留链接但不当名字。
     if (/(?:在线状态|online status|指示标|active now)/i.test(label)) {
-      if (!authorHref) authorHref = href;
+      if (!authorHref) authorHref = resolved;
       continue;
     }
-    if (!label || label.length > 100 || uiLabels.test(label)) continue;
-    if (/^\/(?:groups|pages|photo|reel|watch|story|marketplace|hashtag|events|share|login|help|settings|notifications|messages|friends|followers|following|search|videos|photos)\/?$/i.test(href)) continue;
-    authorHref = href;
+    if (!label || label.length > 100 || uiLabels.test(label) || /^\d+\s*(?:分钟|小时|天|周|个月|年)前$/.test(label)) {
+      if (!authorHref) authorHref = resolved;
+      continue;
+    }
+    authorHref = resolved;
     authorName = label;
     break;
+  }
+  // 作者链接存在但锚点文字是时间/空（Page 以 permalink.php 呈现）时，从
+  // 帖子头部标题取名字；标题在群名之后的第一行。
+  if (authorHref && !authorName) {
+    for (const heading of post.querySelectorAll('h2, h3')) {
+      const value = clean(heading.innerText);
+      if (value && value.length <= 100 && !uiLabels.test(value)) {
+        authorName = value;
+        break;
+      }
+    }
   }
 
   let postedAt = null;
@@ -1810,7 +1847,11 @@ export async function execute({ params, ctx }) {
               continue;
             }
 
-            const authorHrefResolved = pageInfo?.authorHref ?? raw.authorHref;
+            // 群组信息流卡片的作者锚点可能是浏览者/评论者/推荐人，不能当作者；
+            // 只有帖子页解析不到作者时才允许 Page 信息流回退到卡片作者。
+            const authorHrefResolved = pageInfo
+              ? (pageInfo.authorHref ?? (target.kind === 'page' ? raw.authorHref : null))
+              : raw.authorHref;
             const authorProfile = authorHrefResolved ? parseProfileLink(authorHrefResolved) : null;
             if (!authorProfile) {
               feedStats.noAuthor += 1;

@@ -367,7 +367,8 @@ const PHONE_RE = /\+?\d[\d\s().-]{6,}\d/;
 
 /** 帖子里出现币种/金额才算“报价”，只出现 price 单词不算。 */
 function hasPriceAmount(text) {
-  return PRICE_CURRENCY_RE.test(text) && /\d/.test(text);
+  if (!/\d/.test(text)) return false;
+  return PRICE_CURRENCY_RE.test(text) || /\d+(?:[.,]\d+)?\s*(?:m|million|k)\b/i.test(text);
 }
 
 /** 卖家常用 "Call/WhatsApp + 数字号码" 的成交方式。 */
@@ -518,6 +519,15 @@ export function classifyInquiryText(rawText, terms) {
   const sellerReply = /(?:\bi\s+(?:have|sent|am selling|sell)\b|\bi've sent\b|check your dm i sent|\bfor sale\b|\bprice is\b|\bmy price\b|\bavailable for\b|\bi can offer\b)/i;
   if (sellerReply.test(text) && vehicleHits.length > 0) {
     return { ...empty, matchedTerms: vehicleHits, reason: 'seller_reply' };
+  }
+  // 评论本身就是一条带价格的车源（distress sale / tokunbo / duty paid / owner need money），
+  // 不是询价买家；买家问价通常没有金额，或使用 budget。
+  const sellerListing = vehicleHits.length > 0
+    && hasPriceAmount(text)
+    && /(?:owner|distress|selling|for sale|tokunbo|duty paid|registered|cleared|direct toks?|available for)/i.test(text)
+    && !/[?？]/.test(text);
+  if (sellerListing) {
+    return { ...empty, matchedTerms: vehicleHits, reason: 'seller_listing' };
   }
 
   let intent = 'other';

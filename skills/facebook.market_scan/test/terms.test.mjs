@@ -99,7 +99,11 @@ test('classifyPostText: price/availability questions without seller context are 
   // 强购买意图压过“车况”这类弱卖家证据：买家也会说 wants a used car。
   assert.equal(
     classifyPostText('A client wants 2015 Nigerian used Toyota Highlander. Send your picture and prize', terms).kind,
-    'buy_intent',
+    'procure_intent',
+  );
+  assert.equal(
+    classifyPostText('Highlander 2015 Needed today today please inbox me with price now. Asap', terms).kind,
+    'procure_intent',
   );
   // 明确卖家语境仍然优先：车况、库存陈述、多车列表。
   assert.equal(classifyPostText('2017 Toyota Camry, tokunbo, 45,000km', terms).kind, 'sell');
@@ -111,7 +115,7 @@ test('classifyPostText: price/availability questions without seller context are 
   // 买家列多个备选不算多车列表。
   assert.equal(
     classifyPostText('Looking for a 2015 Camry or a 2018 Accord', terms).kind,
-    'buy_intent',
+    'procure_intent',
   );
 });
 
@@ -135,11 +139,11 @@ test('classifyPostText: buyer and procurement posts are recognized', async () =>
   const { terms } = await loadTerms();
   assert.equal(
     classifyPostText('Looking for a clean Corolla 2016, budget 8m, DM me', terms).kind,
-    'buy_intent',
+    'procure_intent',
   );
   assert.equal(
     classifyPostText('我想买一台丰田凯美瑞，预算 8 万', terms).kind,
-    'buy_intent',
+    'procure_intent',
   );
   assert.equal(
     classifyPostText('We buy in bulk, need 20 units of Toyota Hilux', terms).kind,

@@ -446,7 +446,9 @@ export function classifyPostText(rawText, terms) {
   } else if (explicitSaleHits.length > 0) {
     kind = 'sell';
   } else if (strongBuyerIntent) {
-    kind = 'buy_intent';
+    // 发帖求购（wants/looking for/needed）是采购需求，归 procurement；
+    // 车商帖评论里的 How much/last price 才是意向买家 buy_intent。
+    kind = 'procure_intent';
   } else if (sellerContext) {
     // 车况/现车/价格/电话 → 车商在售。
     kind = 'sell';

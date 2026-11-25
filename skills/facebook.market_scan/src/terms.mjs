@@ -423,12 +423,6 @@ export function classifyPostText(rawText, terms) {
     ...buyer.strong.intent,
     ...buyer.strong.procurement,
   ];
-  const buyerContext = [
-    ...buyer.strong.intent,
-    ...buyer.weak.contact,
-    ...buyer.weak.tradeMethod,
-    ...buyer.weak.generic,
-  ];
 
   // 明确的在售词（for sale/selling/出售）永远算卖家语境。车况词（used/
   // tokunbo/clean）、现车词与价格/电话是弱卖家证据：买家也会说 "wants a
@@ -460,9 +454,9 @@ export function classifyPostText(rawText, terms) {
     && (buyer.strong.price.length > 0 || buyer.strong.availability.length > 0 || inventoryHits.length > 0)) {
     // 问句形式的询价：how much / price? / still available? / in stock?
     kind = 'buy_intent';
-  } else if (buyerContext.length > 0) {
-    kind = 'buy_intent';
   }
+  // 只有弱买家词（DM/详情/位置等）而没有明确求购意图的帖子不判买家：
+  // "DM for details" 更可能是车商广告；判定不了就 ignore。
 
   return {
     kind,

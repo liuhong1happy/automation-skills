@@ -85,31 +85,31 @@ const EXPLICIT_SALE_TERMS = Object.freeze([
 
 const INVENTORY_TERMS = Object.freeze([
   // en
-  'in stock', 'stock', 'showroom', 'dealership',
+  'available', 'in stock', 'stock', 'showroom', 'dealership',
   // fr
-  'en stock', 'stock', 'concession',
+  'disponible', 'en stock', 'stock', 'concession',
   // pt
-  'em stock', 'estoque', 'loja',
+  'disponível', 'em stock', 'estoque', 'loja',
   // ar
-  'في المخزون', 'معرض',
+  'متوفر', 'في المخزون', 'معرض',
   // sw
-  'stock', 'kituo',
+  'inapatikana', 'stock', 'kituo',
   // vi
-  'tồn kho', 'showroom',
+  'còn hàng', 'tồn kho', 'showroom',
   // id
-  'stok', 'showroom',
+  'tersedia', 'stok', 'showroom',
   // th
-  'สต็อก', 'โชว์รูม',
+  'มีสินค้า', 'สต็อก', 'โชว์รูม',
   // ms
-  'stok', 'showroom',
+  'tersedia', 'stok', 'showroom',
   // ru
-  'на складе', 'автосалон',
+  'в наличии', 'на складе', 'автосалон',
   // uz
-  'omborda', 'salon',
+  'mavjud', 'omborda', 'salon',
   // kk
-  'қоймада', 'автосалон',
+  'бар', 'қоймада', 'автосалон',
   // zh
-  '现货', '车源', '展厅',
+  '有现车', '现货', '车源', '展厅',
 ]);
 
 const EXPLICIT_SALE_NORMS = new Set(EXPLICIT_SALE_TERMS.map(normalizeForMatch));
@@ -361,6 +361,20 @@ export function hasMeaningfulText(rawText) {
  * 单独的价格/可用性不再算在售证据：没有卖家语境时它们归入买家询价。
  * 返回 { kind: sell|buy_intent|procure_intent|ignore, ... , matchedTerms }。
  */
+const PRICE_CURRENCY_RE = /(?:[$€£₦¥]|\b(?:NGN|GHC|KES|TZS|UGX|USD|AED|SAR|VND|IDR|THB|MYR|PHP|KZT|UZS|RUB|CNY|XOF|XAF|ETB|ZAR|EGP|MAD)\s*\d|naira|cedis|shillings?|dollars?|dirhams?|rand|birr)/i;
+const CONTACT_RE = /\b(?:call|whatsapp|whats app|contact|dm|inbox|message)\b|联系|致电/i;
+const PHONE_RE = /\+?\d[\d\s().-]{6,}\d/;
+
+/** 帖子里出现币种/金额才算“报价”，只出现 price 单词不算。 */
+function hasPriceAmount(text) {
+  return PRICE_CURRENCY_RE.test(text) && /\d/.test(text);
+}
+
+/** 卖家常用 "Call/WhatsApp + 数字号码" 的成交方式。 */
+function hasContactCTA(text) {
+  return CONTACT_RE.test(text) && PHONE_RE.test(text);
+}
+
 export function classifyPostText(rawText, terms) {
   const text = String(rawText ?? '');
   const empty = {
@@ -400,42 +414,53 @@ export function classifyPostText(rawText, terms) {
   const inventoryHits = matchTermList(text, terms.sellerContext?.inventory ?? []);
 
   const isProcure = buyer.strong.procurement.length > 0;
-  // 买家强词（询价 / 可用性 / 购买意向 / 采购）。没有卖家语境时，它们才是
-  // 判定 buy_intent 的主证据；价格与可用性不再单独作为 sale 证据。
+  // 帖子作者的买家证据只认「明确求购意图」（wants/looking for/need/
+  // interested）。price/available 是车商挂牌的常用词：把它当买家证据会把
+  // “BYD … Price is negotiable WhatsApp …” 这类在售帖误判成买家。
+  // 真正的询价买家主要来自车商帖下的评论（classifyInquiryText 仍保留价格/
+  // 可用性作为评论强词）。
   const buyerStrong = [
-    ...buyer.strong.price,
-    ...buyer.strong.availability,
     ...buyer.strong.intent,
     ...buyer.strong.procurement,
   ];
   const buyerContext = [
     ...buyer.strong.intent,
-    ...buyer.strong.availability,
     ...buyer.weak.contact,
     ...buyer.weak.tradeMethod,
     ...buyer.weak.generic,
   ];
 
   // 明确的在售词（for sale/selling/出售）永远算卖家语境。车况词（used/
-  // tokunbo/clean）与库存词是弱卖家证据：买家也会说 "wants a used
-  // Highlander"，所以只要出现强购买意图（wants/looking for/interested），
-  // 弱卖家证据就不能把帖子翻成 sell。库存问句（"is it in stock?"）同理。
+  // tokunbo/clean）、现车词与价格/电话是弱卖家证据：买家也会说 "wants a
+  // used Highlander"，所以强购买意图会压过这些弱证据。问句（"how much?"、
+  // "still available?"）是买家询价，不算卖家语境。
   const questionLike = /[?？]/.test(text);
   const multiVehicle = buyerStrong.length === 0 && looksLikeMultiVehicleList(text, terms);
   const strongBuyerIntent = buyer.strong.intent.length > 0;
+  const numericPrice = hasPriceAmount(text);
+  const phoneCTA = hasContactCTA(text);
   const sellerContext = explicitSaleHits.length > 0
     || (!strongBuyerIntent && conditionHits.length > 0)
     || (!questionLike && !strongBuyerIntent && inventoryHits.length > 0)
+    || (!questionLike && !strongBuyerIntent && (priceHits.length > 0 || numericPrice || phoneCTA))
     || multiVehicle;
 
   let kind = 'ignore';
   const reason = 'no_signal';
   if (isProcure) {
     kind = 'procure_intent';
-  } else if (sellerContext) {
-    // 有明确交易/车况/库存语境 → 车商在售（即使文案里带 "looking for" 也是招揽买家）。
+  } else if (explicitSaleHits.length > 0) {
     kind = 'sell';
-  } else if (buyerStrong.length > 0 || buyerContext.length > 0) {
+  } else if (strongBuyerIntent) {
+    kind = 'buy_intent';
+  } else if (sellerContext) {
+    // 车况/现车/价格/电话 → 车商在售。
+    kind = 'sell';
+  } else if (questionLike
+    && (buyer.strong.price.length > 0 || buyer.strong.availability.length > 0 || inventoryHits.length > 0)) {
+    // 问句形式的询价：how much / price? / still available? / in stock?
+    kind = 'buy_intent';
+  } else if (buyerContext.length > 0) {
     kind = 'buy_intent';
   }
 

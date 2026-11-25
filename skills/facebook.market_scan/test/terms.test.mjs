@@ -115,6 +115,22 @@ test('classifyPostText: price/availability questions without seller context are 
   );
 });
 
+test('classifyPostText: dealer listings with price/availability/phone stay sell', async () => {
+  const { terms } = await loadTerms();
+  for (const text of [
+    'BYD SEALION O6 Price is negotiable WhatsApp: 055 999 2415 After-sale service also available',
+    'S580 2023 model 218 million naira to doorstep BMW 760i 2024 model 230 million naira to doorstep Call or WhatsApp +971504962941',
+    'Freshly Cleared 2021 Toyota Haice SuperGL GHC785,000 Automatic Transmission 3.5L Diesel Engine 13 Seater',
+    'Lexus ES350 2008 Direct Toks With A Distress Sale Price: 9.5M Buyer Settle',
+    '2021 Mercedes-Benz GLE 53 AMG SUV available now at Drip Cars NIG. car financing and swap available. inspection welcome before payment. enquiries: 0703',
+  ]) {
+    const result = classifyPostText(text, terms);
+    assert.equal(result.kind, 'sell', text);
+  }
+  // 询价买家主要来自评论。
+  assert.equal(classifyInquiryText('How much?', terms).valid, true);
+});
+
 test('classifyPostText: buyer and procurement posts are recognized', async () => {
   const { terms } = await loadTerms();
   assert.equal(

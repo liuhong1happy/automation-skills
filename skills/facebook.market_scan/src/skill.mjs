@@ -1,4 +1,4 @@
-// skill: facebook.market_scan@0.1.22
+// skill: facebook.market_scan@0.1.23
 //
 // 一次会话完成 Facebook 车商调研：
 //   关注/好友名单 → 逐人主页（简介 + 近 xDays 帖）→ 车辆术语判定
@@ -45,7 +45,7 @@ import {
 import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.1.22';
+export const version = '0.1.23';
 
 const NAV_TIMEOUT_MAX = 45000;
 const WAIT_FIRST_ARTICLE_MS = 15000;
@@ -525,6 +525,24 @@ function extractCommentThread() {
     if (comments.length >= 100) break;
   }
 
+  // 新版帖子页的一级评论有时不是帖子的嵌套 article，而是顶层兄弟节点。
+  // 用 Facebook 的 “Comment by …” aria-label 兜底定位，避免明明有评论却抽到 0。
+  if (comments.length === 0) {
+    const seenArticles = new Set();
+    for (const node of document.querySelectorAll('[aria-label]')) {
+      const label = clean(node.getAttribute('aria-label'));
+      if (!/^comment by\s+/i.test(label)) continue;
+      const article = node.closest('[role="article"]') ?? node.parentElement;
+      if (!article || article === post || seenArticles.has(article)) continue;
+      seenArticles.add(article);
+      const parsed = readComment(article);
+      if (parsed) {
+        comments.push({ ...parsed, ariaLabel: parsed.ariaLabel || label });
+      }
+      if (comments.length >= 100) break;
+    }
+  }
+
   // 页面上「12 comments / 查看全部 12 条评论」等可见计数。抽不到给 null，
   // 由 collectCommenters 用 shouldReportCommentsUnavailable 判断
   // “显示有评论但一条都没抽到”。
@@ -875,6 +893,25 @@ async function collectCommenters(page, ctx, deadline, {
   if (deadlineHit) {
     // 到点不再冒险多做一次页面求值，把已读到的部分留在结果里。
     return result;
+  }
+
+  // 评论在首屏下方，先滚动触发懒加载，再抽取；否则页面显示 25 条评论但 DOM 里 0 条。
+  for (let round = 0; round < 3; round += 1) {
+    try {
+      await ctx.sdk.abortable(
+        page.evaluate(() => window.scrollBy(0, 1400)),
+        ctx.signal,
+      );
+    } catch (error) {
+      if (isAbort(error, ctx.sdk)) throw error;
+      break;
+    }
+    await sleepAbortable(ctx, 700);
+  }
+  try {
+    await ctx.sdk.abortable(page.evaluate(expandMoreComments), ctx.signal);
+  } catch {
+    // 展开失败不影响已渲染评论的抽取。
   }
 
   let thread;

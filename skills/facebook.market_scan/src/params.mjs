@@ -406,6 +406,14 @@ export function parseProfileLink(rawHref, baseUrl = 'https://www.facebook.com/')
     return null;
   }
 
+  // 群组内的“作者/评论人”链接是 /groups/<gid>/user/<uid>/，不是单段 slug。
+  // 不识别它会让群组车帖的作者全部落到 author_unavailable，帖子白打开。
+  if (segments[0] === 'groups' && segments[2] === 'user'
+    && segments.length >= 4 && /^\d{3,}$/.test(segments[3])) {
+    const id = segments[3];
+    return { profileUrl: `https://www.facebook.com/profile.php?id=${id}`, userId: id };
+  }
+
   if (NON_PROFILE_FIRST_SEGMENTS.has(segments[0].toLowerCase())) return null;
   if (segments.length !== 1) return null;
 

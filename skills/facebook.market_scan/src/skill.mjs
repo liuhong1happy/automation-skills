@@ -1,4 +1,4 @@
-// skill: facebook.market_scan@0.1.2
+// skill: facebook.market_scan@0.1.16
 //
 // 一次会话完成 Facebook 车商调研：
 //   关注/好友名单 → 逐人主页（简介 + 近 xDays 帖）→ 车辆术语判定
@@ -45,7 +45,7 @@ import {
 import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.1.15';
+export const version = '0.1.16';
 
 const NAV_TIMEOUT_MAX = 45000;
 const WAIT_FIRST_ARTICLE_MS = 15000;
@@ -400,8 +400,12 @@ function extractPostPage() {
   for (const anchor of post.querySelectorAll('a[href]')) {
     const href = anchor.getAttribute('href');
     if (!href) continue;
+    // 评论也是嵌套的 role=article；作者锚点必须属于本帖本身。
+    const owner = anchor.parentElement?.closest('[role="article"]');
+    if (owner && owner !== post) continue;
     const ok = /^https?:\/\/(?:www\.|m\.)?facebook\.com\/profile\.php\?id=\d+/.test(href)
       || /^\/profile\.php\?id=\d+/.test(href)
+      || /^\/groups\/\d+\/user\/\d+/.test(href)
       || /^https?:\/\/(?:www\.|m\.)?facebook\.com\/[A-Za-z0-9._-]{2,80}\/?$/.test(href)
       || /^\/[A-Za-z0-9._-]{2,80}\/?$/.test(href);
     if (!ok) continue;

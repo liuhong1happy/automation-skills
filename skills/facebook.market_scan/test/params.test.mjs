@@ -175,6 +175,12 @@ test('profile/list helpers: canonical profile URLs and list fallbacks', () => {
     profileUrl: 'https://www.facebook.com/profile.php?id=100012345',
     userId: '100012345',
   });
+  // 群组卡片/帖子页的作者链接是 /groups/<gid>/user/<uid>/；不识别会丢掉整个群组产出。
+  assert.deepEqual(parseProfileLink('/groups/837314968022775/user/61555875674144/'), {
+    profileUrl: 'https://www.facebook.com/profile.php?id=61555875674144',
+    userId: '61555875674144',
+  });
+  assert.equal(parseProfileLink('/groups/837314968022775/user/not-a-number/'), null);
   assert.equal(defaultListUrl('following'), 'https://www.facebook.com/me/following');
   assert.equal(defaultListUrl('friends'), 'https://www.facebook.com/me/friends');
   assert.equal(buildListUrl('https://www.facebook.com/profile.php?id=100012345', 'friends'),

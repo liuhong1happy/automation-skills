@@ -514,6 +514,12 @@ export function classifyInquiryText(rawText, terms) {
   const buyer = matchBuyerTerms(text, terms);
   const vehicleHits = matchVehicleTerms(text, terms);
 
+  // 车商在求购帖下的“我有货/我私信你了/for sale”是卖家回复，不是意向买家。
+  const sellerReply = /(?:\bi\s+(?:have|sent|am selling|sell)\b|\bi've sent\b|check your dm i sent|\bfor sale\b|\bprice is\b|\bmy price\b|\bavailable for\b|\bi can offer\b)/i;
+  if (sellerReply.test(text) && vehicleHits.length > 0) {
+    return { ...empty, matchedTerms: vehicleHits, reason: 'seller_reply' };
+  }
+
   let intent = 'other';
   let matchedTerms = [];
   if (buyer.strong.intent.length > 0 || buyer.strong.procurement.length > 0) {

@@ -218,6 +218,8 @@ test('classifyInquiryText: negations, weak-only, emoji and non-buyer chatter are
   assert.equal(weakWithContext.valid, true);
   assert.equal(weakWithContext.intent, 'contact');
 
+  assert.equal(classifyInquiryText('Check your DM I sent you a direct Tokunbo 2015 Highlander', terms).valid, false);
+  assert.equal(classifyInquiryText('I have Toks for 19.5', terms).valid, false);
   const weakWithPrice = classifyInquiryText('PM me your price', terms);
   assert.equal(weakWithPrice.valid, true);
   assert.equal(weakWithPrice.intent, 'price_ask');

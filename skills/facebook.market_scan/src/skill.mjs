@@ -1,4 +1,4 @@
-// skill: facebook.market_scan@0.1.23
+// skill: facebook.market_scan@0.1.24
 //
 // 一次会话完成 Facebook 车商调研：
 //   关注/好友名单 → 逐人主页（简介 + 近 xDays 帖）→ 车辆术语判定
@@ -45,7 +45,7 @@ import {
 import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.1.23';
+export const version = '0.1.24';
 
 const NAV_TIMEOUT_MAX = 45000;
 const WAIT_FIRST_ARTICLE_MS = 15000;
@@ -354,7 +354,7 @@ function extractFeedPosts({ limit }) {
 
 /** 点开正文的「… 展开 / See more」，只展开文本，不点赞/评论/分享。 */
 function expandSeeMore() {
-  const pattern = /^(?:…\s*)?(?:see more|展开|voir plus|ver más|mehr anzeigen|المزيد)$/i;
+  const pattern = /^(?:…\s*)?(?:see more|展开|voir plus|ver más|mehr anzeigen|المزيد|查看全部\s*\d*\s*条?评论|查看\d+条回复)$/i;
   const candidates = document.querySelectorAll('div[role="button"], span[role="button"], div[tabindex], a[role="button"]');
   let clicked = 0;
   for (const element of candidates) {
@@ -539,6 +539,20 @@ function extractCommentThread() {
       if (parsed) {
         comments.push({ ...parsed, ariaLabel: parsed.ariaLabel || label });
       }
+      if (comments.length >= 100) break;
+    }
+  }
+  // 仍为空时，扫描页面上所有非帖子 article（评论可能是顶层兄弟而非帖子的子节点）。
+  if (comments.length === 0) {
+    const seenText = new Set();
+    for (const article of articles) {
+      if (article === post || article.contains(post)) continue;
+      const parsed = readComment(article);
+      if (!parsed || !parsed.comment) continue;
+      const key = parsed.comment.slice(0, 120);
+      if (seenText.has(key)) continue;
+      seenText.add(key);
+      comments.push(parsed);
       if (comments.length >= 100) break;
     }
   }

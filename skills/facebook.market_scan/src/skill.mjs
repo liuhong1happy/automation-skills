@@ -1,4 +1,4 @@
-// skill: facebook.market_scan@0.1.39
+// skill: facebook.market_scan@0.1.44
 //
 // 一次会话完成 Facebook 车商调研：
 //   关注/好友名单 → 逐人主页（简介 + 近 xDays 帖）→ 车辆术语判定
@@ -47,7 +47,7 @@ import {
 import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.1.39';
+export const version = '0.1.44';
 
 const NAV_TIMEOUT_MAX = 45000;
 const WAIT_FIRST_ARTICLE_MS = 15000;
@@ -141,9 +141,12 @@ function extractListCandidates() {
 
   const looksLikeProfileHref = (href) => {
     if (!href) return false;
-    if (/^\/profile\.php\?id=\d+/.test(href)) return !/[?&]sk=/.test(href);
-    if (!/^\/[A-Za-z0-9._-]{2,120}\/?$/.test(href)) return false;
-    return !/^\/(?:groups|pages|photo|reel|reels|watch|story|stories|share|marketplace|hashtag|events|home|comet|me|friends|followers|following|search|notifications|messages|bookmarks|saved|settings|help|live|gaming|fundraisers|memories|photos|albums|about|reviews|services|shop|ads|business|developer|notes|places|weather|offers|jobs|public|watchparty|music|podcast|meta|terms|cookie|legal|payments|feed|email|pokes|lists|media|community)\/?$/i.test(href);
+    // 关注/好友页现在返回绝对地址 https://www.facebook.com/profile.php?id=…，
+    // 旧逻辑只认以 / 开头的相对地址，导致列表永远 0 人。
+    const pathOnly = href.replace(/^https?:\/\/(?:www\.|m\.)?facebook\.com/i, '');
+    if (/^\/profile\.php\?id=\d+/.test(pathOnly)) return !/[?&]sk=/.test(pathOnly);
+    if (!/^\/[A-Za-z0-9._-]{2,120}\/?$/.test(pathOnly)) return false;
+    return !/^\/(?:groups|pages|photo|reel|reels|watch|story|stories|share|marketplace|hashtag|events|home|comet|me|friends|followers|following|search|notifications|messages|bookmarks|saved|settings|help|live|gaming|fundraisers|memories|photos|albums|about|reviews|services|shop|ads|business|developer|notes|places|weather|offers|jobs|public|watchparty|music|podcast|meta|terms|cookie|legal|payments|feed|email|pokes|lists|media|community)\/?$/i.test(pathOnly);
   };
 
   const scope = document.querySelector('div[role="main"]') || document.body;
@@ -882,6 +885,24 @@ function pickFeedPermalink(hrefs) {
   return null;
 }
 
+/** 帖子页是否仍停在目标帖子：被重定向到群首页/登录页时不能拿首条帖子顶替。 */
+function postPermalinkMatches(currentUrl, targetUrl) {
+  const idOf = (value) => {
+    try {
+      const u = new URL(value, 'https://www.facebook.com');
+      if (!/(^|\.)facebook\.com$/i.test(u.hostname)) return null;
+      const byPath = u.pathname.match(/\/(?:posts|permalink)\/([^/?#]+)/);
+      if (byPath) return byPath[1];
+      return u.searchParams.get('story_fbid');
+    } catch {
+      return null;
+    }
+  };
+  const target = idOf(targetUrl);
+  if (!target) return true;
+  return idOf(currentUrl) === target;
+}
+
 /**
  * 用本地术语表把一条帖子变成车辆关联。
  * 返回 { kind, vehicles, analysis }；kind=ignore 时 vehicles 为空。
@@ -936,6 +957,10 @@ async function collectCommenters(page, ctx, deadline, {
       .filter(Boolean),
   );
   await navigate(page, postUrl, ctx, deadline, 'post permalink');
+  if (!postPermalinkMatches(page.url(), postUrl)) {
+    result.skipped.push({ stage: 'comments', target: postUrl, reason: 'post_redirected' });
+    return result;
+  }
 
   try {
     await ctx.sdk.abortable(
@@ -1832,6 +1857,11 @@ export async function execute({ params, ctx }) {
           postBudget.used += 1;
           try {
             await navigate(page, raw.url, ctx, deadline, `${target.kind} post`);
+            if (!postPermalinkMatches(page.url(), raw.url)) {
+              feedStats.postErrors += 1;
+              skipped.push({ stage: target.kind, target: raw.url, reason: 'post_redirected' });
+              continue;
+            }
             await assertSession(page, ctx, options.accountRef, options.headless, `${target.kind} post`);
             // 永久链接页的正文也可能折叠在「… 展开 / See more」后。
             await ctx.sdk.abortable(page.evaluate(expandSeeMore), ctx.signal).catch(() => {});

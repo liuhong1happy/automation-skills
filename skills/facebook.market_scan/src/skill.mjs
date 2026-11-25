@@ -1,4 +1,4 @@
-// skill: facebook.market_scan@0.1.16
+// skill: facebook.market_scan@0.1.17
 //
 // 一次会话完成 Facebook 车商调研：
 //   关注/好友名单 → 逐人主页（简介 + 近 xDays 帖）→ 车辆术语判定
@@ -45,7 +45,7 @@ import {
 import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.1.16';
+export const version = '0.1.17';
 
 const NAV_TIMEOUT_MAX = 45000;
 const WAIT_FIRST_ARTICLE_MS = 15000;
@@ -319,6 +319,12 @@ function extractFeedPosts({ limit }) {
         || /^\/groups\/\d+\/user\/\d+/.test(href)
         || (/^\/[A-Za-z0-9._-]{2,120}\/?$/.test(href) && !/^\/(?:groups|pages|photo|reel|watch|story|marketplace|hashtag|events|share|login|help|settings|notifications|messages|friends|followers|following|search|watch|videos|photos)\/?$/i.test(href));
       const label = clean(anchor.innerText || anchor.textContent);
+      // 头像上的绿点会以「在线状态指示标 在线 / online status indicator」的
+      // 无障碍文本混进锚点 innerText；保留 href，但不能把它当客户名。
+      if (/(?:在线状态|online status|指示标|active now)/i.test(label)) {
+        if (!authorHref) authorHref = href;
+        continue;
+      }
       if (isProfile && label && label.length <= 100 && !uiLabels.test(label)) {
         authorHref = href;
         authorName = label;
@@ -410,6 +416,11 @@ function extractPostPage() {
       || /^\/[A-Za-z0-9._-]{2,80}\/?$/.test(href);
     if (!ok) continue;
     const label = clean(anchor.innerText || anchor.textContent);
+    // 群组页作者锚点同样可能带「在线状态指示标」；保留链接但不当名字。
+    if (/(?:在线状态|online status|指示标|active now)/i.test(label)) {
+      if (!authorHref) authorHref = href;
+      continue;
+    }
     if (!label || label.length > 100 || uiLabels.test(label)) continue;
     if (/^\/(?:groups|pages|photo|reel|watch|story|marketplace|hashtag|events|share|login|help|settings|notifications|messages|friends|followers|following|search|videos|photos)\/?$/i.test(href)) continue;
     authorHref = href;

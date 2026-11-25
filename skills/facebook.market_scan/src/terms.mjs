@@ -368,7 +368,10 @@ const PHONE_RE = /\+?\d[\d\s().-]{6,}\d/;
 /** 帖子里出现币种/金额才算“报价”，只出现 price 单词不算。 */
 function hasPriceAmount(text) {
   if (!/\d/.test(text)) return false;
-  return PRICE_CURRENCY_RE.test(text) || /\d+(?:[.,]\d+)?\s*(?:m|million|k)\b/i.test(text);
+  return PRICE_CURRENCY_RE.test(text)
+    || /\d+(?:[.,]\d+)?\s*(?:m|million|k)\b/i.test(text)
+    // "Price: 65,000"、"ask price 8500"：有 price/asking 标签且紧跟金额。
+    || /\b(?:price|asking)\b\s*[:=]?\s*[^\d\n]{0,4}\d/i.test(text);
 }
 
 /** 卖家常用 "Call/WhatsApp + 数字号码" 的成交方式。 */
@@ -434,6 +437,17 @@ export function classifyPostText(rawText, terms) {
   const strongBuyerIntent = buyer.strong.intent.length > 0;
   const numericPrice = hasPriceAmount(text);
   const phoneCTA = hasContactCTA(text);
+  // 第一人称求购（"I need sienna bus to buy if you have ... for sale"）里
+  // 常夹带 for sale；这是买家在问卖家，不是卖家挂牌。
+  const firstPersonBuy = !questionLike
+    && (/\b(?:i|we)\s+(?:need|want|am looking for|are looking for|am searching for|are searching for)\b/i.test(text)
+      || (/\b(?:looking for|searching for)\b/i.test(text)
+        && !/\b(?:i am|i'm|we are|we're|we)\s+(?:selling|sell)\b/i.test(text)));
+  // 带金额且自称 owner/distress/tokunbo 的帖子是车源挂牌，哪怕句子里有
+  // “need money”；否则 "Distresse GL450 5.5m Owner need money" 会被当成求购。
+  const sellerDistress = !questionLike
+    && numericPrice
+    && /\b(?:owner|distress|distressed|tokunbo|duty paid|cleared|direct toks?|urv|accidented)\b/i.test(text);
   const sellerContext = explicitSaleHits.length > 0
     || (!strongBuyerIntent && conditionHits.length > 0)
     || (!questionLike && !strongBuyerIntent && inventoryHits.length > 0)
@@ -442,7 +456,9 @@ export function classifyPostText(rawText, terms) {
 
   let kind = 'ignore';
   const reason = 'no_signal';
-  if (isProcure) {
+  if (sellerDistress) {
+    kind = 'sell';
+  } else if (isProcure || firstPersonBuy) {
     kind = 'procure_intent';
   } else if (explicitSaleHits.length > 0) {
     kind = 'sell';

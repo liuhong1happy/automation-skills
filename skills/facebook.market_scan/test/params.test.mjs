@@ -14,6 +14,7 @@ import {
   normalizeGroupUrl,
   normalizePageUrl,
   normalizeParams,
+  parseCommentPermalink,
   parseFacebookTime,
   parsePostPermalink,
   parseProfileLink,
@@ -168,6 +169,23 @@ test('URL helpers: sanitize only facebook.com https, preserve post/photo links',
   assert.equal(sanitizeFacebookUrl('https://evil.com/john'), null);
   assert.equal(parsePostPermalink('https://www.facebook.com/john/posts/123'), 'https://www.facebook.com/john/posts/123');
   assert.equal(parsePostPermalink('https://www.facebook.com/groups/1/posts/2'), null);
+});
+
+test('comment permalinks keep comment_id and drop tracking params', () => {
+  assert.equal(
+    parseCommentPermalink('https://www.facebook.com/groups/123/posts/456/?comment_id=789&__cft__[0]=abc'),
+    'https://www.facebook.com/groups/123/posts/456?comment_id=789',
+  );
+  assert.equal(
+    parseCommentPermalink('/john/posts/123?comment_id=9&reply_comment_id=10&__tn__=R'),
+    'https://www.facebook.com/john/posts/123?comment_id=9&reply_comment_id=10',
+  );
+  assert.equal(
+    parseCommentPermalink('https://www.facebook.com/permalink.php?story_fbid=1&id=2&comment_id=3&__cft__[0]=x'),
+    'https://www.facebook.com/permalink.php?story_fbid=1&id=2&comment_id=3',
+  );
+  assert.equal(parseCommentPermalink('https://www.facebook.com/john/posts/123'), null);
+  assert.equal(parseCommentPermalink('https://evil.com/john/posts/123?comment_id=1'), null);
 });
 
 test('profile/list helpers: canonical profile URLs and list fallbacks', () => {

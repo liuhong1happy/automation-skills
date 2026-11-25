@@ -135,6 +135,30 @@ test('classifyPostText: dealer listings with price/availability/phone stay sell'
   assert.equal(classifyInquiryText('How much?', terms).valid, true);
 });
 
+test('classifyPostText: buyer posts with incidental "for sale" stay procurement', async () => {
+  const { terms } = await loadTerms();
+  assert.equal(
+    classifyPostText('I need sienna bus to buy if you have sienna bus for sale post what you have very urgent Admin please approve it', terms).kind,
+    'procure_intent',
+  );
+  assert.equal(
+    classifyPostText('We need 10 units of Hilux, if you have them for sale send price', terms).kind,
+    'procure_intent',
+  );
+});
+
+test('classifyPostText: distress/owner listings with "need money" stay sell', async () => {
+  const { terms } = await loadTerms();
+  for (const text of [
+    'Distresse Mercedes Benz GL450 2009 5.5m Owner need money asap',
+    'Hyundai H1 Registered 2021 12 Seat Automatic transmission 2011 model with chilling AC Location Nsawam setilite Price: 65,000 negotiable Call : 0546019420',
+    'Hyundai Getz Manual transmission Registered 2019 Price ¢23k Call 0241876499',
+  ]) {
+    assert.equal(classifyPostText(text, terms).kind, 'sell', text);
+    assert.equal(classifyInquiryText(text, terms).valid, false, text);
+  }
+});
+
 test('classifyPostText: buyer and procurement posts are recognized', async () => {
   const { terms } = await loadTerms();
   assert.equal(

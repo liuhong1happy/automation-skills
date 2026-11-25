@@ -470,6 +470,43 @@ export function parsePostPermalink(rawHref, baseUrl = 'https://www.facebook.com/
   return null;
 }
 
+/**
+ * 评论永久链接：帖子地址 + comment_id（回复再带 reply_comment_id）。
+ * Facebook 的评论时间戳指向 `...?comment_id=123`，去掉 __cft__/__tn__ 等追踪参数。
+ * 没有 comment_id 返回 null，调用方回退到帖子链接。
+ */
+export function parseCommentPermalink(rawHref, baseUrl = 'https://www.facebook.com/') {
+  if (typeof rawHref !== 'string' || rawHref.trim() === '') return null;
+  let url;
+  try {
+    url = new URL(rawHref.trim(), baseUrl);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+  if (url.username || url.password) return null;
+  if (!FACEBOOK_HOSTS.has(url.hostname.toLowerCase())) return null;
+  const commentId = url.searchParams.get('comment_id');
+  if (!commentId) return null;
+
+  const params = new URLSearchParams({ comment_id: commentId });
+  const replyId = url.searchParams.get('reply_comment_id');
+  if (replyId) params.set('reply_comment_id', replyId);
+
+  if (url.pathname === '/story.php' || url.pathname === '/permalink.php') {
+    const storyFbid = url.searchParams.get('story_fbid');
+    const ownerId = url.searchParams.get('id');
+    if (!storyFbid || !ownerId) return null;
+    const ordered = new URLSearchParams({ story_fbid: storyFbid, id: ownerId, comment_id: commentId });
+    if (replyId) ordered.set('reply_comment_id', replyId);
+    return `https://www.facebook.com${url.pathname}?${ordered.toString()}`;
+  }
+
+  const pathname = url.pathname.replace(/\/+$/, '');
+  if (!pathname || pathname === '/') return null;
+  return `https://www.facebook.com${pathname}?${params.toString()}`;
+}
+
 const GROUP_POST_PATTERN = /^\/groups\/[A-Za-z0-9._-]{2,120}\/(?:posts|permalink)\/[A-Za-z0-9._-]{2,120}$/;
 
 /** 群组帖子永久链接（/groups/<id>/posts/<post> 或 /groups/<id>/permalink/<post>）。 */

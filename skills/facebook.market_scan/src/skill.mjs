@@ -1,4 +1,4 @@
-// skill: facebook.market_scan@0.1.25
+// skill: facebook.market_scan@0.1.29
 //
 // 一次会话完成 Facebook 车商调研：
 //   关注/好友名单 → 逐人主页（简介 + 近 xDays 帖）→ 车辆术语判定
@@ -32,6 +32,7 @@ import {
   matchesCountryFilters,
   normalizeParams,
   parseCommentAuthorName,
+  parseCommentPermalink,
   parseFacebookTime,
   parseFeedPostPermalink,
   parsePostPermalink,
@@ -45,7 +46,7 @@ import {
 import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.1.25';
+export const version = '0.1.29';
 
 const NAV_TIMEOUT_MAX = 45000;
 const WAIT_FIRST_ARTICLE_MS = 15000;
@@ -371,6 +372,22 @@ function expandSeeMore() {
   return clicked;
 }
 
+/** 群组页：群 id、规范链接、群名称（h1 优先，退回 document.title）。 */
+function extractGroupInfo() {
+  const clean = (value) => String(value || '').replace(/​/g, '').replace(/\s+/g, ' ').trim();
+  const match = location.pathname.match(/^\/groups\/([^/?#]+)/);
+  const id = match ? decodeURIComponent(match[1]) : null;
+  const h1 = [...document.querySelectorAll('h1')]
+    .map((node) => clean(node.innerText || node.textContent))
+    .find((value) => value && !/^(facebook|meta)$/i.test(value)) ?? null;
+  const name = h1 || clean(document.title.replace(/\s*\|\s*Facebook\s*$/i, '')) || null;
+  return {
+    id,
+    name,
+    url: id ? `https://www.facebook.com/groups/${id}` : `https://www.facebook.com${location.pathname}`,
+  };
+}
+
 /** 帖子永久链接页：正文、作者、时间（比信息流卡片更干净）。 */
 function extractPostPage() {
   const clean = (value) => String(value || '')
@@ -512,8 +529,17 @@ function extractCommentThread() {
     const time = element.querySelector('time');
     if (time) postedAt = clean(time.getAttribute('datetime')) || clean(time.innerText) || null;
 
+    // 评论时间戳链接带 ?comment_id=…，就是这条回复的详情地址。
+    let commentHref = null;
+    for (const anchor of anchors) {
+      if (/[?&]comment_id=/.test(anchor.href)) {
+        commentHref = anchor.href;
+        break;
+      }
+    }
+
     if (!ariaLabel && !comment && anchors.length === 0) return null;
-    return { ariaLabel, anchors, comment, postedAt };
+    return { ariaLabel, anchors, comment, postedAt, commentHref };
   };
 
   const comments = [];
@@ -983,6 +1009,9 @@ async function collectCommenters(page, ctx, deadline, {
 
     const name = cleanInline(parseCommentAuthorName(comment?.ariaLabel)) || profile.name || null;
     const wanted = postVehicles[0] ?? null;
+    // 有评论永久链接就指向这条回复本身；没有则回退帖子链接。
+    const commentUrl = sanitizeFacebookUrl(parseCommentPermalink(comment?.commentHref))
+      ?? sanitizeFacebookUrl(postUrl);
     const vehicles = [{
       relationType: 'buy_intent',
       vehicleStatus: 'unknown',
@@ -998,7 +1027,7 @@ async function collectCommenters(page, ctx, deadline, {
       condition: 'unknown',
       quantity: 1,
       sourcePostUrl: sanitizeFacebookUrl(postUrl),
-      targetPostUrl: sanitizeFacebookUrl(postUrl),
+      targetPostUrl: commentUrl,
       postedAt: comment?.postedAt ?? null,
       confidence: Math.min(0.9, 0.6 + Math.min(0.3, verdict.matchedTerms.length * 0.05)),
       evidence: `[hit: ${verdict.matchedTerms.join(', ')}] ${text.slice(0, 300)}`,
@@ -1025,7 +1054,7 @@ async function collectCommenters(page, ctx, deadline, {
       grade: scored.grade,
       source: 'comment',
       headline: '',
-      posts: [{ text, url: postUrl, postedAt: comment?.postedAt ?? null }],
+      posts: [{ text, url: commentUrl ?? postUrl, postedAt: comment?.postedAt ?? null }],
       vehicles,
       contact: null,
       language: null,
@@ -1040,7 +1069,7 @@ async function collectCommenters(page, ctx, deadline, {
       evidence: [{
         type: 'comment',
         text: text.slice(0, 200),
-        url: sanitizeFacebookUrl(postUrl),
+        url: commentUrl ?? sanitizeFacebookUrl(postUrl),
         postedAt: comment?.postedAt ?? null,
       }],
       recentPosts: 1,
@@ -1645,6 +1674,25 @@ export async function execute({ params, ctx }) {
       try {
         await navigate(page, target.url, ctx, deadline, `${target.kind} feed`);
         const state = await assertSession(page, ctx, options.accountRef, options.headless, `${target.kind} feed`);
+        // 群组来源要带出群 id / 群链接 / 群名称，买家评论也归到同一个群。
+        let group = null;
+        if (target.kind === 'group') {
+          try {
+            group = await ctx.sdk.abortable(page.evaluate(extractGroupInfo), ctx.signal);
+          } catch (error) {
+            if (isAbort(error, sdk)) throw error;
+            group = null;
+          }
+          if (!group?.id) {
+            const parsedId = target.url.match(/\/groups\/([^/?#]+)/)?.[1] ?? null;
+            group = {
+              id: parsedId,
+              name: group?.name ?? null,
+              url: parsedId ? `https://www.facebook.com/groups/${parsedId}` : target.url,
+            };
+          }
+          log(ctx, 'info', `${target.kind} info: id=${hashRef(group.id ?? '')} name=${group.name ? 'yes' : 'no'}`);
+        }
         // 群组首页是异步渲染的；不等首批 article 会出现「滚动 3 次仍为空」直接放弃。
         try {
           await ctx.sdk.abortable(
@@ -1662,6 +1710,9 @@ export async function execute({ params, ctx }) {
           skipped.push({ stage: target.kind, target: target.url, reason: 'unavailable' });
           continue;
         }
+        const groupFields = target.kind === 'group'
+          ? { groupId: group?.id ?? null, groupUrl: group?.url ?? null, groupName: group?.name ?? null }
+          : {};
         // 1) 先收集信息流卡片，只保留 permalink 与可见时间；正文以永久链接页为准。
         const rawPosts = [];
         const scrollOutcome = await scrollCollect(page, ctx, deadline, {
@@ -1803,6 +1854,7 @@ export async function execute({ params, ctx }) {
               recentPosts: 1,
             });
             customers.push({
+              ...groupFields,
               uid: authorProfile.userId || authorProfile.profileUrl,
               name: cleanInline(pageInfo?.authorName) || raw.authorName || null,
               profileUrl: authorProfile.profileUrl,
@@ -1855,7 +1907,7 @@ export async function execute({ params, ctx }) {
               });
               ignoredCount += commentResult.ignored ?? 0;
               skipped.push(...commentResult.skipped);
-              customers.push(...commentResult.customers);
+              customers.push(...commentResult.customers.map((customer) => ({ ...groupFields, ...customer })));
             }
           } catch (error) {
             if (isAbort(error, sdk)) throw error;

@@ -78,7 +78,9 @@ export const DEFAULT_ACCOUNT_REF = 'facebook-main';
 
 export const X_DAYS_DEFAULT = 30;
 export const X_DAYS_MIN = 1;
-export const X_DAYS_MAX = 90;
+export const X_DAYS_MAX = 30;
+/** 单次扫描最多读取的帖子数（所有主页/群组合计）。 */
+export const MAX_POSTS_PER_SCAN = 30;
 
 export const MAX_PEOPLE_DEFAULT = 200;
 export const MAX_PEOPLE_MIN = 1;

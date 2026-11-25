@@ -1,4 +1,4 @@
-// skill: facebook.market_scan@0.1.35
+// skill: facebook.market_scan@0.1.39
 //
 // 一次会话完成 Facebook 车商调研：
 //   关注/好友名单 → 逐人主页（简介 + 近 xDays 帖）→ 车辆术语判定
@@ -30,6 +30,7 @@ import {
   isWithinWindow,
   matchVehicleTerms,
   matchesCountryFilters,
+  MAX_POSTS_PER_SCAN,
   normalizeParams,
   parseCommentAuthorName,
   parseCommentPermalink,
@@ -46,7 +47,7 @@ import {
 import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.1.35';
+export const version = '0.1.39';
 
 const NAV_TIMEOUT_MAX = 45000;
 const WAIT_FIRST_ARTICLE_MS = 15000;
@@ -1167,7 +1168,7 @@ async function readCommentersForSalePosts(page, ctx, deadline, salePosts, {
 async function analyzeProfile(page, ctx, deadline, person, options) {
   const {
     accountRef, headless, xDays, now, label, terms, includeComments, exchangeRates,
-    maxPostsPerDealer, maxCommentsPerPost, postPauseMs, commentPauseMs,
+    maxPostsPerDealer, maxCommentsPerPost, postPauseMs, commentPauseMs, postBudget,
   } = options;
   const skipped = [];
   let ignored = 0;
@@ -1255,10 +1256,15 @@ async function analyzeProfile(page, ctx, deadline, person, options) {
       skipped.push({ stage: 'posts', target: person.profileUrl, reason: 'deadline_reached' });
       break;
     }
+    if (postBudget && postBudget.used >= postBudget.limit) {
+      skipped.push({ stage: 'posts', target: person.profileUrl, reason: 'post_limit_reached' });
+      break;
+    }
     if (!post.text) {
       ignored += 1;
       continue;
     }
+    if (postBudget) postBudget.used += 1;
     const parsed = vehiclesFromPost(post, terms, exchangeRates);
     if (parsed.kind === 'ignore') {
       ignored += 1;
@@ -1496,6 +1502,8 @@ export async function execute({ params, ctx }) {
   const customers = [];
   let scanned = 0;
   let dealerSeen = 0;
+  // 单次扫描最多读 30 帖，所有主页/群组合计，避免一次抓太深。
+  const postBudget = { used: 0, limit: MAX_POSTS_PER_SCAN };
 
   let profileDir;
   try {
@@ -1657,6 +1665,7 @@ export async function execute({ params, ctx }) {
           postPauseMs: options.postPauseMs,
           commentPauseMs: options.commentPauseMs,
           filters,
+          postBudget,
         });
       } catch (error) {
         if (isAbort(error, sdk)) throw error;
@@ -1794,6 +1803,10 @@ export async function execute({ params, ctx }) {
             skipped.push({ stage: target.kind, target: raw.url ?? target.url, reason: 'deadline_reached' });
             break;
           }
+          if (postBudget.used >= postBudget.limit) {
+            skipped.push({ stage: target.kind, target: raw.url ?? target.url, reason: 'post_limit_reached' });
+            break;
+          }
           if (!raw.url) {
             feedStats.noPermalink += 1;
             skipped.push({ stage: target.kind, target: hashRef(raw.text ?? target.url), reason: 'no_permalink' });
@@ -1816,6 +1829,7 @@ export async function execute({ params, ctx }) {
             continue;
           }
           visited += 1;
+          postBudget.used += 1;
           try {
             await navigate(page, raw.url, ctx, deadline, `${target.kind} post`);
             await assertSession(page, ctx, options.accountRef, options.headless, `${target.kind} post`);

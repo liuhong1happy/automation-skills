@@ -108,6 +108,11 @@ test('parseFacebookTime / isWithinWindow: relative and ISO timestamps', () => {
   assert.equal(parseFacebookTime('2026-11-20T09:30:00.000Z', NOW).toISOString(), '2026-11-20T09:30:00.000Z');
   assert.equal(parseFacebookTime('3 hrs ago', NOW).getTime(), NOW.getTime() - 3 * 3600000);
   assert.equal(parseFacebookTime('2天前', NOW).getTime(), NOW.getTime() - 2 * DAY_MS);
+  // 新版时间线 aria-label 常省略「前」。
+  assert.equal(parseFacebookTime('2天', NOW).getTime(), NOW.getTime() - 2 * DAY_MS);
+  assert.equal(parseFacebookTime('21分钟', NOW).getTime(), NOW.getTime() - 21 * 60000);
+  // 绝对日期不能被当成「2026 年前」。
+  assert.equal(parseFacebookTime('2026年11月24日周二17:21', NOW).getFullYear(), 2026);
   assert.equal(parseFacebookTime('not a time', NOW), null);
 
   assert.equal(isWithinWindow(new Date(NOW.getTime() - 30 * DAY_MS), 30, NOW), true);

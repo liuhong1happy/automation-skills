@@ -316,6 +316,13 @@ export function parseFacebookTime(raw, now = new Date()) {
     const ms = unitMs(cjk[2]);
     if (ms !== null) return new Date(base.getTime() - Number(cjk[1]) * ms);
   }
+  // 新版时间线给的 aria-label 常常是「2天」「21分钟」而不是「2天前」；
+  // 只接受整串就是相对时间的情况，避免把「2026年…」当成 2026 年前。
+  const cjkBare = lower.match(/^(\d+)\s*(秒|分钟|分|小时|天|日|周|星期|个月)$/);
+  if (cjkBare) {
+    const ms = unitMs(cjkBare[2]);
+    if (ms !== null) return new Date(base.getTime() - Number(cjkBare[1]) * ms);
+  }
 
   const english = lower.match(
     /^(\d+)\s*(seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?|w|months?|mos?|years?|yrs?|y)\s*(?:ago)?$/,

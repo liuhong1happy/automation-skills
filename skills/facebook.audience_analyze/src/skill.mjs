@@ -30,7 +30,7 @@ import {
 import { inferCountry } from './country.mjs';
 
 export const id = 'facebook.audience_analyze';
-export const version = '0.2.2';
+export const version = '0.2.3';
 
 const NAV_TIMEOUT_MAX = 45000;
 const WAIT_FIRST_ARTICLE_MS = 15000;
@@ -162,15 +162,21 @@ function extractProfileHeader() {
     .trim();
   const uiLabels = /^(like|comment|share|reply|see more|view more|follow|following|message|more|add friend|friends|about|photos|videos|reels|check in|点赞|评论|分享|回复|查看更多|关注|发消息|更多|加好友|好友|关于|照片|视频)$/i;
 
+  const visible = (el) => !!el && el.getClientRects().length > 0;
   const main = document.querySelector('div[role="main"]') || document.body;
-  const name = clean(document.querySelector('h1')?.innerText || document.querySelector('h1')?.textContent) || null;
+  const name = [...document.querySelectorAll('h1')]
+    .filter((node) => visible(node) && !node.closest('[role="dialog"]'))
+    .map((node) => clean(node.innerText))
+    .find((value) => value && !uiLabels.test(value)) || null;
 
   const lines = [];
   const seen = new Set();
   for (const node of main.querySelectorAll('div[dir="auto"], span[dir="auto"]')) {
-    if (node.closest('nav, [role="navigation"], [role="banner"]')) continue;
+    if (node.closest('nav, [role="navigation"], [role="banner"], [role="dialog"]')) continue;
+    if (!visible(node)) continue;
     const value = clean(node.innerText);
     if (!value || value.length < 2 || value.length > 300 || uiLabels.test(value)) continue;
+    if (/^(?:未读|unread)\b/i.test(value)) continue;
     if (value === name) continue;
     if (seen.has(value)) continue;
     seen.add(value);
@@ -202,10 +208,13 @@ function extractProfilePosts({ limit }) {
     .trim();
   const uiLabels = /^(like|comment|share|reply|see more|view more|follow|following|message|more|点赞|评论|分享|回复|查看更多|关注|发消息|更多)$/i;
 
+  const visible = (el) => !!el && el.getClientRects().length > 0;
   const topLevel = [];
   for (const article of document.querySelectorAll('div[role="article"], [role="article"]')) {
     const parent = article.parentElement;
     if (parent && parent.closest('[role="article"]')) continue;
+    if (!visible(article) || article.closest('[role="dialog"]')) continue;
+    if (/^\s*(?:未读|unread)\b/i.test(article.innerText || '')) continue;
     topLevel.push(article);
   }
 
@@ -241,15 +250,22 @@ function extractProfilePosts({ limit }) {
     const time = article.querySelector('time');
     if (time) postedAt = clean(time.getAttribute('datetime')) || clean(time.innerText) || null;
     if (!postedAt) {
+      // Newer timelines put the age in an aria-label (「2天」「21分钟」) on an
+      // anchor that is not necessarily a permalink. Accept any anchor label
+      // that looks like a relative/absolute timestamp.
+      const timeLike = /^(?:\d+\s*(?:秒|分钟|分|小时|天|日|周|星期|个月)(?:前)?|just now|yesterday|昨天|\d{4}年\d{1,2}月\d{1,2}日)/i;
       for (const anchor of article.querySelectorAll('a[href][aria-label]')) {
-        const href = anchor.getAttribute('href') || '';
-        if (!/(?:\/posts\/|\/permalink\/|story\.php|permalink\.php)/.test(href)) continue;
         const label = clean(anchor.getAttribute('aria-label'));
-        if (label) {
+        if (label && timeLike.test(label)) {
           postedAt = label;
           break;
         }
       }
+    }
+    if (!postedAt) {
+      const head = clean(article.innerText).slice(0, 240);
+      const found = head.match(/\d+\s*(?:秒|分钟|分|小时|天|日|周|星期|个月)(?:前)?/);
+      if (found) postedAt = found[0];
     }
 
     if (!text && hrefs.length === 0) continue;

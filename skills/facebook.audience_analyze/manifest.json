@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "facebook.audience_analyze",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "name": "Facebook 人群画像",
   "summary": "只读分析运营账号的关注/好友名单：逐人打开主页与近 X 天帖子，用可解释的词典加权判定 dealer / importer / buyer_intent，输出带证据链接与置信度的确定性报告。",
   "description": "只读的人群分析 skill：用已登录的持久 Chrome profile 打开 https://www.facebook.com/me/following 与/或 /me/friends，滚动读取名单；再逐个打开人员主页，抽取姓名、简介/类别、公共主页链接与近 xDays 天帖子；用固定词典与权重给出 leadType（dealer / importer / buyer_intent）、confidence（0–1）与 signals[]（原句 + 证据链接）。dryRun 默认 true：本 skill 只产出报告，不创建用户/线索，也不做点赞、关注、加好友、私信、评论或发帖等任何写操作；入线索由服务端在 dryRun=false 且 confidence >= 0.6、近 30 天有帖子时完成。登录态必须由持久 profile 提供（accountRef=facebook-main）：遇到登录墙、检查点、风控/限流提示、名单不可见时抛 need_human，不自动登录、不绕过验证码；风控命中后建议停跑至少 24 小时并人工处理。\n\n行为约定：\n- source=following|friends|both，默认 following；both 时先关注后好友，按 profileUrl 去重（先出现者优先）。\n- 每个人的 leadType 由纯函数词典加权得出：简介强词给基础分，近期帖子命中每条 +0.12（最多 3 条），求职/维修/出租等否定词扣分；车商/进口商的强信号存在时，其售车帖不会被误判为 buyer_intent。\n- 只统计 xDays 窗口内、时间可解析的帖子；时间缺失的帖子不作为「近期」证据。\n- 输出是确定性的；每人在 confidence 之后输出 countryCode / countryName / region / city / countrySource / countryConfidence 国家标签（需求 21 §4）。：people 按 confidence 降序、uid 升序，最多 maxPeople 条；skipped 去重后按 stage/target/reason 排序，最多 200 条。\n- 无法归类的人记入 skipped(no_signal)，不进入 people；名单或主页不可访问、检查点、限流分别回 need_human / page_load_timeout，不重试副作用。\n- 每打开一个主页间隔 3–6 秒随机化；单人最多读取 60 条原始帖子。\n- 已知限制：Facebook URL 无法可靠区分个人主页与公共主页，单段 vanity 路径按个人处理（best-effort）；选择器依赖 role=article、data-ad-preview=message、<time> 等相对稳定的结构，改版后可能抽不到；价格/地区/意向为关键词启发式，抽不到时字段为 null，绝不臆造。\n\n错误码：除契约内置的 need_human / page_load_timeout / browser_launch_failed 外，还使用 invalid_params（参数校验失败）与 no_data_found（名单可访问但 0 人可读，区别于成功空结果）。",

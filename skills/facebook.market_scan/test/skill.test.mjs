@@ -100,6 +100,18 @@ function makeHarness(opts = {}) {
       if (name === 'extractFeedPosts') {
         return opts.feedPostsFor ? opts.feedPostsFor(currentUrl) : [];
       }
+      if (name === 'extractPostPage') {
+        const cards = opts.feedPostsFor ? opts.feedPostsFor(currentUrl) : [];
+        const card = cards.find((item) => Array.isArray(item.hrefs) && item.hrefs.includes(currentUrl))
+          ?? cards.find((item) => Array.isArray(item.hrefs) && item.hrefs.some((href) => currentUrl.includes(href)));
+        if (!card) return null;
+        return {
+          text: card.text ?? null,
+          authorHref: card.authorHref ?? null,
+          authorName: card.authorName ?? null,
+          postedAt: card.postedAt ?? null,
+        };
+      }
       if (name === 'extractSelfPageLinks') return opts.selfPages ?? [];
       if (name === 'extractGroupHeader') return opts.groupHeader ?? { name: null, text: '' };
       if (name === 'expandMoreComments') return false;

@@ -176,6 +176,12 @@ test('classifyInquiryText: priced car listings in comments are not inquiries', a
   assert.equal(classifyInquiryText('Is it available am interested', terms).valid, true);
 });
 
+test('classifyPostText: wholesale price / power supply are not procurement', async () => {
+  const { terms } = await loadTerms();
+  const text = '2025 Leapmotor B10 510 "Enjoy" Edition with 10,000 km. Fully loaded, V2L (vehicle-to-load) external power supply. Wholesale price: 60,000+ RMB.';
+  assert.equal(classifyPostText(text, terms).kind, 'sell');
+});
+
 test('classifyPostText: distress/owner listings with "need money" stay sell', async () => {
   const { terms } = await loadTerms();
   for (const text of [

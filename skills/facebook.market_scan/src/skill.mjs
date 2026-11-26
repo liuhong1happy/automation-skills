@@ -1,4 +1,4 @@
-// skill: facebook.market_scan@0.1.44
+// skill: facebook.market_scan@0.1.49
 //
 // 一次会话完成 Facebook 车商调研：
 //   关注/好友名单 → 逐人主页（简介 + 近 xDays 帖）→ 车辆术语判定
@@ -47,7 +47,7 @@ import {
 import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.1.44';
+export const version = '0.1.49';
 
 const NAV_TIMEOUT_MAX = 45000;
 const WAIT_FIRST_ARTICLE_MS = 15000;
@@ -312,29 +312,57 @@ function extractFeedPosts({ limit }) {
     }
 
     const hrefs = [];
+    for (const anchor of article.querySelectorAll('a[href]')) {
+      hrefs.push(anchor.getAttribute('href'));
+      if (hrefs.length >= 60) break;
+    }
+
+    // 作者必须是卡片头部（profile_name / h2-h4 / strong 里的主页链接），
+    // 不能拿卡片里第一个主页锚点：它可能是浏览者、评论者或推荐人。
+    const pathOf = (href) => String(href || '').replace(/^https?:\/\/(?:www\.|m\.)?facebook\.com/i, '');
+    const isProfilePath = (href) => {
+      const path = pathOf(href);
+      if (/^\/profile\.php\?id=\d+/.test(path)) return true;
+      if (/^\/groups\/\d+\/user\/\d+/.test(path)) return true;
+      if (/^\/marketplace\/profile\/\d+/.test(path)) return true;
+      return /^\/[A-Za-z0-9._-]{2,120}\/?$/.test(path)
+        && !/^\/(?:groups|pages|photo|reel|watch|story|marketplace|hashtag|events|share|login|help|settings|notifications|messages|friends|followers|following|search|videos|photos)\/?$/i.test(path);
+    };
     let authorHref = null;
     let authorName = null;
-    for (const anchor of article.querySelectorAll('a[href]')) {
-      const href = anchor.getAttribute('href');
-      if (!href) continue;
-      hrefs.push(href);
-      if (authorHref) continue;
-      const isProfile = /^\/profile\.php\?id=\d+/.test(href)
-        || /^\/marketplace\/profile\/\d+/.test(href)
-        || /^\/groups\/\d+\/user\/\d+/.test(href)
-        || (/^\/[A-Za-z0-9._-]{2,120}\/?$/.test(href) && !/^\/(?:groups|pages|photo|reel|watch|story|marketplace|hashtag|events|share|login|help|settings|notifications|messages|friends|followers|following|search|watch|videos|photos)\/?$/i.test(href));
-      const label = clean(anchor.innerText || anchor.textContent);
-      // 头像上的绿点会以「在线状态指示标 在线 / online status indicator」的
-      // 无障碍文本混进锚点 innerText；保留 href，但不能把它当客户名。
-      if (/(?:在线状态|online status|指示标|active now)/i.test(label)) {
-        if (!authorHref) authorHref = href;
-        continue;
-      }
-      if (isProfile && label && label.length <= 100 && !uiLabels.test(label)) {
+    const headerSelectors = [
+      '[data-ad-rendering-role="profile_name"] a[href]',
+      'h2 a[href]',
+      'h3 a[href]',
+      'h4 a[href]',
+      'strong a[href]',
+    ];
+    for (const selector of headerSelectors) {
+      for (const anchor of article.querySelectorAll(selector)) {
+        const href = anchor.getAttribute('href');
+        if (!isProfilePath(href)) continue;
+        const label = clean(anchor.innerText || anchor.textContent);
+        if (!label || label.length > 100 || uiLabels.test(label)) continue;
+        if (/(?:在线状态|online status|指示标|active now)/i.test(label)) continue;
         authorHref = href;
         authorName = label;
+        break;
       }
-      if (hrefs.length >= 60) break;
+      if (authorHref) break;
+    }
+    // 兜底：aria-label 明确写 Post by / 作者，或锚点直接位于标题容器内。
+    if (!authorHref) {
+      for (const anchor of article.querySelectorAll('a[href]')) {
+        const href = anchor.getAttribute('href');
+        if (!isProfilePath(href)) continue;
+        const label = clean(anchor.getAttribute('aria-label') || anchor.innerText || anchor.textContent);
+        const inHeading = anchor.closest('h2, h3, h4');
+        if (!inHeading && !/(?:post by|posted by|author|作者|发帖)/i.test(label)) continue;
+        if (!label || label.length > 100 || uiLabels.test(label)) continue;
+        authorHref = href;
+        authorName = label.replace(/^(?:post by|posted by|author|作者|发帖)[:：\s]*/i, '');
+        break;
+      }
     }
 
     let postedAt = null;
@@ -393,7 +421,7 @@ function extractGroupInfo() {
 }
 
 /** 帖子永久链接页：正文、作者、时间（比信息流卡片更干净）。 */
-function extractPostPage() {
+function extractPostPage({ targetId = null } = {}) {
   const clean = (value) => String(value || '')
     .replace(/​/g, '')
     .replace(/[ \t]+/g, ' ')
@@ -403,7 +431,25 @@ function extractPostPage() {
 
   const top = [...document.querySelectorAll('div[role="article"], [role="article"]')]
     .filter((article) => !article.parentElement?.closest('[role="article"]'));
-  const post = top[0] ?? null;
+  // 帖子永久链接页可能是“对话框 + 推荐帖子”；必须选包含目标 post id 的那条
+  // article，不能拿页面第一条（推荐的别人帖子）。
+  let post = top[0] ?? null;
+  if (targetId) {
+    const hasTarget = (article) => [...article.querySelectorAll('a[href]')]
+      .some((a) => String(a.getAttribute('href') || '').includes(targetId));
+    const matched = top.find(hasTarget);
+    if (matched) {
+      post = matched;
+    } else {
+      const dialog = document.querySelector('div[role="dialog"]');
+      const dialogArticles = dialog
+        ? [...dialog.querySelectorAll('div[role="article"], [role="article"]')]
+          .filter((article) => !article.parentElement?.closest('[role="article"]'))
+        : [];
+      post = dialogArticles.find(hasTarget) ?? null;
+      if (!post) return null;
+    }
+  }
   if (!post) return null;
 
   const message = post.querySelector(
@@ -496,7 +542,20 @@ function extractPostPage() {
     if (token) postedAt = token[0];
   }
 
-  return { text: text || null, authorHref, authorName, postedAt };
+  // 帖子自己的永久链接（时间戳/分享链接）。页面被重定向到群信息流时，
+  // 首条 article 属于别的帖子，用它对不上目标帖就应跳过。
+  let permalink = null;
+  for (const anchor of post.querySelectorAll('a[href]')) {
+    const href = anchor.getAttribute('href');
+    if (!href) continue;
+    if (targetId && !String(href).includes(targetId)) continue;
+    if (/\/(?:posts|permalink)\/[A-Za-z0-9._-]+/.test(href) || /(?:story\.php|permalink\.php)\?/.test(href)) {
+      permalink = href;
+      break;
+    }
+  }
+
+  return { text: text || null, authorHref, authorName, postedAt, permalink };
 }
 
 /** 点开 "View more comments" / "查看更多评论"，只点展开，不点赞/回复/分享。 */
@@ -1866,7 +1925,22 @@ export async function execute({ params, ctx }) {
             // 永久链接页的正文也可能折叠在「… 展开 / See more」后。
             await ctx.sdk.abortable(page.evaluate(expandSeeMore), ctx.signal).catch(() => {});
             await sleepAbortable(ctx, 700);
-            const pageInfo = (await ctx.sdk.abortable(page.evaluate(extractPostPage), ctx.signal)) ?? null;
+            const targetPostId = String(raw.url).match(/\/(?:posts|permalink)\/([^/?#]+)/)?.[1]
+              ?? new URL(raw.url).searchParams.get('story_fbid');
+            const pageInfo = (await ctx.sdk.abortable(
+              page.evaluate(extractPostPage, { targetId: targetPostId }),
+              ctx.signal,
+            )) ?? null;
+            if (!pageInfo && target.kind === 'group') {
+              feedStats.postErrors += 1;
+              skipped.push({ stage: target.kind, target: raw.url, reason: 'post_target_not_found' });
+              continue;
+            }
+            if (pageInfo?.permalink && !postPermalinkMatches(pageInfo.permalink, raw.url)) {
+              feedStats.postErrors += 1;
+              skipped.push({ stage: target.kind, target: raw.url, reason: 'post_redirected' });
+              continue;
+            }
             const postedAtRaw = pageInfo?.postedAt ?? raw.postedAt ?? raw.timeText;
             const date = parseFacebookTime(postedAtRaw, now);
             if (!date || !isWithinWindow(date, options.xDays, now)) {
@@ -1893,9 +1967,12 @@ export async function execute({ params, ctx }) {
 
             // 群组信息流卡片的作者锚点可能是浏览者/评论者/推荐人，不能当作者；
             // 只有帖子页解析不到作者时才允许 Page 信息流回退到卡片作者。
-            const authorHrefResolved = pageInfo
-              ? (pageInfo.authorHref ?? (target.kind === 'page' ? raw.authorHref : null))
-              : raw.authorHref;
+            // 群组帖子只认帖子页作者；页面抽取失败时宁可记 author_unavailable，
+            // 也不能回退到信息流卡片（卡片锚点可能是浏览者/评论者/推荐人）。
+            // 群组以卡片头部作者为准（结构化选择器）；帖子页作者只作兜底。
+            const authorHrefResolved = target.kind === 'group'
+              ? (raw.authorHref ?? pageInfo?.authorHref ?? null)
+              : (pageInfo?.authorHref ?? raw.authorHref ?? null);
             const authorProfile = authorHrefResolved ? parseProfileLink(authorHrefResolved) : null;
             if (!authorProfile) {
               feedStats.noAuthor += 1;
@@ -2065,3 +2142,6 @@ export async function execute({ params, ctx }) {
     }
   }
 }
+
+// 端到端校验脚本用：复用与 skill 完全相同的页面抽取函数。
+export { extractFeedPosts, extractGroupInfo, extractPostPage };

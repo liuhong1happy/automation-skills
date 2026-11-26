@@ -11,6 +11,8 @@
 
 import { createHash } from 'node:crypto';
 
+import { loadBlacklistCache, mergeBlacklistCache } from './local-cache.mjs';
+
 import {
   InputError,
   actionHintsFor,
@@ -590,6 +592,16 @@ async function analyzeProfile(page, ctx, deadline, person, options) {
 
   const name = cleanInline(header?.name) || person.name || null;
   const headline = cleanInline(header?.headline) || '';
+  const pageUrl = pickPageUrl(header?.links, person.profileUrl);
+  // 需求 21 §4：关注/好友名单的国家标签；判不出时 unknown，不猜。
+  // 放在分类之前，no_signal 候选人也能带上国家线索交给服务端 AI 复核。
+  const country = inferCountry({
+    profileUrl: person.profileUrl,
+    pageUrl: pageUrl ?? '',
+    nameText: person.name || '',
+    bioText: headline,
+    postsText: posts.map((post) => post.text).filter(Boolean),
+  });
   const classification = classifyPerson({ headline, posts, xDays, now });
   if (!classification.leadType) {
     skipped.push({ stage: 'person', target: person.profileUrl, reason: 'no_signal' });
@@ -599,22 +611,32 @@ async function analyzeProfile(page, ctx, deadline, person, options) {
     const blacklistEntry = irrelevantCount >= 3
       ? { entryType: 'profile', entryUrl: person.profileUrl, entryName: name, count: irrelevantCount }
       : null;
-    return { person: null, skipped, blacklist: blacklistEntry };
+    // 词典判不出来不等于不是车商：正文与简介交给服务端模型复核。
+    const review = {
+      uid: person.userId || person.profileUrl,
+      name,
+      profileUrl: person.profileUrl,
+      source: person.source,
+      headline: headline || null,
+      countryCode: country.countryCode,
+      countryName: country.countryName ?? '',
+      region: country.region ?? '',
+      city: country.city ?? '',
+      countrySource: country.countrySource,
+      countryConfidence: country.countryConfidence,
+      posts: posts.slice(0, 3).map((post) => ({
+        url: post.url,
+        text: (post.text ?? '').slice(0, 800),
+        postedAt: post.postedAt,
+      })),
+      lastPostAt: posts[0]?.postedAt ?? null,
+    };
+    return { person: null, skipped, blacklist: blacklistEntry, review };
   }
 
   const intentPostUrls = new Set(
     classification.signals.filter((signal) => signal.type === 'post' && signal.url).map((signal) => signal.url),
   );
-
-  const pageUrl = pickPageUrl(header?.links, person.profileUrl);
-  // 需求 21 §4：关注/好友名单的国家标签；判不出时 unknown，不猜。
-  const country = inferCountry({
-    profileUrl: person.profileUrl,
-    pageUrl: pageUrl ?? '',
-    nameText: person.name || '',
-    bioText: headline,
-    postsText: posts.map((post) => post.text).filter(Boolean),
-  });
 
   const out = {
     uid: person.userId || person.profileUrl,
@@ -685,6 +707,10 @@ export async function execute({ params, ctx }) {
   let profileDir;
   try {
     profileDir = options.profileDir ?? sdk.ensureProfileDir(accountRef);
+    // 本地黑名单缓存：服务端注入缺失时仍然跳过已确认无信号的入口。
+    if (!options.resetLocalCache) {
+      for (const url of loadBlacklistCache(profileDir, id).keys()) blacklist.add(url);
+    }
   } catch (error) {
     throw new sdk.SkillError(
       'browser_launch_failed',
@@ -805,6 +831,7 @@ export async function execute({ params, ctx }) {
 
     const analyzed = [];
     const blacklistReport = [];
+    const reviewReport = [];
     let scanned = 0;
     let deadlineReached = false;
 
@@ -831,6 +858,7 @@ export async function execute({ params, ctx }) {
         skipped.push(...result.skipped);
         if (result.person) analyzed.push(result.person);
         if (result.blacklist) blacklistReport.push(result.blacklist);
+        if (result.review) reviewReport.push(result.review);
       } catch (error) {
         if (isAbort(error, sdk)) throw error;
         if (error instanceof sdk.SkillError && error.code === 'need_human') throw error;
@@ -853,6 +881,7 @@ export async function execute({ params, ctx }) {
       );
     }
 
+    mergeBlacklistCache(profileDir, id, blacklistReport);
     const result = buildAnalysisResult({
       source,
       xDays,
@@ -862,6 +891,7 @@ export async function execute({ params, ctx }) {
       minConfidence,
       maxPeople,
       people: analyzed,
+      review: reviewReport,
       skipped,
       blacklist: blacklistReport,
       tookMs: Date.now() - startedAt,

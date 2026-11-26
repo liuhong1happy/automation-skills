@@ -142,7 +142,7 @@ test('buildMarketReport: deterministic ordering and counts', () => {
   assert.equal(forward.customers[0].uid, 'a'); // 最高分 dealer
   assert.deepEqual(Object.keys(forward), [
     'site', 'sourceMode', 'xDays', 'regions', 'countries', 'scanned',
-    'counts', 'customers', 'blacklist', 'skipped', 'ignoredCount', 'tookMs',
+    'counts', 'customers', 'review', 'blacklist', 'skipped', 'ignoredCount', 'tookMs',
   ]);
 });
 

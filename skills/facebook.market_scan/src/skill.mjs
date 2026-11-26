@@ -14,6 +14,7 @@
 
 import { createHash } from 'node:crypto';
 
+import { loadBlacklistCache, mergeBlacklistCache } from './local-cache.mjs';
 import {
   InputError,
   buildListUrl,
@@ -1612,6 +1613,14 @@ export async function execute({ params, ctx }) {
   const postBudget = { used: 0, limit: MAX_POSTS_PER_SCAN };
   const blacklist = new Set(options.blacklistUrls ?? []);
   const blacklistReport = [];
+  // 词典判成 ignore、但确实在聊车的帖子：交给服务端模型复核，命中则补入客户。
+  const REVIEW_LIMIT = 50;
+  const reviewReport = [];
+  const addReviewPost = (entry) => {
+    if (!entry?.url || !entry.authorProfileUrl || reviewReport.length >= REVIEW_LIMIT) return;
+    if (reviewReport.some((item) => item.url === entry.url)) return;
+    reviewReport.push(entry);
+  };
   const addBlacklist = (entryType, entryUrl, entryName, count) => {
     const key = entryType === 'group'
       ? (normalizeGroupUrl(entryUrl) || entryUrl)
@@ -1623,6 +1632,10 @@ export async function execute({ params, ctx }) {
   let profileDir;
   try {
     profileDir = options.profileDir ?? sdk.ensureProfileDir(options.accountRef);
+    // 本地黑名单缓存：服务端注入缺失时仍然跳过已确认无关的入口。
+    if (!options.resetLocalCache) {
+      for (const url of loadBlacklistCache(profileDir, id).keys()) blacklist.add(url);
+    }
   } catch (error) {
     throw new sdk.SkillError(
       'browser_launch_failed',
@@ -2009,7 +2022,9 @@ export async function execute({ params, ctx }) {
               terms,
               options.exchangeRates,
             );
-            if (parsed.kind === 'ignore') {
+            const reviewOnly = parsed.kind === 'ignore'
+              && matchVehicleTerms(text, terms).length > 0;
+            if (parsed.kind === 'ignore' && !reviewOnly) {
               feedStats.ignored += 1;
               ignoredCount += 1;
               continue;
@@ -2039,6 +2054,27 @@ export async function execute({ params, ctx }) {
             });
             if (!matchesCountryFilters(country, filters)) {
               skipped.push({ stage: target.kind, target: raw.url, reason: 'country_unmatched' });
+              continue;
+            }
+            if (reviewOnly) {
+              feedStats.ignored += 1;
+              ignoredCount += 1;
+              addReviewPost({
+                uid: authorProfile.userId || authorProfile.profileUrl,
+                name: cleanInline(pageInfo?.authorName) || raw.authorName || null,
+                authorProfileUrl: authorProfile.profileUrl,
+                source: target.kind === 'group' ? 'group' : 'search',
+                ...groupFields,
+                countryCode: country.countryCode,
+                countryName: country.countryName ?? '',
+                region: country.region ?? '',
+                city: country.city ?? '',
+                countrySource: country.countrySource,
+                countryConfidence: country.countryConfidence,
+                url: raw.url,
+                text: text.slice(0, 800),
+                postedAt: date.toISOString(),
+              });
               continue;
             }
             let classified = classifyCustomerByTerms({
@@ -2172,6 +2208,7 @@ export async function execute({ params, ctx }) {
       );
     }
 
+    mergeBlacklistCache(profileDir, id, blacklistReport);
     const report = buildMarketReport({
       sourceMode: options.source,
       xDays: options.xDays,
@@ -2179,6 +2216,7 @@ export async function execute({ params, ctx }) {
       countries: options.countries,
       scanned,
       customers,
+      review: reviewReport,
       skipped,
       blacklist: blacklistReport,
       ignoredCount,

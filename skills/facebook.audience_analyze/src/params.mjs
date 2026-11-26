@@ -39,6 +39,8 @@ export const SIGNALS_PER_PERSON = 5;
 export const POSTS_PER_PERSON = 30;
 export const SKIPPED_LIMIT = 200;
 export const ACTIONS_PER_PERSON = 10;
+/** no_signal 候选人交给服务端 AI 复核的数量上限；每人只带 3 条帖子。 */
+export const REVIEW_LIMIT = 50;
 /** 任务下发的黑名单入口上限；服务端按公司维护，单次注入不会超过这个量级。 */
 export const BLACKLIST_LIMIT = 500;
 
@@ -179,6 +181,7 @@ export function normalizeParams(raw) {
     minConfidence,
     blacklistUrls,
     dryRun: asBoolean(input.dryRun, true, 'dryRun'),
+    resetLocalCache: asBoolean(input.resetLocalCache, false, 'resetLocalCache'),
     headless: asBoolean(input.headless, false, 'headless'),
     timeoutMs,
     profileDir: asOptionalAbsoluteDir(input.profileDir, 'profileDir'),
@@ -966,6 +969,33 @@ function normalizeSkipped(raw) {
   };
 }
 
+function normalizeReviewPerson(raw) {
+  const item = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const posts = (Array.isArray(item.posts) ? item.posts : [])
+    .map((post) => ({
+      url: stringOrNull(post?.url),
+      text: cleanText(post?.text).slice(0, 800),
+      postedAt: stringOrNull(post?.postedAt),
+    }))
+    .filter((post) => post.text || post.url)
+    .slice(0, 3);
+  return {
+    uid: stringOrNull(item.uid),
+    name: stringOrNull(item.name),
+    profileUrl: stringOrNull(item.profileUrl),
+    source: stringOrNull(item.source),
+    headline: stringOrNull(item.headline),
+    countryCode: stringOrNull(item.countryCode),
+    countryName: stringOrNull(item.countryName),
+    region: stringOrNull(item.region),
+    city: stringOrNull(item.city),
+    countrySource: stringOrNull(item.countrySource),
+    countryConfidence: Number.isFinite(Number(item.countryConfidence)) ? round4(Number(item.countryConfidence)) : 0,
+    posts,
+    lastPostAt: stringOrNull(item.lastPostAt),
+  };
+}
+
 function nonNegativeInt(value, fallback) {
   const number = Number(value);
   if (!Number.isFinite(number)) return fallback;
@@ -991,6 +1021,7 @@ export function buildAnalysisResult({
   minConfidence = MIN_CONFIDENCE_DEFAULT,
   maxPeople = MAX_PEOPLE_DEFAULT,
   people = [],
+  review = [],
   skipped = [],
   blacklist = [],
   tookMs = 0,
@@ -1032,6 +1063,17 @@ export function buildAnalysisResult({
     if (blacklistOut.length >= BLACKLIST_LIMIT) break;
   }
 
+  // no_signal 候选人：服务端会用平台模型复核，命中则补入 people。
+  const reviewOut = [];
+  const seenReview = new Set();
+  for (const raw of Array.isArray(review) ? review : []) {
+    const item = normalizeReviewPerson(raw);
+    if (!item.uid || !item.profileUrl || seenReview.has(item.uid)) continue;
+    seenReview.add(item.uid);
+    reviewOut.push(item);
+    if (reviewOut.length >= REVIEW_LIMIT) break;
+  }
+
   return {
     site: SITE,
     source,
@@ -1041,6 +1083,7 @@ export function buildAnalysisResult({
     scanned: nonNegativeInt(scanned, list.length),
     minConfidence: round4(Number(minConfidence) || 0),
     people: kept,
+    review: reviewOut,
     skipped: deduped.slice(0, SKIPPED_LIMIT),
     blacklist: blacklistOut,
     tookMs: nonNegativeInt(tookMs, 0),

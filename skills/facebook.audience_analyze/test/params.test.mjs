@@ -320,7 +320,7 @@ test('buildAnalysisResult: deterministic ordering, capping and shape', () => {
 
   assert.deepEqual(Object.keys(result), [
     'site', 'source', 'xDays', 'dryRun', 'accountRef', 'scanned',
-    'minConfidence', 'people', 'skipped', 'blacklist', 'tookMs',
+    'minConfidence', 'people', 'review', 'skipped', 'blacklist', 'tookMs',
   ]);
   assert.equal(result.site, 'facebook.com');
   assert.equal(result.source, 'both');
@@ -340,6 +340,7 @@ test('buildAnalysisResult: empty input keeps the documented shape', () => {
     scanned: 0,
     minConfidence: 0.6,
     people: [],
+    review: [],
     skipped: [],
     blacklist: [],
     tookMs: 0,
@@ -364,4 +365,20 @@ test('buildAnalysisResult: blacklist entries are deduped and capped', () => {
 
 test('cleanInline: strips zero-width spaces and collapses whitespace', () => {
   assert.equal(cleanInline('  John​  Autos \n Lagos '), 'John Autos Lagos');
+});
+
+test('buildAnalysisResult: review candidates are deduped, capped and trimmed to 3 posts', () => {
+  const posts = Array.from({ length: 5 }, (_, i) => ({ url: `https://x/${i}`, text: `post ${i}`, postedAt: null }));
+  const result = buildAnalysisResult({
+    review: [
+      { uid: 'u1', name: 'A', profileUrl: 'https://www.facebook.com/a', source: 'following', posts },
+      { uid: 'u1', name: 'A dup', profileUrl: 'https://www.facebook.com/a', source: 'following' },
+      { uid: 'u2', profileUrl: 'https://www.facebook.com/b', source: 'friends', posts: [] },
+      { uid: '', profileUrl: 'https://www.facebook.com/c' },
+    ],
+  });
+  assert.equal(result.review.length, 2);
+  assert.equal(result.review[0].uid, 'u1');
+  assert.equal(result.review[0].posts.length, 3);
+  assert.equal(result.review[1].uid, 'u2');
 });

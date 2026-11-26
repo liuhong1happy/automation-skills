@@ -838,6 +838,7 @@ export function normalizeParams(raw) {
     profileUrls,
     exchangeRates,
     dryRun: asBoolean(input.dryRun, true, 'dryRun'),
+    resetLocalCache: asBoolean(input.resetLocalCache, false, 'resetLocalCache'),
     headless: asBoolean(input.headless, false, 'headless'),
     timeoutMs,
     ...rhythm,
@@ -1748,6 +1749,32 @@ function normalizeCountryFields(item) {
 }
 
 /** 单个客户输出固定形状；没有 uid 或 customerType 时返回 null。 */
+/** 服务端 AI 复核用的候选帖：只保留判定需要的字段，文本截断到 800 字。 */
+function normalizeReviewPost(raw) {
+  const item = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const countryCode = String(item.countryCode ?? '').trim().toUpperCase();
+  return {
+    uid: stringOrNull(item.uid),
+    name: stringOrNull(item.name),
+    authorProfileUrl: normalizeProfileUrlValue(item.authorProfileUrl),
+    source: stringOrNull(item.source),
+    groupId: stringOrNull(item.groupId),
+    groupUrl: stringOrNull(item.groupUrl),
+    groupName: stringOrNull(item.groupName),
+    countryCode: /^[A-Z]{2}$/.test(countryCode) ? countryCode : null,
+    countryName: stringOrNull(item.countryName),
+    region: stringOrNull(item.region),
+    city: stringOrNull(item.city),
+    countrySource: stringOrNull(item.countrySource),
+    countryConfidence: Number.isFinite(Number(item.countryConfidence))
+      ? Math.max(0, Math.min(1, Number(item.countryConfidence)))
+      : 0,
+    url: stringOrNull(item.url),
+    text: cleanText(item.text).slice(0, 800),
+    postedAt: stringOrNull(item.postedAt),
+  };
+}
+
 export function normalizeCustomer(raw) {
   const item = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const customerType = CUSTOMER_TYPES.includes(String(item.customerType))
@@ -2032,6 +2059,7 @@ export function buildMarketReport({
   countries = [],
   scanned = 0,
   customers = [],
+  review = [],
   skipped = [],
   blacklist = [],
   ignoredCount = 0,
@@ -2073,6 +2101,11 @@ export function buildMarketReport({
       listings: 0, inquiries: 0, skipped: 0,
     },
     customers: retained,
+    // 词典判成 ignore 但含车辆术语的帖子，交服务端模型复核（最多 50 条）。
+    review: (Array.isArray(review) ? review : [])
+      .map(normalizeReviewPost)
+      .filter((item) => item.url && item.authorProfileUrl)
+      .slice(0, 50),
     blacklist: Array.isArray(blacklist) ? blacklist.slice(0, 500) : [],
     skipped: [],
     ignoredCount: Math.max(0, Math.round(Number(ignoredCount) || 0)),

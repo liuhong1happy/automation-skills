@@ -247,7 +247,7 @@ test('execute: dealer + comment inquiry produces contract-shaped report', async 
 
   assert.deepEqual(Object.keys(report), [
     'site', 'sourceMode', 'xDays', 'regions', 'countries', 'scanned',
-    'counts', 'customers', 'blacklist', 'skipped', 'ignoredCount', 'tookMs',
+    'counts', 'customers', 'review', 'blacklist', 'skipped', 'ignoredCount', 'tookMs',
   ]);
   assert.equal(report.site, 'facebook.com');
   assert.equal(report.sourceMode, 'following');

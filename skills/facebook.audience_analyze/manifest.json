@@ -100,6 +100,13 @@
       "required": false,
       "default": [],
       "description": "服务端注入的线索黑名单入口（facebook 个人主页 URL），名单命中后直接跳过、不打开主页；最多 500 条"
+    },
+    {
+      "name": "resetLocalCache",
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "默认 false：读取终端本地黑名单缓存；true 时忽略旧缓存并在结束时用本次结果重建"
     }
   ],
   "outputs": [
@@ -144,6 +151,11 @@
       "description": "被判定的 dealer / importer / buyer_intent；countryCode/countryName/region/city/countrySource/countryConfidence 为需求 21 §4 的国家标签，判不出时 countryCode=null、countrySource=unknown；signals[] 为证据，posts[] 为窗口内帖子，actions[] 为只读台账提示"
     },
     {
+      "name": "review",
+      "type": "array<{uid,name,profileUrl,source,headline,countryCode,countryName,region,city,countrySource,countryConfidence,posts,lastPostAt}>",
+      "description": "词典判成 no_signal 但仍带正文的主页，交服务端模型复核；命中 dealer/importer/buyer_intent 时自动补入 people（最多 50 人，每人 3 条帖子）"
+    },
+    {
       "name": "skipped",
       "type": "array<{stage,target,reason}>",
       "description": "跳过项，reason 如 no_signal、blacklisted、profile_unavailable、feed_read_failed、deadline_reached；去重后最多 200 条"
@@ -178,6 +190,7 @@
     "icon.svg",
     "src/country.mjs",
     "src/params.mjs",
-    "src/skill.mjs"
+    "src/skill.mjs",
+    "src/local-cache.mjs"
   ]
 }

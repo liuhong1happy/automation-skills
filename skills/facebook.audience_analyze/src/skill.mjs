@@ -30,7 +30,7 @@ import {
 import { inferCountry } from './country.mjs';
 
 export const id = 'facebook.audience_analyze';
-export const version = '0.2.3';
+export const version = '0.2.4';
 
 const NAV_TIMEOUT_MAX = 45000;
 const WAIT_FIRST_ARTICLE_MS = 15000;
@@ -411,9 +411,13 @@ async function resolveSelfProfile(page, ctx, deadline, { accountRef, headless })
   return null;
 }
 
-async function collectList(page, ctx, deadline, { kind, accountRef, headless, maxPeople, selfProfileUrl }) {
+async function collectList(page, ctx, deadline, {
+  kind, accountRef, headless, maxPeople, selfProfileUrl, blacklist,
+}) {
   const users = [];
   const seen = new Set();
+  const blacklisted = [];
+  const seenBlacklisted = new Set();
 
   const mergeCandidates = (candidates) => {
     const filtered = filterProfileLinks(candidates, undefined, {
@@ -422,6 +426,14 @@ async function collectList(page, ctx, deadline, { kind, accountRef, headless, ma
     let added = 0;
     for (const user of filtered) {
       if (seen.has(user.profileUrl)) continue;
+      // 黑名单入口不打开、不占用 maxPeople 名额；仍记入 skipped 便于运营核对。
+      if (blacklist?.has(user.profileUrl)) {
+        if (!seenBlacklisted.has(user.profileUrl)) {
+          seenBlacklisted.add(user.profileUrl);
+          blacklisted.push(user.profileUrl);
+        }
+        continue;
+      }
       seen.add(user.profileUrl);
       users.push({ name: user.name, profileUrl: user.profileUrl, userId: user.userId, source: kind });
       added += 1;
@@ -463,6 +475,7 @@ async function collectList(page, ctx, deadline, { kind, accountRef, headless, ma
 
   return {
     users,
+    blacklisted,
     state: result?.state ?? null,
     deadlineReached: result?.deadlineReached ?? false,
   };
@@ -580,7 +593,13 @@ async function analyzeProfile(page, ctx, deadline, person, options) {
   const classification = classifyPerson({ headline, posts, xDays, now });
   if (!classification.leadType) {
     skipped.push({ stage: 'person', target: person.profileUrl, reason: 'no_signal' });
-    return { person: null, skipped };
+    // 窗口内至少 3 条有正文的帖子仍然读不到任何车商/买家信号，才建议拉黑；
+    // 只有 0–2 条帖子时证据不足，保留到下一轮再看。
+    const irrelevantCount = posts.filter((post) => (post.text ?? '').trim().length > 0).length;
+    const blacklistEntry = irrelevantCount >= 3
+      ? { entryType: 'profile', entryUrl: person.profileUrl, entryName: name, count: irrelevantCount }
+      : null;
+    return { person: null, skipped, blacklist: blacklistEntry };
   }
 
   const intentPostUrls = new Set(
@@ -651,10 +670,12 @@ export async function execute({ params, ctx }) {
     xDays,
     maxPeople,
     minConfidence,
+    blacklistUrls,
     dryRun,
     headless,
     timeoutMs,
   } = options;
+  const blacklist = new Set(blacklistUrls ?? []);
 
   const startedAt = Date.now();
   const now = new Date();
@@ -719,6 +740,7 @@ export async function execute({ params, ctx }) {
           headless,
           maxPeople: maxPeople - people.length,
           selfProfileUrl,
+          blacklist,
         });
       } catch (error) {
         if (isAbort(error, sdk)) throw error;
@@ -734,6 +756,9 @@ export async function execute({ params, ctx }) {
         throw error;
       }
       listState = collected.state ?? listState;
+      for (const url of collected.blacklisted ?? []) {
+        skipped.push({ stage: 'person', target: url, reason: 'blacklisted' });
+      }
       if (collected.users.length === 0 && collected.state?.unavailable) {
         skipped.push({ stage: 'list', target: kind, reason: 'unavailable' });
         listFailure = listFailure ?? { kind, reason: 'unavailable' };
@@ -762,7 +787,8 @@ export async function execute({ params, ctx }) {
       );
     }
 
-    if (people.length === 0) {
+    // 名单里所有人都在黑名单内是正常的“本轮无需再分析”，不是空名单错误。
+    if (people.length === 0 && !skipped.some((entry) => entry.reason === 'blacklisted')) {
       if (Date.now() >= deadline) {
         throw new sdk.SkillError('page_load_timeout', 'run timed out while reading the audience list');
       }
@@ -778,6 +804,7 @@ export async function execute({ params, ctx }) {
     /* -------------------- 2) 逐人分析 -------------------- */
 
     const analyzed = [];
+    const blacklistReport = [];
     let scanned = 0;
     let deadlineReached = false;
 
@@ -803,6 +830,7 @@ export async function execute({ params, ctx }) {
         });
         skipped.push(...result.skipped);
         if (result.person) analyzed.push(result.person);
+        if (result.blacklist) blacklistReport.push(result.blacklist);
       } catch (error) {
         if (isAbort(error, sdk)) throw error;
         if (error instanceof sdk.SkillError && error.code === 'need_human') throw error;
@@ -835,6 +863,7 @@ export async function execute({ params, ctx }) {
       maxPeople,
       people: analyzed,
       skipped,
+      blacklist: blacklistReport,
       tookMs: Date.now() - startedAt,
     });
 

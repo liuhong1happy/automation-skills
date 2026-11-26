@@ -27,6 +27,7 @@ import {
   extractVehiclesFromText,
   filterProfileLinks,
   inferCountry,
+  isChinaImportingBuyer,
   isWithinWindow,
   matchVehicleTerms,
   matchesCountryFilters,
@@ -48,7 +49,10 @@ import {
 import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.1.53';
+export const version = '0.1.54';
+
+/** 未指定群组地址时，source=group 遍历账号自己的群组信息流。 */
+const GROUP_FEED_URL = 'https://www.facebook.com/groups/feed/';
 
 const NAV_TIMEOUT_MAX = 45000;
 const WAIT_FIRST_ARTICLE_MS = 15000;
@@ -1827,9 +1831,14 @@ export async function execute({ params, ctx }) {
 
     /* -------------------- 3) 自有主页 / 群组信息流 -------------------- */
 
+    const groupTargets = options.groupUrls.length > 0
+      ? options.groupUrls.map((url) => ({ url, source: 'group', kind: 'group' }))
+      : (options.source === 'group'
+        ? [{ url: GROUP_FEED_URL, source: 'group', kind: 'group' }]
+        : []);
     const feedTargets = [
       ...options.pageUrls.map((url) => ({ url, source: 'search', kind: 'page' })),
-      ...options.groupUrls.map((url) => ({ url, source: 'group', kind: 'group' })),
+      ...groupTargets,
     ];
     for (const target of feedTargets) {
       if (Date.now() >= deadline) {
@@ -1846,8 +1855,10 @@ export async function execute({ params, ctx }) {
         await navigate(page, target.url, ctx, deadline, `${target.kind} feed`);
         const state = await assertSession(page, ctx, options.accountRef, options.headless, `${target.kind} feed`);
         // 群组来源要带出群 id / 群链接 / 群名称，买家评论也归到同一个群。
+        // /groups/feed 是聚合信息流，没有单一群 id，跳过群信息抽取。
+        const isGroupPageUrl = /\/groups\/(?!feed|joins|discover|categories)[^/?#]+/i.test(target.url);
         let group = null;
-        if (target.kind === 'group') {
+        if (target.kind === 'group' && isGroupPageUrl) {
           try {
             group = await ctx.sdk.abortable(page.evaluate(extractGroupInfo), ctx.signal);
           } catch (error) {
@@ -2051,6 +2062,16 @@ export async function execute({ params, ctx }) {
               feedStats.ignored += 1;
               ignoredCount += 1;
               continue;
+            }
+            // 非中国作者在售帖 + 从中国订货/发货：对我们的出口业务是进口商，
+            // 不是本地车商（本地车商与进口商的分界看是否从中国进货）。
+            if (parsed.kind === 'sell' && isChinaImportingBuyer({ text, countryCode: country.countryCode })) {
+              classified = {
+                customerType: 'importer',
+                confidence: 0.78,
+                segment: 'b2b',
+                language: classified.language ?? null,
+              };
             }
             const scored = scoreCustomer({
               customerType: classified.customerType,

@@ -9,6 +9,7 @@ import {
   defaultListUrl,
   buildListUrl,
   extractContact,
+  isChinaImportingBuyer,
   isFacebookHttpsUrl,
   isWithinWindow,
   normalizeCustomer,
@@ -84,11 +85,15 @@ test('normalizeParams: enums, ISO countries, region canonicalization and string 
   assert.equal(normalizeParams({ xDays: '30' }).xDays, 30);
   assert.equal(normalizeParams({ maxPeople: 500 }).maxPeople, 500);
   assert.equal(normalizeParams({ maxDealers: 100 }).maxDealers, 100);
+  // group 不再要求 groupUrls：skill 会遍历账号自己的群组信息流。
+  const group = normalizeParams({ source: 'group' });
+  assert.equal(group.source, 'group');
+  assert.deepEqual(group.groupUrls, []);
+  assert.equal(group.skipLists, true);
 });
 
 test('normalizeParams: rejects invalid enum/bounds/rhythm', () => {
   expectInputError(() => normalizeParams({ source: 'followers' }));
-  expectInputError(() => normalizeParams({ source: 'group' }));
   for (const xDays of [0, 91, -1, 2.5, 'month']) expectInputError(() => normalizeParams({ xDays }));
   for (const maxPeople of [0, 501, -1, 1.5]) expectInputError(() => normalizeParams({ maxPeople }));
   for (const maxDealers of [0, 101, -1, 1.5]) expectInputError(() => normalizeParams({ maxDealers }));
@@ -278,4 +283,15 @@ test('extractContact: bare prices are not phones; labels and country codes are',
 
 test('report limits: contract constants', () => {
   assert.equal(MAX_REPORT_BYTES, 4 * 1024 * 1024);
+});
+
+test('isChinaImportingBuyer: foreign resellers sourcing from China are importers', () => {
+  const lill = "Nous proposons des véhicules Jetour sur commande directe auprès de notre partenaire en Chine. "
+    + "Nous accompagnons les clients de Yaoundé dans la commande et l'organisation de la livraison depuis la Chine.";
+  assert.equal(isChinaImportingBuyer({ text: lill, countryCode: 'CM' }), true);
+  // 中国作者是供货方，不是进口商。
+  assert.equal(isChinaImportingBuyer({ text: lill, countryCode: 'CN' }), false);
+  // 没有中国进货语境的本地车商不升级为进口商。
+  assert.equal(isChinaImportingBuyer({ text: 'Toyota Camry for sale in Lagos', countryCode: 'NG' }), false);
+  assert.equal(isChinaImportingBuyer({ text: 'import cars, delivery', countryCode: '' }), false);
 });

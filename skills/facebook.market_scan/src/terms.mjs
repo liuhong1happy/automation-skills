@@ -56,7 +56,7 @@ function makeEntries(list) {
  */
 const EXPLICIT_SALE_TERMS = Object.freeze([
   // en
-  'for sale', 'on sale', 'selling', 'sell', 'sold',
+  'for sale', 'on sale', 'selling', 'sell', 'sold', 'wholesale', 'wholesale price',
   // fr
   'à vendre', 'en vente', 'vends', 'vendu',
   // pt
@@ -80,7 +80,7 @@ const EXPLICIT_SALE_TERMS = Object.freeze([
   // kk
   'сатылады', 'сату', 'сатылды',
   // zh
-  '出售', '售车', '在售', '已售',
+  '出售', '售车', '在售', '已售', '批发', '批发价', '供货',
 ]);
 
 const INVENTORY_TERMS = Object.freeze([
@@ -461,10 +461,12 @@ export function classifyPostText(rawText, terms) {
   const reason = 'no_signal';
   if (sellerDistress) {
     kind = 'sell';
+  } else if (explicitSaleHits.length > 0 && !firstPersonBuy) {
+    // 明确的在售词优先于“采购/批发”这类词典词：车商挂牌常写
+    // “Wholesale price: 60,000 RMB”“批发价”，不能反向判成采购商。
+    kind = 'sell';
   } else if (isProcure || firstPersonBuy) {
     kind = 'procure_intent';
-  } else if (explicitSaleHits.length > 0) {
-    kind = 'sell';
   } else if (strongBuyerIntent) {
     // 发帖求购（wants/looking for/needed）是采购需求，归 procurement；
     // 车商帖评论里的 How much/last price 才是意向买家 buy_intent。

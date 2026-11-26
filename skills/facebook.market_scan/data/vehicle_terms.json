@@ -1904,7 +1904,9 @@
       "installment",
       "swap",
       "trade in",
-      "trade-in"
+      "trade-in",
+      "wholesale",
+      "wholesale price"
     ],
     "fr": [
       "à vendre",
@@ -2170,7 +2172,10 @@
       "车型",
       "车架号",
       "分期",
-      "置换"
+      "置换",
+      "批发",
+      "批发价",
+      "供货"
     ]
   },
   "condition": {

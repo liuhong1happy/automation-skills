@@ -50,6 +50,24 @@ test('normalizeParams: applies documented defaults', () => {
   assert.equal(params.headless, false);
   assert.equal(params.timeoutMs, 900000);
   assert.equal(params.profileDir, null);
+  assert.deepEqual(params.blacklistUrls, []);
+});
+
+test('normalizeParams: blacklistUrls are canonicalized and invalid entries ignored', () => {
+  const params = normalizeParams({
+    blacklistUrls: [
+      'https://www.facebook.com/profile.php?id=61595567276881',
+      'https://m.facebook.com/profile.php?id=61595567276881',
+      'https://www.facebook.com/john.doe/',
+      'https://example.com/nope',
+      42,
+    ],
+  });
+  assert.deepEqual(params.blacklistUrls, [
+    'https://www.facebook.com/profile.php?id=61595567276881',
+    'https://www.facebook.com/john.doe',
+  ]);
+  expectInputError(() => normalizeParams({ blacklistUrls: 'not-an-array' }));
 });
 
 test('normalizeParams: accepts all documented sources and integer strings', () => {
@@ -302,7 +320,7 @@ test('buildAnalysisResult: deterministic ordering, capping and shape', () => {
 
   assert.deepEqual(Object.keys(result), [
     'site', 'source', 'xDays', 'dryRun', 'accountRef', 'scanned',
-    'minConfidence', 'people', 'skipped', 'tookMs',
+    'minConfidence', 'people', 'skipped', 'blacklist', 'tookMs',
   ]);
   assert.equal(result.site, 'facebook.com');
   assert.equal(result.source, 'both');
@@ -323,8 +341,25 @@ test('buildAnalysisResult: empty input keeps the documented shape', () => {
     minConfidence: 0.6,
     people: [],
     skipped: [],
+    blacklist: [],
     tookMs: 0,
   });
+});
+
+test('buildAnalysisResult: blacklist entries are deduped and capped', () => {
+  const result = buildAnalysisResult({
+    blacklist: [
+      { entryType: 'profile', entryUrl: 'https://www.facebook.com/profile.php?id=1', entryName: 'A', count: 3 },
+      { entryType: 'profile', entryUrl: 'https://www.facebook.com/profile.php?id=1', entryName: 'A', count: 5 },
+      { entryType: 'profile', entryUrl: 'https://www.facebook.com/b', entryName: null, count: 4 },
+      { entryType: 'profile', entryUrl: '', count: 9 },
+      null,
+    ],
+  });
+  assert.deepEqual(result.blacklist, [
+    { entryType: 'profile', entryUrl: 'https://www.facebook.com/profile.php?id=1', entryName: 'A', count: 3 },
+    { entryType: 'profile', entryUrl: 'https://www.facebook.com/b', entryName: null, count: 4 },
+  ]);
 });
 
 test('cleanInline: strips zero-width spaces and collapses whitespace', () => {

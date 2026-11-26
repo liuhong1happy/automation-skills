@@ -64,6 +64,22 @@ test('classifyPostText: vehicle sale posts are sell', async () => {
   assert.ok(result.matchedTerms.includes('toyota'));
 });
 
+test('classifyPostText: wholesale listings stay sell, not procurement', async () => {
+  const { terms } = await loadTerms();
+  assert.equal(
+    classifyPostText('2019 Toyota Camry with 10,000 km. Wholesale price: 60,000+ RMB.', terms).kind,
+    'sell',
+  );
+  assert.equal(
+    classifyPostText('2021 丰田凯美瑞 批发价 12 万，数量有限，现货，欢迎咨询', terms).kind,
+    'sell',
+  );
+  assert.equal(
+    classifyPostText('求购一批二手丰田，需要10台，请联系我们', terms).kind,
+    'procure_intent',
+  );
+});
+
 test('classifyPostText: pure vehicle photo, repair ad, news, job posts are ignored', async () => {
   const { terms } = await loadTerms();
   for (const text of [

@@ -790,9 +790,8 @@ export function normalizeParams(raw) {
     if (!normalized) throw invalid('groupUrls must be https://www.facebook.com/groups/<id> or /share/g/<id>');
     if (!groupUrls.includes(normalized)) groupUrls.push(normalized);
   }
-  if (source === 'group' && groupUrls.length === 0) {
-    throw invalid('source=group requires at least one groupUrls entry');
-  }
+  // source=group 不带 groupUrls 时，由 skill 遍历账号自己的群组信息流
+  // （https://www.facebook.com/groups/feed/），不再要求运营粘贴地址。
 
   // 直接扫描的主页/个人主页：与 following/friends 合并去重，数量计入 maxPeople。
   const profileUrls = [];
@@ -1550,6 +1549,19 @@ export function classifyCustomerByTerms({
     segment: customerType === 'buyer' ? 'b2c' : 'b2b',
     language,
   };
+}
+
+/**
+ * 非中国作者 + 正文出现「从中国订货/发货/进口」时，按进口商处理：
+ * 这类人即使写「nous proposons des véhicules」（转售口吻），对我们的出口
+ * 业务也是买家（进口商），不是本地车商。
+ */
+export function isChinaImportingBuyer({ text = '', countryCode = '' } = {}) {
+  const code = String(countryCode || '').trim().toUpperCase();
+  if (!code || code === 'CN') return false;
+  const source = String(text || '');
+  if (!/(?:\bchina\b|\bchine\b|中国)/i.test(source)) return false;
+  return /(?:from china|depuis la chine|en chine|de chine|desde china|import|importation|sourcing|commande|livraison|delivery|shipping|order)/i.test(source);
 }
 
 const TYPE_RANK = Object.freeze({ importer: 0, dealer: 1, procurement: 2, buyer: 3 });

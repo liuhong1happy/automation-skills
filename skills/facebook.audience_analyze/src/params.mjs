@@ -39,6 +39,8 @@ export const SIGNALS_PER_PERSON = 5;
 export const POSTS_PER_PERSON = 30;
 export const SKIPPED_LIMIT = 200;
 export const ACTIONS_PER_PERSON = 10;
+/** 任务下发的黑名单入口上限；服务端按公司维护，单次注入不会超过这个量级。 */
+export const BLACKLIST_LIMIT = 500;
 
 export const SOURCES = Object.freeze(['following', 'friends', 'both']);
 export const LEAD_TYPES = Object.freeze(['dealer', 'importer', 'buyer_intent']);
@@ -167,6 +169,7 @@ export function normalizeParams(raw) {
     Math.max(asInteger(input.timeoutMs, TIMEOUT_DEFAULT, 'timeoutMs'), TIMEOUT_MIN),
     TIMEOUT_MAX,
   );
+  const blacklistUrls = normalizeBlacklistUrls(input.blacklistUrls);
 
   return {
     accountRef,
@@ -174,11 +177,31 @@ export function normalizeParams(raw) {
     xDays,
     maxPeople,
     minConfidence,
+    blacklistUrls,
     dryRun: asBoolean(input.dryRun, true, 'dryRun'),
     headless: asBoolean(input.headless, false, 'headless'),
     timeoutMs,
     profileDir: asOptionalAbsoluteDir(input.profileDir, 'profileDir'),
   };
+}
+
+/**
+ * 黑名单入口：只接受 facebook.com 个人主页 URL，归一成 profile link 后去重。
+ * 群组/公共主页等无法匹配的条目直接忽略（市场扫描的黑名单也会一并注入）。
+ */
+export function normalizeBlacklistUrls(value) {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) {
+    throw invalid('blacklistUrls must be an array of facebook.com profile URLs');
+  }
+  const out = [];
+  for (const item of value) {
+    if (typeof item !== 'string') continue;
+    const parsed = parseProfileLink(item);
+    if (parsed && !out.includes(parsed.profileUrl)) out.push(parsed.profileUrl);
+    if (out.length >= BLACKLIST_LIMIT) break;
+  }
+  return out;
 }
 
 /** 留给浏览器关闭、结果序列化与 sidecar 上报的时间。 */
@@ -952,10 +975,11 @@ function nonNegativeInt(value, fallback) {
 /**
  * 输出固定形状（确定性）：
  *   { site, source, xDays, dryRun, accountRef, scanned, minConfidence,
- *     people, skipped, tookMs }
+ *     people, skipped, blacklist, tookMs }
  *
  * people 按 confidence 降序、uid 升序排序，最多 PEOPLE_LIMIT / maxPeople 条；
- * skipped 按 stage/target/reason 去重排序，最多 SKIPPED_LIMIT 条。
+ * skipped 按 stage/target/reason 去重排序，最多 SKIPPED_LIMIT 条；
+ * blacklist 按 entryUrl 去重，最多 BLACKLIST_LIMIT 条。
  * 这个函数不做网络/浏览器访问，可直接在夹具上单测。
  */
 export function buildAnalysisResult({
@@ -968,6 +992,7 @@ export function buildAnalysisResult({
   maxPeople = MAX_PEOPLE_DEFAULT,
   people = [],
   skipped = [],
+  blacklist = [],
   tookMs = 0,
 } = {}) {
   const list = (Array.isArray(people) ? people : [])
@@ -989,6 +1014,24 @@ export function buildAnalysisResult({
   }
   deduped.sort((a, b) => `${a.stage}|${a.target}|${a.reason}`.localeCompare(`${b.stage}|${b.target}|${b.reason}`));
 
+  // 黑名单候选：连续 3 条以上窗口内帖子都没有车商/买家信号的个人主页。
+  // 服务端只有 dryRun=false 时才真正写入 ops.lead_scan_blacklist。
+  const seenBlacklist = new Set();
+  const blacklistOut = [];
+  for (const raw of Array.isArray(blacklist) ? blacklist : []) {
+    const item = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+    const entryUrl = typeof item.entryUrl === 'string' ? item.entryUrl.trim() : '';
+    if (!entryUrl || seenBlacklist.has(entryUrl)) continue;
+    seenBlacklist.add(entryUrl);
+    blacklistOut.push({
+      entryType: 'profile',
+      entryUrl,
+      entryName: stringOrNull(item.entryName),
+      count: nonNegativeInt(item.count, 0),
+    });
+    if (blacklistOut.length >= BLACKLIST_LIMIT) break;
+  }
+
   return {
     site: SITE,
     source,
@@ -999,6 +1042,7 @@ export function buildAnalysisResult({
     minConfidence: round4(Number(minConfidence) || 0),
     people: kept,
     skipped: deduped.slice(0, SKIPPED_LIMIT),
+    blacklist: blacklistOut,
     tookMs: nonNegativeInt(tookMs, 0),
   };
 }

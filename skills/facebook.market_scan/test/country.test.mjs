@@ -7,6 +7,7 @@ import {
   detectLanguage,
   detectLocationLoose,
   detectPhoneCountry,
+  detectVietnameseScript,
   inferCountry,
   matchesCountryFilters,
 } from '../src/params.mjs';
@@ -226,6 +227,125 @@ test('detectLanguage: language/script yields only a region, never a country', ()
   const zh = inferCountry({ bioText: '丰田凯美瑞，车况很好' });
   assert.equal(zh.countryCode, null);
   assert.equal(zh.region, 'East Asia');
+});
+
+/* ------------------------------------------------------------------ */
+/* 真实资料回归：Owerri/Imo State + 尼日利亚本地手机号                  */
+/* https://www.facebook.com/profile.php?id=61591867590919               */
+/* ------------------------------------------------------------------ */
+
+test('inferCountry: Owerri / Imo State resolves to NG via profile_location', () => {
+  // 整个真实资料：姓名 + 城市 + tel: 电话（城市 0.9 最高，source=profile_location）。
+  const profile = inferCountry({
+    nameText: 'Chinedu Okafor',
+    bioText: 'Lives in Owerri, Imo State',
+    phoneText: '08138312278',
+  });
+  assert.equal(profile.countryCode, 'NG');
+  assert.equal(profile.city, 'Owerri');
+  assert.equal(profile.countrySource, 'profile_location');
+  assert.ok(profile.countryConfidence >= 0.6);
+
+  for (const bioText of ['Owerri', 'Lives in Owerri', 'Owerri, Imo State', 'Imo State Nigeria']) {
+    const result = inferCountry({ bioText });
+    assert.equal(result.countryCode, 'NG', bioText);
+    assert.equal(result.countryName, 'Nigeria', bioText);
+    assert.equal(result.region, 'West Africa', bioText);
+    assert.equal(result.countrySource, 'profile_location', bioText);
+    assert.ok(result.countryConfidence >= 0.6, bioText);
+  }
+  assert.equal(detectCity('Owerri, Imo State').city, 'Owerri');
+  assert.equal(detectCity('Orlu, Imo State').countryCode, 'NG');
+  assert.equal(detectCity('Okigwe').countryCode, 'NG');
+});
+
+test('inferCountry: unlabeled Nigerian local phone in profile bio gives phone_prefix NG', () => {
+  for (const phone of ['08138312278', '08038312278', '07038312278', '09038312278', '09138312278', '+234 813 831 2278', '+2348138312278']) {
+    const result = inferCountry({ bioText: phone });
+    assert.equal(result.countryCode, 'NG', phone);
+    assert.equal(result.countrySource, 'phone_prefix', phone);
+    assert.ok(result.countryConfidence >= 0.6, phone);
+  }
+
+  // detectPhoneCountry 单独调用：简介上下文允许无标签，帖子/任意外呼默认仍要标签。
+  const bio = detectPhoneCountry('08138312278', { allowUnlabeledLocal: true });
+  assert.equal(bio.countryCode, 'NG');
+  assert.equal(bio.confidence, 0.72);
+  assert.equal(detectPhoneCountry('08138312278'), null);
+  assert.equal(detectPhoneCountry('WhatsApp 08138312278').countryCode, 'NG');
+
+  // 结构化电话字段（主页 tel: 链接抽出的号码）同样无需电话标签。
+  const structured = inferCountry({ phoneText: '08138312278' });
+  assert.equal(structured.countryCode, 'NG');
+  assert.equal(structured.countrySource, 'phone_prefix');
+  assert.ok(structured.countryConfidence >= 0.6);
+  assert.equal(inferCountry({ phoneText: 'toyota camry 0813' }).countryCode, null);
+});
+
+test('inferCountry: arbitrary numbers never become Nigeria', () => {
+  const cases = [
+    { bioText: '0813831227' }, // 10 位，长度不足
+    { bioText: '081383122789' }, // 12 位
+    { bioText: '12345678901' },
+    { bioText: '08138312278X' },
+    { bioText: 'ID08138312278' },
+    { postsText: ['stock 08138312278'] }, // 帖子无电话标签，不猜
+    { postsText: ['order 08138312278 units'] },
+  ];
+  for (const input of cases) {
+    const result = inferCountry(input);
+    assert.equal(result.countryCode, null, JSON.stringify(input));
+    assert.equal(result.countrySource, 'unknown', JSON.stringify(input));
+  }
+});
+
+/* ------------------------------------------------------------------ */
+/* 真实资料回归：越南语姓名（无城市/电话）                              */
+/* https://www.facebook.com/profile.php?id=61583016261809               */
+/* ------------------------------------------------------------------ */
+
+test('inferCountry: Vietnamese name yields VN from script with enough confidence', () => {
+  const result = inferCountry({ nameText: 'Nguyễn Thị Hồng' });
+  assert.equal(result.countryCode, 'VN');
+  assert.equal(result.countryName, 'Vietnam');
+  assert.equal(result.region, 'Southeast Asia');
+  assert.equal(result.countrySource, 'language');
+  assert.ok(result.countryConfidence >= 0.6);
+
+  // 同一文字出现在简介/帖子也成立（姓名缺失时仍能定国家）。
+  const bio = inferCountry({ bioText: 'Nguyễn Thị Hồng' });
+  assert.equal(bio.countryCode, 'VN');
+  assert.equal(bio.countrySource, 'language');
+  assert.ok(bio.countryConfidence >= 0.6);
+
+  const post = inferCountry({ postsText: ['Xe Toyota Camry đang bán, giá tốt'] });
+  assert.equal(post.countryCode, 'VN');
+  assert.equal(post.countrySource, 'language');
+  assert.ok(post.countryConfidence >= 0.6);
+
+  assert.equal(inferCountry({ nameText: 'Đặng Thùy Linh' }).countryCode, 'VN');
+  assert.equal(inferCountry({ nameText: 'Trần Văn An' }).countryCode, 'VN');
+  assert.equal(detectVietnameseScript('Nguyễn Thị Hồng').strength, 2);
+});
+
+test('inferCountry: generic Latin names are not misclassified as Vietnamese', () => {
+  const names = [
+    'José García',
+    'François Müller',
+    'João Silva',
+    'Nuñez Pérez',
+    'Søren Kjær',
+    'İsmail Yılmaz',
+    'Grzegorz Brzęczyszczykiewicz',
+    'Patrick Okafor',
+    'Adebayo Ogunlesi',
+  ];
+  for (const nameText of names) {
+    const result = inferCountry({ nameText });
+    assert.equal(result.countryCode, null, nameText);
+    assert.equal(result.countrySource, 'unknown', nameText);
+    assert.equal(detectVietnameseScript(nameText), null, nameText);
+  }
 });
 
 test('matchesCountryFilters: country/region filters, unknown does not match', () => {

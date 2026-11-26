@@ -1,4 +1,4 @@
-// skill: facebook.market_scan@0.1.51
+// skill: facebook.market_scan@0.1.52
 //
 // 一次会话完成 Facebook 车商调研：
 //   关注/好友名单 → 逐人主页（简介 + 近 xDays 帖）→ 车辆术语判定
@@ -48,7 +48,7 @@ import {
 import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.1.51';
+export const version = '0.1.52';
 
 const NAV_TIMEOUT_MAX = 45000;
 const WAIT_FIRST_ARTICLE_MS = 15000;
@@ -1002,6 +1002,17 @@ function pickPageUrl(links, profileUrl) {
   return null;
 }
 
+/** 主页 tel: 链接里的电话（结构化联系方式，未必出现在 headline 文本里）。 */
+function pickPhoneText(links) {
+  for (const link of Array.isArray(links) ? links : []) {
+    const href = String(link?.href ?? '');
+    if (!/^tel:/i.test(href)) continue;
+    const value = href.slice(4).replace(/^\/\/+/, '').trim();
+    if (/\d{6,}/.test(value)) return decodeURIComponent(value);
+  }
+  return '';
+}
+
 /**
  * 打开帖子永久链接，读取一级评论里的询价客户。
  * 只在 includeComments=true 且帖子被判定为 sell 时调用。
@@ -1390,6 +1401,8 @@ async function analyzeProfile(page, ctx, deadline, person, options) {
   const country = inferCountry({
     profileUrl,
     pageUrl: pickPageUrl(header?.links, profileUrl),
+    nameText: header?.name || person.name || '',
+    phoneText: pickPhoneText(header?.links),
     bioText: header?.headline ?? '',
     postsText: posts.map((post) => post.text).filter(Boolean),
   });
@@ -1514,6 +1527,7 @@ function customersFromFeedPosts(posts, { source, groupText, terms, filters, exch
     if (!classified.customerType) continue;
     const country = inferCountry({
       profileUrl: entry.profileUrl,
+      nameText: entry.name ?? '',
       bioText: '',
       postsText: entry.posts.map((post) => post.text),
       groupText,
@@ -2007,6 +2021,7 @@ export async function execute({ params, ctx }) {
 
             const country = inferCountry({
               profileUrl: authorProfile.profileUrl,
+              nameText: cleanInline(pageInfo?.authorName) || raw.authorName || '',
               bioText: '',
               postsText: [text],
               groupText: target.kind === 'group' ? target.url : '',

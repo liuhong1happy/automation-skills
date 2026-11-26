@@ -69,6 +69,12 @@ test('normalizeParams: documented defaults', () => {
 test('normalizeParams: enums, ISO countries, region canonicalization and string lists', () => {
   assert.equal(normalizeParams({ source: 'friends' }).source, 'friends');
   assert.equal(normalizeParams({ source: ' FOLLOWING ' }).source, 'following');
+  const groupOnly = normalizeParams({
+    source: ' GROUP ',
+    groupUrls: ['https://www.facebook.com/groups/273503030440267'],
+  });
+  assert.equal(groupOnly.source, 'group');
+  assert.equal(groupOnly.skipLists, true);
   assert.deepEqual(normalizeParams({ countries: ['ng', 'gh'] }).countries, ['NG', 'GH']);
   assert.deepEqual(normalizeParams({ countries: 'NG, GH' }).countries, ['NG', 'GH']);
   assert.deepEqual(normalizeParams({ regions: ['west africa', 'EAST AFRICA'] }).regions, [
@@ -82,6 +88,7 @@ test('normalizeParams: enums, ISO countries, region canonicalization and string 
 
 test('normalizeParams: rejects invalid enum/bounds/rhythm', () => {
   expectInputError(() => normalizeParams({ source: 'followers' }));
+  expectInputError(() => normalizeParams({ source: 'group' }));
   for (const xDays of [0, 91, -1, 2.5, 'month']) expectInputError(() => normalizeParams({ xDays }));
   for (const maxPeople of [0, 501, -1, 1.5]) expectInputError(() => normalizeParams({ maxPeople }));
   for (const maxDealers of [0, 101, -1, 1.5]) expectInputError(() => normalizeParams({ maxDealers }));

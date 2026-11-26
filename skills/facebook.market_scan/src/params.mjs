@@ -175,7 +175,9 @@ export const CUSTOMER_EVIDENCE_TEXT_MAX = 200;
 export const POST_TEXT_MAX = 2000;
 export const COMMENT_TEXT_MAX = 1000;
 
-export const SOURCE_MODES = Object.freeze(['following', 'friends', 'both']);
+// group 只遍历 groupUrls，不再展开关注/好友名单；仍与 following/friends/both
+// 并列，方便运营直接按入口类型创建任务并在报告里区分 sourceMode。
+export const SOURCE_MODES = Object.freeze(['following', 'friends', 'both', 'group']);
 export const CUSTOMER_TYPES = Object.freeze(['dealer', 'importer', 'procurement', 'buyer']);
 export const RELATION_TYPES = Object.freeze(['sell', 'buy_intent', 'procure_intent']);
 export const CUSTOMER_SOURCES = Object.freeze(['following', 'friends', 'group', 'search', 'comment']);
@@ -743,7 +745,7 @@ export function normalizeParams(raw) {
   let source = 'both';
   if (input.source !== undefined && input.source !== null) {
     source = String(input.source).trim().toLowerCase();
-    if (!SOURCE_MODES.includes(source)) throw invalid('source must be following / friends / both');
+    if (!SOURCE_MODES.includes(source)) throw invalid('source must be following / friends / both / group');
   }
 
   const regions = normalizeRegions(input.regions);
@@ -786,6 +788,9 @@ export function normalizeParams(raw) {
     if (!normalized) throw invalid('groupUrls must be https://www.facebook.com/groups/<id> or /share/g/<id>');
     if (!groupUrls.includes(normalized)) groupUrls.push(normalized);
   }
+  if (source === 'group' && groupUrls.length === 0) {
+    throw invalid('source=group requires at least one groupUrls entry');
+  }
 
   // 直接扫描的主页/个人主页：与 following/friends 合并去重，数量计入 maxPeople。
   const profileUrls = [];
@@ -824,8 +829,8 @@ export function normalizeParams(raw) {
     maxCommentsPerPost,
     includeOwnPages: asBoolean(input.includeOwnPages, false, 'includeOwnPages'),
     // 只扫 groupUrls / profileUrls 时跳过关注/好友名单，避免新版 DOM 下空名单
-    // 白等一整轮滚动。
-    skipLists: asBoolean(input.skipLists, false, 'skipLists'),
+    // 白等一整轮滚动。source=group 天然只看群组信息流。
+    skipLists: source === 'group' ? true : asBoolean(input.skipLists, false, 'skipLists'),
     pageUrls,
     groupUrls,
     blacklistUrls,

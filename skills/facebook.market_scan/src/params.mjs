@@ -773,6 +773,13 @@ export function normalizeParams(raw) {
     if (!normalized) throw invalid('pageUrls must be https facebook.com profile/page URLs');
     if (!pageUrls.includes(normalized)) pageUrls.push(normalized);
   }
+  const blacklistUrls = [];
+  for (const item of parseStringList(input.blacklistUrls, 'blacklistUrls', 500)) {
+    const text = String(item).trim();
+    if (!text) continue;
+    const canonical = normalizeGroupUrl(text) || parseProfileLink(text)?.profileUrl || null;
+    if (canonical && !blacklistUrls.includes(canonical)) blacklistUrls.push(canonical);
+  }
   const groupUrls = [];
   for (const item of parseStringList(input.groupUrls, 'groupUrls', 20)) {
     const normalized = normalizeGroupUrl(item);
@@ -821,6 +828,7 @@ export function normalizeParams(raw) {
     skipLists: asBoolean(input.skipLists, false, 'skipLists'),
     pageUrls,
     groupUrls,
+    blacklistUrls,
     profileUrls,
     exchangeRates,
     dryRun: asBoolean(input.dryRun, true, 'dryRun'),
@@ -2006,6 +2014,7 @@ export function buildMarketReport({
   scanned = 0,
   customers = [],
   skipped = [],
+  blacklist = [],
   ignoredCount = 0,
   maxDealers = MAX_DEALERS_DEFAULT,
   tookMs = 0,
@@ -2045,6 +2054,7 @@ export function buildMarketReport({
       listings: 0, inquiries: 0, skipped: 0,
     },
     customers: retained,
+    blacklist: Array.isArray(blacklist) ? blacklist.slice(0, 500) : [],
     skipped: [],
     ignoredCount: Math.max(0, Math.round(Number(ignoredCount) || 0)),
     tookMs: Math.max(0, Math.round(Number(tookMs) || 0)),

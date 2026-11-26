@@ -1,4 +1,4 @@
-// skill: facebook.market_scan@0.1.49
+// skill: facebook.market_scan@0.1.50
 //
 // 一次会话完成 Facebook 车商调研：
 //   关注/好友名单 → 逐人主页（简介 + 近 xDays 帖）→ 车辆术语判定
@@ -31,6 +31,7 @@ import {
   matchVehicleTerms,
   matchesCountryFilters,
   MAX_POSTS_PER_SCAN,
+  normalizeGroupUrl,
   normalizeParams,
   parseCommentAuthorName,
   parseCommentPermalink,
@@ -47,7 +48,7 @@ import {
 import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.1.49';
+export const version = '0.1.50';
 
 const NAV_TIMEOUT_MAX = 45000;
 const WAIT_FIRST_ARTICLE_MS = 15000;
@@ -1256,13 +1257,14 @@ async function analyzeProfile(page, ctx, deadline, person, options) {
   } = options;
   const skipped = [];
   let ignored = 0;
+  let irrelevantPosts = 0;
   let scannedPosts = 0;
 
   await navigate(page, person.profileUrl, ctx, deadline, label);
   const state = await assertSession(page, ctx, accountRef, headless, label);
   if (state.unavailable) {
     skipped.push({ stage: 'profile', target: person.profileUrl, reason: 'profile_unavailable' });
-    return { customer: null, skipped, ignored };
+    return { customer: null, skipped, ignored, irrelevantPosts };
   }
 
   try {
@@ -1318,7 +1320,7 @@ async function analyzeProfile(page, ctx, deadline, person, options) {
     if (isAbort(error, ctx.sdk)) throw error;
     if (error instanceof ctx.sdk.SkillError && error.code === 'need_human') throw error;
     skipped.push({ stage: 'profile', target: person.profileUrl, reason: 'feed_read_failed' });
-    return { customer: null, skipped, ignored };
+    return { customer: null, skipped, ignored, irrelevantPosts };
   }
   if (outcome.deadlineReached) {
     skipped.push({ stage: 'profile', target: person.profileUrl, reason: 'deadline_reached' });
@@ -1352,6 +1354,7 @@ async function analyzeProfile(page, ctx, deadline, person, options) {
     const parsed = vehiclesFromPost(post, terms, exchangeRates);
     if (parsed.kind === 'ignore') {
       ignored += 1;
+      irrelevantPosts += 1;
       continue;
     }
     scannedPosts += 1;
@@ -1380,7 +1383,7 @@ async function analyzeProfile(page, ctx, deadline, person, options) {
 
   if (!customerType) {
     // 术语表判不了：直接忽略，不输出 customer，也不进 skipped。
-    return { customer: null, skipped, ignored: ignored + 1, commenters: [], salePosts };
+    return { customer: null, skipped, ignored: ignored + 1, irrelevantPosts, commenters: [], salePosts };
   }
 
   const profileUrl = person.profileUrl;
@@ -1392,7 +1395,7 @@ async function analyzeProfile(page, ctx, deadline, person, options) {
   });
   if (!matchesCountryFilters(country, options.filters)) {
     skipped.push({ stage: 'profile', target: profileUrl, reason: 'country_unmatched' });
-    return { customer: null, skipped, ignored, commenters: [], salePosts };
+    return { customer: null, skipped, ignored, irrelevantPosts, commenters: [], salePosts };
   }
 
   const contact = extractContact([
@@ -1464,6 +1467,7 @@ async function analyzeProfile(page, ctx, deadline, person, options) {
     customer,
     skipped,
     ignored,
+    irrelevantPosts,
     scannedPosts,
     commenters: salePosts,
   };
@@ -1588,6 +1592,15 @@ export async function execute({ params, ctx }) {
   let dealerSeen = 0;
   // 单次扫描最多读 30 帖，所有主页/群组合计，避免一次抓太深。
   const postBudget = { used: 0, limit: MAX_POSTS_PER_SCAN };
+  const blacklist = new Set(options.blacklistUrls ?? []);
+  const blacklistReport = [];
+  const addBlacklist = (entryType, entryUrl, entryName, count) => {
+    const key = entryType === 'group'
+      ? (normalizeGroupUrl(entryUrl) || entryUrl)
+      : (parseProfileLink(entryUrl)?.profileUrl || entryUrl);
+    if (!key || blacklistReport.some((item) => item.entryUrl === key)) return;
+    blacklistReport.push({ entryType, entryUrl: key, entryName: entryName ?? null, count });
+  };
 
   let profileDir;
   try {
@@ -1733,6 +1746,10 @@ export async function execute({ params, ctx }) {
       const label = `profile #${scanned} (${hashRef(person.profileUrl)})`;
       progress(ctx, Math.min(95, 20 + Math.round((70 * (scanned - 1)) / people.length)), `analyzing ${label}`);
 
+      if (blacklist.has(person.profileUrl)) {
+        skipped.push({ stage: 'profile', target: person.profileUrl, reason: 'blacklisted' });
+        continue;
+      }
       let result;
       try {
         result = await analyzeProfile(page, ctx, deadline, person, {
@@ -1761,6 +1778,9 @@ export async function execute({ params, ctx }) {
 
       skipped.push(...result.skipped);
       ignoredCount += result.ignored ?? 0;
+      if ((result.irrelevantPosts ?? 0) >= 3) {
+        addBlacklist('profile', person.profileUrl, result.customer?.name, result.irrelevantPosts);
+      }
       if (result.customer) {
         if (result.customer.customerType === 'dealer') dealerSeen += 1;
         customers.push(result.customer);
@@ -1801,6 +1821,11 @@ export async function execute({ params, ctx }) {
       if (Date.now() >= deadline) {
         skipped.push({ stage: target.kind, target: target.url, reason: 'deadline_reached' });
         break;
+      }
+      const targetKey = target.kind === 'group' ? (normalizeGroupUrl(target.url) || target.url) : target.url;
+      if (blacklist.has(targetKey)) {
+        skipped.push({ stage: target.kind, target: target.url, reason: 'blacklisted' });
+        continue;
       }
       progress(ctx, 92, `reading ${target.kind} feed`);
       try {
@@ -2087,6 +2112,9 @@ export async function execute({ params, ctx }) {
           await sleepAbortable(ctx, jitter(options.postPauseMs));
         }
         log(ctx, 'info', `${target.kind} feed: ${rawPosts.length} card(s), ${visited} opened, ${feedCustomers} author customer(s); ignored=${feedStats.ignored} no_permalink=${feedStats.noPermalink} no_author=${feedStats.noAuthor} outside_window=${feedStats.outsideWindow} errors=${feedStats.postErrors}`);
+        if (target.kind === 'group' && feedStats.ignored >= 3) {
+          addBlacklist('group', target.url, group?.name, feedStats.ignored);
+        }
       } catch (error) {
         if (isAbort(error, sdk)) throw error;
         if (error instanceof sdk.SkillError && error.code === 'need_human') throw error;
@@ -2116,6 +2144,7 @@ export async function execute({ params, ctx }) {
       scanned,
       customers,
       skipped,
+      blacklist: blacklistReport,
       ignoredCount,
       maxDealers: options.maxDealers,
       tookMs: Date.now() - startedAt,

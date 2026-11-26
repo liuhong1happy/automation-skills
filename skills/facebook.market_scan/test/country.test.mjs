@@ -348,6 +348,83 @@ test('inferCountry: generic Latin names are not misclassified as Vietnamese', ()
   }
 });
 
+/* ------------------------------------------------------------------ */
+/* 真实资料回归：中文界面的越南资料（Bộ sưu tập → Bo/SL 假阳性）        */
+/* https://www.facebook.com/profile.php?id=61583016261809               */
+/* ------------------------------------------------------------------ */
+
+const HUONG_BIO_LINES = '商务 · 河内市 · 住在河内市 · 来自興安省 · Bộ sưu tập · Ảnh · Bạn bè · Xem tất cả · Thêm · Chỉnh sửa';
+
+test('detectCity: Facebook UI labels never become cities', () => {
+  for (const label of ['Bộ sưu tập', 'Ảnh', 'Bạn bè', 'Xem tất cả', 'Thêm', 'Chỉnh sửa', 'Collections', 'Photos', 'Friends', 'See all', 'Edit', '简介', '照片', '朋友']) {
+    assert.equal(detectCity(label), null, label);
+  }
+  // 关键回归：Bộ sưu tập 归一化后的 "bo" 曾经命中塞拉利昂城市 Bo。
+  const noise = inferCountry({ bioText: 'Bộ sưu tập · Ảnh · Bạn bè' });
+  assert.equal(noise.countryCode, null);
+  assert.notEqual(noise.countryCode, 'SL');
+  assert.notEqual(noise.countrySource, 'profile_location');
+
+  // 有地点线索时，短城市名（Aba）仍然可以识别。
+  assert.equal(inferCountry({ bioText: 'Car dealer in Aba' }).countryCode, 'NG');
+});
+
+test('inferCountry: Hương Trần profile — name wins as VN/language, no SL', () => {
+  const result = inferCountry({
+    nameText: 'Hương Trần',
+    bioText: HUONG_BIO_LINES,
+    phoneText: '0945.392468',
+  });
+  assert.equal(result.countryCode, 'VN');
+  assert.equal(result.countryName, 'Vietnam');
+  assert.equal(result.region, 'Southeast Asia');
+  assert.equal(result.countrySource, 'language');
+  assert.ok(result.countryConfidence >= 0.85);
+  assert.notEqual(result.countryCode, 'SL');
+  // 同国的城市候选被合并进结果。
+  assert.equal(result.city, 'Hanoi');
+});
+
+test('inferCountry: Vietnamese location lines and 09 local phone resolve to VN', () => {
+  // 只有简介（没有姓名）时，城市线索本身也要能定 VN。
+  const location = inferCountry({ bioText: HUONG_BIO_LINES });
+  assert.equal(location.countryCode, 'VN');
+  assert.equal(location.countrySource, 'profile_location');
+  assert.equal(location.city, 'Hanoi');
+  assert.ok(location.countryConfidence >= 0.6);
+
+  assert.equal(detectCity('住在河内市').city, 'Hanoi');
+  assert.equal(detectCity('来自興安省').countryCode, 'VN');
+  assert.equal(detectCity('来自興安省').city, 'Hưng Yên');
+  assert.equal(detectCity('Hanoi').countryCode, 'VN');
+  assert.equal(detectCity('Hưng Yên').countryCode, 'VN');
+
+  const local = inferCountry({ phoneText: '0945.392468' });
+  assert.equal(local.countryCode, 'VN');
+  assert.equal(local.countrySource, 'phone_prefix');
+  assert.ok(local.countryConfidence >= 0.6);
+
+  assert.equal(detectPhoneCountry('+84 945 392 468').countryCode, 'VN');
+  assert.equal(detectPhoneCountry('0945.392468', { allowUnlabeledLocal: true }).countryCode, 'VN');
+
+  // 03/07/08 号段只认带电话标签的写法；05x 与加纳重叠，无标签不收。
+  assert.equal(detectPhoneCountry('0812345678', { allowUnlabeledLocal: true }), null);
+  assert.equal(detectPhoneCountry('Call 0812345678').countryCode, 'VN');
+
+  // 任意数字不猜。
+  assert.equal(detectPhoneCountry('094539246', { allowUnlabeledLocal: true }), null);
+  assert.equal(detectPhoneCountry('09453924689', { allowUnlabeledLocal: true }), null);
+  assert.equal(detectPhoneCountry('0945392468X', { allowUnlabeledLocal: true }), null);
+});
+
+test('inferCountry: unavailable profile degrades to no country without inventing one', () => {
+  const unavailable = inferCountry({ bioText: '内容暂时无法显示' });
+  assert.equal(unavailable.countryCode, null);
+  assert.equal(unavailable.countryName, null);
+  assert.equal(inferCountry().countryCode, null);
+  assert.equal(inferCountry().countrySource, 'unknown');
+});
+
 test('matchesCountryFilters: country/region filters, unknown does not match', () => {
   const ng = { countryCode: 'NG', region: 'West Africa' };
   assert.equal(matchesCountryFilters(ng, {}), true);

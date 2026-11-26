@@ -168,7 +168,11 @@ const CITY_DATA = Object.freeze([
   ['NG', 'Warri', ['warri']],
   ['NG', 'Asaba', ['asaba']],
   ['NG', 'Benin City', ['benin city']],
-  ['NG', 'Owerri', ['owerri']],
+  // Imo State（Owerri 为首府）：州名与主要城镇都要能落到 NG。
+  ['NG', 'Owerri', ['owerri', 'imo state', 'imo state nigeria', 'nekede', 'ihiagwa']],
+  ['NG', 'Orlu', ['orlu']],
+  ['NG', 'Okigwe', ['okigwe']],
+  ['NG', 'Mbaise', ['mbaise']],
   ['NG', 'Akure', ['akure']],
   ['NG', 'Makurdi', ['makurdi']],
   ['NG', 'Maiduguri', ['maiduguri']],
@@ -287,7 +291,8 @@ const CITY_DATA = Object.freeze([
   ['ET', 'Bahir Dar', ['bahir dar']],
   ['ET', 'Adama', ['adama']],
   // Vietnam
-  ['VN', 'Hanoi', ['hanoi', 'ha noi', 'hà nội']],
+  ['VN', 'Hanoi', ['hanoi', 'ha noi', 'hà nội', '河内', '河內']],
+  ['VN', 'Hưng Yên', ['hung yen', 'hưng yên', '興安', '兴安']],
   ['VN', 'Ho Chi Minh City', ['ho chi minh city', 'ho chi minh', 'saigon', 'hcmc', 'tp hcm']],
   ['VN', 'Da Nang', ['da nang', 'đà nẵng']],
   ['VN', 'Hai Phong', ['hai phong', 'hải phòng']],
@@ -629,6 +634,55 @@ export function findTerm(haystack, term) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Facebook 界面文案（不能当作地名）                                    */
+/* ------------------------------------------------------------------ */
+// 主页抽取会把 div[dir=auto] 的界面文案也当简介行（如越南语 "Bộ sưu tập"）。
+// 这些行归一化后可能命中很短的城市别名（"Bộ" → "bo" → Sierra Leone 的 Bo），
+// 因此城市匹配前先剔除已知界面文案；inferCountry 另有「地点线索」分段过滤。
+
+const UI_LABEL_PHRASES = Object.freeze([
+  // Vietnamese
+  'Bộ sưu tập', 'Ảnh', 'Bạn bè', 'Xem tất cả', 'Thêm', 'Chỉnh sửa', 'Giới thiệu',
+  'Tất cả', 'Bạn chung', 'Trang cá nhân', 'Trang chủ', 'Tin nhắn', 'Thông báo',
+  'Tìm kiếm', 'Cài đặt', 'Đăng xuất', 'Video', 'Nhóm', 'Sự kiện', 'Quà tặng',
+  // English / French chrome
+  'Collections', 'Photos', 'Friends', 'See all', 'Add', 'Edit', 'Intro', 'About',
+  'Posts', 'Videos', 'Reels', 'Home', 'Messages', 'Notifications', 'Search',
+  'Settings', 'Log out', 'Like', 'Comment', 'Share', 'Follow', 'Following',
+  'Message', 'More', 'Publications', 'Amis', 'Modifier', 'À propos',
+  // Chinese
+  '商务', '照片', '朋友', '查看全部', '编辑', '简介', '全部', '主页', '消息', '通知',
+  '搜索', '设置', '退出', '点赞', '评论', '分享', '关注', '更多', '收藏', '相册',
+]);
+
+const UI_LABEL_NORMALIZED = new Set(
+  UI_LABEL_PHRASES.map((phrase) => normalizeForMatch(phrase)).filter(Boolean),
+);
+const UI_LABEL_LATIN_PATTERN = new RegExp(
+  `(^|[^a-z0-9])(?:${UI_LABEL_PHRASES
+    .map((phrase) => normalizeForMatch(phrase))
+    .filter((phrase) => phrase && !/[㐀-鿿]/.test(phrase))
+    .sort((a, b) => b.length - a.length)
+    .map((phrase) => phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ +/g, '\\s+'))
+    .join('|')})(?![a-z0-9])`,
+  'g',
+);
+const UI_LABEL_CJK = Object.freeze(UI_LABEL_PHRASES.filter((phrase) => /[㐀-鿿]/.test(phrase)));
+
+/** 从已归一化的文本里去掉界面文案，避免 "Bộ sưu tập" 里的 bo 命中 Bo。 */
+function stripUiLabels(normalizedText) {
+  let out = String(normalizedText ?? '');
+  for (const label of UI_LABEL_CJK) out = out.split(label).join(' ');
+  return out.replace(UI_LABEL_LATIN_PATTERN, (match, prefix) => prefix).replace(/\s+/g, ' ').trim();
+}
+
+/** 整行就是界面文案（而非地点）。 */
+function isUiLabelSegment(segment) {
+  const normalized = normalizeForMatch(segment);
+  return normalized === '' || UI_LABEL_NORMALIZED.has(normalized);
+}
+
+/* ------------------------------------------------------------------ */
 /* 国家名称                                                             */
 /* ------------------------------------------------------------------ */
 
@@ -710,7 +764,7 @@ export function detectCountryName(rawText) {
 
 /** 城市词典：返回最早出现（同位置取最长别名）的一条。 */
 export function detectCity(rawText) {
-  const text = normalizeForMatch(rawText);
+  const text = stripUiLabels(normalizeForMatch(rawText));
   if (text === '') return null;
   let best = null;
   for (const entry of CITIES) {
@@ -743,7 +797,7 @@ export function detectLocation(rawText) {
  * 仍只接受长度 ≥4 的别名，降低 "wa"/"ho" 这类短词造成的误命中。
  */
 export function detectLocationLoose(rawText) {
-  const text = normalizeForMatch(rawText);
+  const text = stripUiLabels(normalizeForMatch(rawText));
   if (text === '') return null;
   let best = null;
   for (const entry of CITIES) {
@@ -775,6 +829,40 @@ export function detectLocationLoose(rawText) {
 }
 
 /* ------------------------------------------------------------------ */
+/* 简介分段的地点线索                                                   */
+/* ------------------------------------------------------------------ */
+
+// 主页头部是若干 dir=auto 行拼起来的（extractProfileHeader 用 " · " 连接）。
+// 只有带地点线索、逗号分隔地名、或整段基本就是地名时才当作 location；
+// 单纯出现 "Bo" 的界面文案（Bộ sưu tập）不会被当成塞拉利昂的 Bo。
+const LOCATION_CUE = /(?:\bin\b|lives?\s+in|from|located\s+in|based\s+in|address|住在|来自|位于|所在地|现居|常驻|家在)/i;
+const PLACE_SEPARATOR = /[,，、]/;
+const PLACE_SUFFIX = /(?:\s+(?:state|province|city|county|region)\b|\s*(?:省|市|州|区|县|镇)$)/i;
+
+function splitProfileSegments(rawText) {
+  return String(rawText ?? '')
+    .split(/\s*[·•\n]+\s*/)
+    .map((segment) => segment.trim())
+    .filter(Boolean);
+}
+
+function isLocationSegment(segment) {
+  const text = String(segment ?? '').trim();
+  if (text === '' || isUiLabelSegment(text)) return false;
+  if (LOCATION_CUE.test(text) || PLACE_SEPARATOR.test(text)) return true;
+
+  const city = detectCity(text);
+  const country = city ? null : detectCountryName(text);
+  const match = city ?? country;
+  if (!match) return false;
+
+  const aliasLength = normalizeForMatch(match.alias).length;
+  const textLength = normalizeForMatch(text).length || 1;
+  // 长地名的整词命中已经足够明确；短别名（bo/wa/ho…）必须整段就是地名或带州/省/市后缀。
+  return aliasLength >= 4 || aliasLength / textLength >= 0.6 || (city && PLACE_SUFFIX.test(text));
+}
+
+/* ------------------------------------------------------------------ */
 /* 电话区号                                                             */
 /* ------------------------------------------------------------------ */
 
@@ -800,20 +888,44 @@ const CALLING_CODES = Object.freeze({
 });
 
 // 本地号码前缀只在文本里出现「电话/WhatsApp/联系」等标签时启用，避免把价格误判成号码。
+// allowUnlabeled 的前缀还允许在「主页简介」这类结构化字段里无标签出现（尼日利亚
+// 资料页常把 0813…/0803… 直接写在简介行），但仍要求号码是独立 token 且长度/前缀
+// 完全匹配，避免把任意数字串当成电话。
 const LOCAL_PHONE_PREFIXES = Object.freeze([
-  { countryCode: 'NG', pattern: /^0(?:70|71|80|81|90|91)\d{8}$/ },
-  { countryCode: 'GH', pattern: /^0(?:20|23|24|26|27|50|54|55|56|57|59)\d{7}$/ },
+  { countryCode: 'NG', pattern: /^0(?:70|71|80|81|90|91)\d{8}$/, allowUnlabeled: true },
+  { countryCode: 'GH', pattern: /^0(?:20|23|24|26|27|50|54|55|56|57|59)\d{7}$/, allowUnlabeled: false },
+  // 越南手机：09 号段（0 + 9 + 8 位）允许在简介/电话字段无标签出现，与任务
+  // 明确要求的 09xxxxxxxx 对齐；03/07/08 号段仅在带电话标签时识别。05x 与加纳
+  // 050/054–059 重叠，无标签时不收。+84 国际号码不受影响。
+  { countryCode: 'VN', pattern: /^09\d{8}$/, allowUnlabeled: true },
+  { countryCode: 'VN', pattern: /^0(?:3[2-9]|7[0-9]|8[1-9])\d{7}$/, allowUnlabeled: false },
 ]);
 
 const PHONE_LABEL = /(?:phone|call|whatsapp|wa\.me|tel|mobile|contact|hotline|电话|手机|联系|微信)/i;
 const PHONE_TOKEN = /(?:\+|00)?\d(?:[\d\s().-]{5,20}\d)/g;
 
+function collectPhoneTokens(text) {
+  const tokens = [];
+  for (const match of text.matchAll(PHONE_TOKEN)) {
+    tokens.push({ token: match[0], index: match.index ?? 0 });
+  }
+  return tokens;
+}
+
+/** 号码前后不能紧贴字母/数字，防止从长数字串或 ID 里截出「像电话」的子串。 */
+function isStandaloneToken(text, token, index) {
+  const before = index > 0 ? text[index - 1] : '';
+  const after = index + token.length < text.length ? text[index + token.length] : '';
+  return !/[0-9A-Za-z]/.test(before) && !/[0-9A-Za-z]/.test(after);
+}
+
 /**
  * 识别文本中的电话区号。
  * 返回 { countryCode, confidence, phone }；识别不到返回 null。
- * 国际号码使用 +<code> / 00<code>；尼日利亚/加纳的本地 0xxx 号码需要电话标签。
+ * 国际号码使用 +<code> / 00<code>；尼日利亚/加纳的本地 0xxx 号码默认需要电话标签，
+ * 只有 allowUnlabeledLocal=true（主页简介）时尼日利亚本地号码可无标签出现。
  */
-export function detectPhoneCountry(rawText) {
+export function detectPhoneCountry(rawText, { allowUnlabeledLocal = false } = {}) {
   const text = String(rawText ?? '');
   if (text.trim() === '') return null;
 
@@ -837,13 +949,16 @@ export function detectPhoneCountry(rawText) {
     }
   }
 
-  if (!PHONE_LABEL.test(text)) return null;
-
-  for (const token of text.match(PHONE_TOKEN) ?? []) {
+  const hasLabel = PHONE_LABEL.test(text);
+  for (const { token, index } of collectPhoneTokens(text)) {
     const digits = token.replace(/\D/g, '');
     for (const entry of LOCAL_PHONE_PREFIXES) {
-      if (entry.pattern.test(digits)) {
+      if (!entry.pattern.test(digits)) continue;
+      if (hasLabel) {
         return { countryCode: entry.countryCode, confidence: 0.78, phone: digits };
+      }
+      if (allowUnlabeledLocal && entry.allowUnlabeled && isStandaloneToken(text, token, index)) {
+        return { countryCode: entry.countryCode, confidence: 0.72, phone: digits };
       }
     }
   }
@@ -938,12 +1053,51 @@ const MALAY_WORDS = /\b(?:kereta|kenderaan|boleh|hubungi|tempah)\b/i;
 const FILIPINO_WORDS = /\b(?:kotse|bibili|magkano|presyo|segunda mano|sasakyan)\b/i;
 const SWAHILI_WORDS = /\b(?:gari|bei|nauza|tafadhali|inauzwa|gani)\b/i;
 
+// 越南语专用文字：
+//   - 基础字母 ă đ ơ ư 基本只用于越南语（â ê ô 同时是法语/葡语基础字母，不计入，
+//     以免 "Hôtel" 之类被判成越南语）；
+//   - 带声调元音 ạ ả ấ ầ … ự ỳ 这类「双重变音/下点」组合在拉丁字母语言里只出现在越南语。
+// 任一项命中即为 vi；普通拉丁姓名（José、François、João、Müller）不会命中。
+const VN_UNIQUE_BASE = /[ăđơư]/i;
+const VN_TONE_VOWEL = /[ạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ]/i;
+
+/**
+ * 从文字系统识别越南语。返回 { language:'vi', countryCode:'VN', region, confidence, strength }。
+ *
+ * strength=2：出现 ă/đ/ơ/ư，或 ≥2 个不同的越南语声调元音（姓名/简介/帖子都足够强）；
+ * strength=1：只出现 1 个越南语声调元音（仍很可能是越南语，但保守处理）。
+ * 这是纯文字信号，不读上下文；调用方（inferCountry）按字段决定是否升级为国家。
+ */
+export function detectVietnameseScript(rawText) {
+  const text = String(rawText ?? '').normalize('NFC');
+  if (text.trim() === '') return null;
+
+  const hasUniqueBase = VN_UNIQUE_BASE.test(text);
+  const tones = new Set();
+  for (const char of text) {
+    if (VN_TONE_VOWEL.test(char)) tones.add(char.toLowerCase());
+  }
+  if (!hasUniqueBase && tones.size === 0) return null;
+
+  const strength = hasUniqueBase || tones.size >= 2 ? 2 : 1;
+  return {
+    language: 'vi',
+    countryCode: 'VN',
+    region: 'Southeast Asia',
+    confidence: strength >= 2 ? 0.66 : 0.6,
+    strength,
+  };
+}
+
 /**
  * 语言识别（启发式）。返回 { language, countryCode, region, confidence }。
  *
- * 语言/文字只作为区域级弱信号，**不再直接定国家**：泰文可能来自泰国也可能来自
+ * 语言/文字只作为区域级弱信号，**不直接定国家**：泰文可能来自泰国也可能来自
  * 跨境卖家，中文/越南文/阿姆哈拉文同理。countryCode 恒为 null，只给 region；
  * 需要国家时必须另有主页地址、城市、电话区号、币种等明确信号。
+ *
+ * 唯一例外在 inferCountry：越南语文字（尤其姓名）几乎只对应 VN，会额外用
+ * detectVietnameseScript 产出 language 级国家候选；本函数仍保持只给 region 的契约。
  */
 export function detectLanguage(rawText) {
   const text = String(rawText ?? '');
@@ -954,7 +1108,7 @@ export function detectLanguage(rawText) {
   if (/[؀-ۿ]/.test(text)) return { language: 'ar', countryCode: null, region: null, confidence: 0.35 };
   if (/[Ѐ-ӿ]/.test(text)) return { language: 'ru', countryCode: null, region: null, confidence: 0.35 };
   if (/[㐀-鿿]/.test(text)) return { language: 'zh', countryCode: null, region: 'East Asia', confidence: 0.4 };
-  if (/[ăâđêôơư]/i.test(text) && /[àáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵ]/i.test(text)) {
+  if (detectVietnameseScript(text)) {
     return { language: 'vi', countryCode: null, region: 'Southeast Asia', confidence: 0.4 };
   }
 
@@ -1009,6 +1163,8 @@ function emptyCountry() {
  *
  * 输入（全部可选）：
  *   profileUrl / pageUrl   Facebook 主页/公共主页地址（vanity slug 里的地名算 page_address）
+ *   nameText               姓名（只用于越南语文字判定，不当作地名）
+ *   phoneText              主页上单独抽出的电话（tel: 链接等），按电话区号判定
  *   bioText                简介/类别/主页头部的合并文本
  *   postsText              近期帖子正文数组
  *   groupText              群组名/群组介绍
@@ -1018,10 +1174,21 @@ function emptyCountry() {
  *
  * 判定顺序（§4）：主页地址 > Page 地址/电话区号 > 帖子城市 > 币种 > 语言/群组；
  * 冲突取置信度最高者，同分按上述顺序。无信号时 countryCode=null / source=unknown。
+ *
+ * 受控例外（都有字段/格式约束，不是放宽猜测）：
+ *   - 主页简介里的尼日利亚本地手机号可无「call/WhatsApp」标签，但必须是独立的
+ *     11 位 070/071/080/081/090/091 号码（source=phone_prefix，0.72）；
+ *   - 越南本地手机号 09xxxxxxxx（0 + 9 位）可在简介/电话字段无标签出现
+ *     （source=phone_prefix，0.72）；03/07/08 号段需有电话标签，05x 因与加纳重叠不收；
+ *   - 越南语专用文字：姓名强信号 0.92 / 弱信号 0.86，简介 0.62/0.58，帖子强信号 0.6，
+ *     source=language；姓名置信度高于主页地址(0.85)与简介城市(0.9)，避免被噪声地名压过；
+ *     普通拉丁姓名不会命中；界面文案行（Bộ sưu tập 等）先剔除再判定。
  */
 export function inferCountry({
   profileUrl = '',
   pageUrl = '',
+  nameText = '',
+  phoneText = '',
   bioText = '',
   postsText = [],
   groupText = '',
@@ -1046,10 +1213,32 @@ export function inferCountry({
     readLocation(slugText(url), source, 0.85, 0.85, true);
   }
 
+  // 1.5) 姓名：只认越南语文字，不把姓名里的地名当 location（避免重名/品牌名误判）。
+  // 姓名是最强的个人属性，置信度要高于主页地址(0.85)和简介城市(0.9)，
+  // 否则中文/越南语界面文案里的短城市别名（Bộ → Bo/SL）会压过它。
+  if (nameText) {
+    const vietnamese = detectVietnameseScript(nameText);
+    if (vietnamese) {
+      add(vietnamese.countryCode, null, 'language', vietnamese.strength >= 2 ? 0.92 : 0.86);
+    }
+  }
+
+  // 1.6) 主页结构化的 tel: 电话（资料页常见 0813… 单独成项，未必进 headline）。
+  if (phoneText) {
+    const phone = detectPhoneCountry(phoneText, { allowUnlabeledLocal: true });
+    if (phone) add(phone.countryCode, null, 'phone_prefix', phone.confidence);
+  }
+
   // 2) 简介 / 类别文本（profile_location）。
   if (bioText) {
-    readLocation(bioText, 'profile_location', 0.9, 0.88);
-    const phone = detectPhoneCountry(bioText);
+    // 主页头部由多个 dir=auto 行拼接，逐段判定，避免界面文案里的短词变成城市。
+    const segments = splitProfileSegments(bioText);
+    for (const segment of segments) {
+      if (!isLocationSegment(segment)) continue;
+      readLocation(segment, 'profile_location', 0.9, 0.88);
+    }
+    // 主页简介允许尼日利亚/越南本地手机号无标签出现（资料页常见只有一行号码）。
+    const phone = detectPhoneCountry(bioText, { allowUnlabeledLocal: true });
     if (phone) add(phone.countryCode, null, 'phone_prefix', phone.confidence);
     const currency = detectCurrency(bioText);
     const currencyInfo = currency ? CURRENCY_COUNTRY[currency.currency] : null;
@@ -1059,6 +1248,12 @@ export function inferCountry({
     const language = detectLanguage(bioText);
     if (language && (language.countryCode || language.region)) {
       add(language.countryCode, null, 'language', language.confidence, language.region);
+    }
+    // 先剔除纯界面文案行，避免越南语本地化的 FB 界面把任何资料都判成 VN。
+    const scriptText = segments.filter((segment) => !isUiLabelSegment(segment)).join(' ');
+    const vietnamese = detectVietnameseScript(scriptText);
+    if (vietnamese) {
+      add('VN', null, 'language', vietnamese.strength >= 2 ? 0.62 : 0.58);
     }
   }
 
@@ -1076,6 +1271,12 @@ export function inferCountry({
     const language = detectLanguage(text);
     if (language && (language.countryCode || language.region)) {
       add(language.countryCode, null, 'language', Math.min(language.confidence, 0.32), language.region);
+    }
+    // 帖子里的越南语文字只有强信号（ă/đ/ơ/ư 或 ≥2 个声调元音）才升级到 VN；
+    // 单字声调仍按 detectLanguage 的弱 region 处理，避免跨境贴文误判。
+    const vietnamese = detectVietnameseScript(text);
+    if (vietnamese && vietnamese.strength >= 2) {
+      add('VN', null, 'language', 0.6);
     }
   }
 
@@ -1108,12 +1309,17 @@ export function inferCountry({
     };
   }
 
+  // 最高分候选可能只是电话/姓名（没有 city）；若同国还有城市候选，把城市补上。
+  const city = best.city
+    ?? candidates.find((candidate) => candidate.countryCode === best.countryCode && candidate.city)?.city
+    ?? null;
+
   const info = COUNTRY_TABLE[best.countryCode];
   return {
     countryCode: best.countryCode,
     countryName: info?.name ?? null,
     region: info?.region ?? best.regionOnly ?? null,
-    city: best.city ?? null,
+    city,
     countrySource: best.countrySource,
     countryConfidence: round4(best.countryConfidence),
   };

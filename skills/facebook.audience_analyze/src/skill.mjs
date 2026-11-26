@@ -30,7 +30,7 @@ import {
 import { inferCountry } from './country.mjs';
 
 export const id = 'facebook.audience_analyze';
-export const version = '0.2.1';
+export const version = '0.2.2';
 
 const NAV_TIMEOUT_MAX = 45000;
 const WAIT_FIRST_ARTICLE_MS = 15000;
@@ -123,9 +123,12 @@ function extractListCandidates() {
 
   const looksLikeProfileHref = (href) => {
     if (!href) return false;
-    if (/^\/profile\.php\?id=\d+/.test(href)) return !/[?&]sk=/.test(href);
-    if (!/^\/[A-Za-z0-9._-]{2,120}\/?$/.test(href)) return false;
-    return !/^\/(?:groups|pages|photo|reel|reels|watch|story|stories|share|marketplace|hashtag|events|home|comet|me|friends|followers|following|search|notifications|messages|bookmarks|saved|settings|help|live|gaming|fundraisers|memories|photos|albums|about|reviews|services|shop|ads|business|developer|notes|places|weather|offers|jobs|public|watchparty|music|podcast|meta|terms|cookie|legal|payments|feed|email|pokes|lists|media|community)\/?$/i.test(href);
+    // 关注/好友页现在返回绝对地址 https://www.facebook.com/profile.php?id=…；
+    // 只认相对路径时列表会永远 0 人。
+    const pathOnly = href.replace(/^https?:\/\/(?:www\.|m\.)?facebook\.com/i, '');
+    if (/^\/profile\.php\?id=\d+/.test(pathOnly)) return !/[?&]sk=/.test(pathOnly);
+    if (!/^\/[A-Za-z0-9._-]{2,120}\/?$/.test(pathOnly)) return false;
+    return !/^\/(?:groups|pages|photo|reel|reels|watch|story|stories|share|marketplace|hashtag|events|home|comet|me|friends|followers|following|search|notifications|messages|bookmarks|saved|settings|help|live|gaming|fundraisers|memories|photos|albums|about|reviews|services|shop|ads|business|developer|notes|places|weather|offers|jobs|public|watchparty|music|podcast|meta|terms|cookie|legal|payments|feed|email|pokes|lists|media|community)\/?$/i.test(pathOnly);
   };
 
   const scope = document.querySelector('div[role="main"]') || document.body;
@@ -573,6 +576,7 @@ async function analyzeProfile(page, ctx, deadline, person, options) {
   const country = inferCountry({
     profileUrl: person.profileUrl,
     pageUrl: pageUrl ?? '',
+    nameText: person.name || '',
     bioText: headline,
     postsText: posts.map((post) => post.text).filter(Boolean),
   });

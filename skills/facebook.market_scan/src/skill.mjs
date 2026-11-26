@@ -860,6 +860,42 @@ async function resolveSelfProfile(page, ctx, deadline, { accountRef, headless })
   return null;
 }
 
+/**
+ * source=group 且没有显式 groupUrls 时，从「我的群组」列表发现已加入的群。
+ * 返回规范化群链接；失败返回空数组，由调用方回退到 /groups/feed。
+ */
+async function discoverJoinedGroups(page, ctx, deadline, { accountRef, headless, limit = 5 }) {
+  const url = 'https://www.facebook.com/groups/joins/';
+  try {
+    await navigate(page, url, ctx, deadline, 'joined groups');
+    await assertSession(page, ctx, accountRef, headless, 'joined groups');
+    await ctx.sdk.abortable(page.evaluate(() => window.scrollBy(0, window.innerHeight)), ctx.signal).catch(() => {});
+    const hrefs = await ctx.sdk.abortable(page.evaluate(() => {
+      const out = [];
+      for (const anchor of document.querySelectorAll('a[href*="/groups/"]')) {
+        const href = anchor.href || '';
+        if (href) out.push(href);
+      }
+      return out;
+    }), ctx.signal);
+    const skip = new Set(['feed', 'joins', 'discover', 'categories', 'search', 'create', 'your_groups']);
+    const groups = [];
+    for (const href of Array.isArray(hrefs) ? hrefs : []) {
+      const match = String(href).match(/\/groups\/([^/?#]+)/i);
+      if (!match || skip.has(match[1].toLowerCase())) continue;
+      const normalized = `https://www.facebook.com/groups/${match[1]}`;
+      if (!groups.includes(normalized)) groups.push(normalized);
+      if (groups.length >= limit) break;
+    }
+    log(ctx, 'info', `discovered ${groups.length} joined group(s)`);
+    return groups;
+  } catch (error) {
+    if (isAbort(error, sdk)) throw error;
+    log(ctx, 'warn', `group discovery failed: ${scrubMessage(error)}`);
+    return [];
+  }
+}
+
 async function collectList(page, ctx, deadline, options) {
   const { kind, accountRef, headless, maxPeople, selfProfileUrl, scrollWaitMs, minDelayMs, maxDelayMs } = options;
   const users = [];
@@ -1844,11 +1880,21 @@ export async function execute({ params, ctx }) {
 
     /* -------------------- 3) 自有主页 / 群组信息流 -------------------- */
 
+    let discoveredGroups = [];
+    if (options.source === 'group' && options.groupUrls.length === 0) {
+      discoveredGroups = await discoverJoinedGroups(page, ctx, deadline, {
+        accountRef: options.accountRef,
+        headless: options.headless,
+        limit: 5,
+      });
+    }
     const groupTargets = options.groupUrls.length > 0
       ? options.groupUrls.map((url) => ({ url, source: 'group', kind: 'group' }))
-      : (options.source === 'group'
-        ? [{ url: GROUP_FEED_URL, source: 'group', kind: 'group' }]
-        : []);
+      : (discoveredGroups.length > 0
+        ? discoveredGroups.map((url) => ({ url, source: 'group', kind: 'group' }))
+        : (options.source === 'group'
+          ? [{ url: GROUP_FEED_URL, source: 'group', kind: 'group' }]
+          : []));
     const feedTargets = [
       ...options.pageUrls.map((url) => ({ url, source: 'search', kind: 'page' })),
       ...groupTargets,

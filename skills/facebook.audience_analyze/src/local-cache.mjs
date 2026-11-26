@@ -52,8 +52,12 @@ function canonical(url, type) {
   }
   const id = text.match(/[?&]id=(\d{3,})/);
   if (id) return `https://www.facebook.com/profile.php?id=${id[1]}`;
-  const segments = new URL(text).pathname.split('/').filter(Boolean);
-  return segments.length === 1 ? `https://www.facebook.com/${segments[0]}` : text;
+  try {
+    const segments = new URL(text).pathname.split('/').filter(Boolean);
+    return segments.length === 1 ? `https://www.facebook.com/${segments[0]}` : text;
+  } catch {
+    return null;
+  }
 }
 
 /**

@@ -33,6 +33,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
+import { loadSiteCredentials } from './login.mjs';
 import {
   IMAGE_MAX_BYTES,
   InputError,
@@ -48,10 +49,10 @@ import {
   parseDisplayedPrice,
   parseListingUrl,
 } from './lib.mjs';
-import { buildSiteUrls, SIGN_OUT_HREF_PATTERN } from './sites.mjs';
+import { buildSiteUrls, SIGN_OUT_HREF_PATTERN, SITES } from './sites.mjs';
 
 export const id = 'africar.listing_publish';
-export const version = '0.1.0';
+export const version = '0.2.0';
 
 const NAV_TIMEOUT_MAX = 45000;
 const FORM_WAIT_MS = 25000;
@@ -402,6 +403,60 @@ async function goto(page, url, ctx, deadline) {
 }
 
 /** 登录态只看 /dashboard 的 sign_out 链接：游客也能打开 /ads/new。 */
+
+/** 读取当前页面的登录态（dashboard 的 sign_out 链接 / 登录表单）。 */
+async function readLoginState(page, ctx) {
+  return ctx.sdk.abortable(
+    page.evaluate((patternSource) => {
+      const pattern = new RegExp(patternSource, 'i');
+      const hrefs = [...document.querySelectorAll('a[href]')]
+        .map((anchor) => anchor.getAttribute('href') || '');
+      return {
+        url: location.href,
+        signOut: hrefs.some((href) => pattern.test(href)),
+        loginForm: Boolean(document.querySelector('input[name="user[password]"]')),
+      };
+    }, SIGN_OUT_HREF_PATTERN.source),
+    ctx.signal,
+  );
+}
+
+/**
+ * 用本机保存的站点凭据登录一次（~/.ops/secrets/sites.json）。
+ * 不打印凭据；失败不重试，交回 account_not_logged_in。
+ */
+async function autoLogin(page, { config, urls, accountRef, ctx, deadline }) {
+  const creds = loadSiteCredentials(config.site);
+  if (!creds) return { ok: false, reason: 'no_credentials' };
+  ctx.log('info', `${config.site}: login state missing; trying stored credentials`);
+
+  await goto(page, urls.signIn, ctx, deadline);
+  let state = await readLoginState(page, ctx);
+  if (state.signOut && !state.loginForm) return { ok: true };
+
+  try {
+    await page.fill('input[name="user[login]"], input[type="email"]', creds.username, { timeout: 20000 });
+    await page.fill('input[name="user[password]"]', creds.password, { timeout: 20000 });
+    await page.locator('input[name="user[password]"]').press('Enter');
+  } catch (error) {
+    if (isAbort(error, ctx.sdk)) throw error;
+    return { ok: false, reason: 'login_form_failed' };
+  }
+
+  const end = Math.min(deadline, Date.now() + 25000);
+  while (Date.now() < end) {
+    state = await readLoginState(page, ctx).catch(() => null);
+    if (state?.signOut && !state.loginForm) return { ok: true };
+    if (state && !/users\/sign_in|\/login/.test(state.url)) {
+      await goto(page, urls.dashboard, ctx, deadline).catch(() => {});
+      const confirmed = await readLoginState(page, ctx).catch(() => null);
+      if (confirmed?.signOut) return { ok: true };
+    }
+    await sleep(ctx, 1200);
+  }
+  return { ok: false, reason: 'login_not_confirmed' };
+}
+
 async function assertLoggedIn(page, { config, urls, accountRef, ctx, deadline }) {
   await goto(page, urls.dashboard, ctx, deadline);
 
@@ -427,10 +482,15 @@ async function assertLoggedIn(page, { config, urls, accountRef, ctx, deadline })
   }
 
   if (!state.signOut || state.loginForm) {
+    const login = await autoLogin(page, { config, urls, accountRef, ctx, deadline });
+    if (login.ok) {
+      await goto(page, urls.dashboard, ctx, deadline);
+      return;
+    }
     throw new ctx.sdk.SkillError(
       'account_not_logged_in',
-      `profile ${accountRef} 未登录 ${config.site}（打开 /dashboard 没看到退出链接，当前 ${state.url}）；`
-        + '请在该站点自己的持久 profile 里人工登录一次，skill 不会代登录或提交游客广告',
+      `profile ${accountRef} 未登录 ${config.site}（打开 /dashboard 没看到退出链接，当前 ${state.url}；`
+        + `auto-login: ${login.reason}）；请检查 ~/.ops/secrets/sites.json 里的 ${config.site} 凭据`,
     );
   }
 }
@@ -753,12 +813,21 @@ async function fillStepTwo(page, normalized, ctx) {
     );
   }
 
-  await setSelect(page, {
+  const citySelect = {
     name: 'listing[city_id]',
     aliases: [normalized.city],
     label: 'city',
     contains: true,
-  }, ctx);
+  };
+  try {
+    await setSelect(page, citySelect, ctx);
+  } catch (error) {
+    // 卖家在中国时城市通常不在目标国家的下拉里；回退到站点默认城市。
+    const fallback = SITES[normalized.site]?.defaultCity;
+    if (!fallback || !/nooption/.test(String(error?.message ?? error))) throw error;
+    log(ctx, 'warn', `city "${normalized.city}" not available; falling back to ${fallback}`);
+    await setSelect(page, { ...citySelect, aliases: [fallback] }, ctx);
+  }
 
   const phoneInput = page.locator(
     'input[name="listing[phone_numbers_attributes][0][phone]"]',
@@ -1027,6 +1096,12 @@ export async function execute({ params, ctx }) {
       throw new sdk.SkillError('post_failed', 'next-step button (#listing-next-step) not found');
     }
     await sdk.abortable(next.click({ timeout: 20000 }), signal);
+    // 点完先留一张图：有些校验失败只弹 toast / 红框，读 DOM 抓不到。
+    await sdk.sleep(2000).catch(() => {});
+    await sdk.abortable(
+      page.screenshot({ path: path.join(artifactDir, 'step1-after-next.png'), fullPage: true }),
+      signal,
+    ).catch(() => {});
 
     const stepEnd = Math.min(deadline, Date.now() + STEP2_WAIT_MS);
     let state = await readStateSafe(page, ctx);

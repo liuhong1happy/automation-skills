@@ -29,6 +29,8 @@
 
 import path from 'node:path';
 
+import { loadSiteCredentials } from './login.mjs';
+
 const SITE = 'autosandcartalk.com';
 const ALLOWED_HOSTS = new Set(['autosandcartalk.com', 'www.autosandcartalk.com']);
 
@@ -651,11 +653,79 @@ async function confirmSubmitted(page, { sdk, signal, deadline }) {
 }
 
 export const id = 'autosandcartalk.post';
-export const version = '0.1.1';
+export const version = '0.1.2';
 
 /**
  * @param {{ params: object, ctx: {signal: AbortSignal, log: Function, progress: Function, sdk: object} }} input
  */
+
+/**
+ * 未登录时用本机保存的站点凭据登录一次。
+ * 凭据来自 ~/.ops/secrets/sites.json，不打印、不进任务参数。
+ */
+async function autoLogin(page, { sdk, signal, ctx, deadline }) {
+  const creds = loadSiteCredentials('autosandcartalk');
+  if (!creds) return { ok: false, reason: 'no_credentials' };
+  ctx.log('info', 'login state missing; trying stored credentials');
+
+  try {
+    await sdk.abortable(
+      page.goto('https://www.autosandcartalk.com/login/', {
+        waitUntil: 'domcontentloaded',
+        timeout: Math.min(remainingMs(deadline, sdk.SkillError), NAV_TIMEOUT_MAX),
+      }),
+      signal,
+    );
+  } catch (error) {
+    if (isAbort(error, sdk)) throw error;
+    return { ok: false, reason: 'login_page_failed' };
+  }
+  await settleChallenge(page, { sdk, signal, ctx, deadline });
+
+  const already = await page.locator('a[href*="/logout"]').count().catch(() => 0);
+  if (!already) {
+    try {
+      await page.fill('input[name="login"]', '', { timeout: 15000 });
+      await page.fill('input[name="login"]', creds.username, { timeout: 15000 });
+      await page.fill('input[name="password"]', '', { timeout: 15000 });
+      await page.fill('input[name="password"]', creds.password, { timeout: 15000 });
+      await page.locator('input[name="password"]').press('Enter');
+    } catch (error) {
+      if (isAbort(error, sdk)) throw error;
+      return { ok: false, reason: 'login_form_failed' };
+    }
+  }
+
+  const end = Math.min(deadline, Date.now() + 25000);
+  while (Date.now() < end) {
+    const state = await sdk.abortable(
+      page.evaluate((challengeSource) => {
+        const text = `${document.title} ${document.body?.innerText || ''}`;
+        return {
+          url: location.href,
+          password: Boolean(document.querySelector('input[name="password"]')),
+          // XenForo 登录后 /login/ 会显示「You are already logged in」，头部
+          // 会员区有昵称，但没有 logout 链接，所以不能只看 logout。
+          loggedIn: !document.querySelector('input[name="password"]') && (
+            Boolean(document.querySelector('.p-navgroup--member'))
+            || /already logged in|已经登录/i.test(document.body?.innerText || '')
+            || !/\/login\/?$/.test(location.pathname)
+          ),
+          challenge: new RegExp(challengeSource, 'i').test(text),
+        };
+      }, CHALLENGE_RE.source),
+      signal,
+    ).catch(() => null);
+    if (state?.challenge) {
+      await settleChallenge(page, { sdk, signal, ctx, deadline });
+      continue;
+    }
+    if (state?.loggedIn && !state.password) return { ok: true };
+    await sdk.abortable(sdk.sleep(1000), signal);
+  }
+  return { ok: false, reason: 'login_not_confirmed' };
+}
+
 export async function execute({ params, ctx }) {
   const { sdk } = ctx;
   const normalized = normalizeParams(params, sdk.SkillError);
@@ -819,9 +889,30 @@ export async function execute({ params, ctx }) {
       throw new sdk.SkillError('selector_timeout', `post-thread page did not load: ${error?.message ?? error}`);
     }
 
-    const composerState = await readComposerState(page, sdk, signal);
+    let composerState = await readComposerState(page, sdk, signal);
     if (composerState.loginForm || /\/login\/?$/.test(composerState.path)) {
-      throw new sdk.SkillError('account_not_logged_in', `account ${accountRef} is not logged in`);
+      const login = await autoLogin(page, { sdk, signal, ctx, deadline });
+      if (!login.ok) {
+        throw new sdk.SkillError(
+          'account_not_logged_in',
+          `account ${accountRef} is not logged in (auto-login: ${login.reason})`,
+        );
+      }
+      // 登录后回到原来的发帖页继续。
+      try {
+        await sdk.abortable(
+          page.goto(postThreadUrl, {
+            waitUntil: 'domcontentloaded',
+            timeout: Math.min(remainingMs(deadline, sdk.SkillError), NAV_TIMEOUT_MAX),
+          }),
+          signal,
+        );
+      } catch (error) {
+        if (isAbort(error, sdk)) throw error;
+        throw new sdk.SkillError('page_load_timeout', `navigation failed: ${error?.message ?? error}`);
+      }
+      await settleChallenge(page, { sdk, signal, ctx, deadline });
+      composerState = await readComposerState(page, sdk, signal);
     }
     if (!composerState.composer) {
       const hint = composerState.errors.length > 0 ? `: ${composerState.errors.join(' | ')}` : '';

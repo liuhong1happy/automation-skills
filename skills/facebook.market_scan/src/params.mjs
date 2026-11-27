@@ -100,6 +100,12 @@ export const MAX_COMMENTS_PER_POST_DEFAULT = 15;
 export const MAX_COMMENTS_PER_POST_MIN = 1;
 export const MAX_COMMENTS_PER_POST_MAX = 30;
 
+// 帖子卡片可见评论数达到阈值时，即使没解析出具体车型也打开评论区挖询价客户。
+// 0 = 沿用旧规则（只挖「在售且有车型」的帖子）。
+export const MIN_COMMENTS_DEFAULT = 0;
+export const MIN_COMMENTS_MIN = 0;
+export const MIN_COMMENTS_MAX = 10000;
+
 export const PROFILE_URLS_MAX = 200;
 
 /**
@@ -179,7 +185,8 @@ export const COMMENT_TEXT_MAX = 1000;
 
 // group 只遍历 groupUrls，不再展开关注/好友名单；仍与 following/friends/both
 // 并列，方便运营直接按入口类型创建任务并在报告里区分 sourceMode。
-export const SOURCE_MODES = Object.freeze(['following', 'friends', 'both', 'group']);
+// search = 指定主页直扫（pageUrls / profileUrls），不读关注/好友名单。
+export const SOURCE_MODES = Object.freeze(['following', 'friends', 'both', 'group', 'search']);
 export const CUSTOMER_TYPES = Object.freeze(['dealer', 'importer', 'procurement', 'buyer']);
 export const RELATION_TYPES = Object.freeze(['sell', 'buy_intent', 'procure_intent']);
 export const CUSTOMER_SOURCES = Object.freeze(['following', 'friends', 'group', 'search', 'comment']);
@@ -738,7 +745,8 @@ export function convertPriceToUsd(price, currency, exchangeRates = DEFAULT_EXCHA
  * 参数默认值：
  *   source=both, xDays=30(1..90), maxPeople=200(1..500), maxDealers=50(1..100),
  *   maxPostsPerDealer=15(1..30), includeComments=true, maxCommentsPerPost=15(1..30),
- *   includeOwnPages=false, pageUrls=[], groupUrls=[], dryRun=true, headless=false,
+ *   minComments=0(0..10000), includeOwnPages=false, pageUrls=[], groupUrls=[],
+ *   dryRun=true, headless=false,
  *   timeoutMs=1800000（60000..1800000）。
  * 节奏参数见 RHYTHM_DEFAULTS / RHYTHM_LIMITS。
  */
@@ -759,7 +767,7 @@ export function normalizeParams(raw) {
   let source = 'both';
   if (input.source !== undefined && input.source !== null) {
     source = String(input.source).trim().toLowerCase();
-    if (!SOURCE_MODES.includes(source)) throw invalid('source must be following / friends / both / group');
+    if (!SOURCE_MODES.includes(source)) throw invalid('source must be following / friends / both / group / search');
   }
 
   const regions = normalizeRegions(input.regions);
@@ -781,6 +789,13 @@ export function normalizeParams(raw) {
     MAX_COMMENTS_PER_POST_MIN,
     MAX_COMMENTS_PER_POST_MAX,
     'maxCommentsPerPost',
+  );
+  const minComments = asBoundedInteger(
+    input.minComments,
+    MIN_COMMENTS_DEFAULT,
+    MIN_COMMENTS_MIN,
+    MIN_COMMENTS_MAX,
+    'minComments',
   );
 
   const pageUrls = [];
@@ -840,10 +855,13 @@ export function normalizeParams(raw) {
     maxPostsPerDealer,
     includeComments: asBoolean(input.includeComments, true, 'includeComments'),
     maxCommentsPerPost,
+    minComments,
     includeOwnPages: asBoolean(input.includeOwnPages, false, 'includeOwnPages'),
-    // 只扫 groupUrls / profileUrls 时跳过关注/好友名单，避免新版 DOM 下空名单
-    // 白等一整轮滚动。source=group 天然只看群组信息流。
-    skipLists: source === 'group' ? true : asBoolean(input.skipLists, false, 'skipLists'),
+    // 只扫 groupUrls / pageUrls / profileUrls 时跳过关注/好友名单，避免新版 DOM
+    // 下空名单白等一整轮滚动。source=group/search 天然只看入口信息流。
+    skipLists: source === 'group' || source === 'search'
+      ? true
+      : asBoolean(input.skipLists, false, 'skipLists'),
     pageUrls,
     groupUrls,
     blacklistUrls,

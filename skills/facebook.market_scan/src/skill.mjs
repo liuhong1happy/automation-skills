@@ -50,7 +50,7 @@ import {
 import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.1.55';
+export const version = '0.1.56';
 
 /** 未指定群组地址时，source=group 遍历账号自己的群组信息流。 */
 const GROUP_FEED_URL = 'https://www.facebook.com/groups/feed/';
@@ -120,6 +120,14 @@ async function sleepAbortable(ctx, ms) {
 function jitter(base, ratio = 0.4) {
   const delta = Math.floor(base * ratio * Math.random());
   return base + delta;
+}
+
+/** 卡片可见评论数：非负数取整，缺失/非法返回 null（不当作 0）。 */
+function normalizeCount(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const number = Number(value);
+  if (!Number.isFinite(number) || number < 0) return null;
+  return Math.round(number);
 }
 
 async function navigate(page, url, ctx, deadline, label = 'page') {
@@ -224,6 +232,24 @@ function extractProfilePosts({ limit }) {
     .replace(/\n{3,}/g, '\n\n')
     .trim();
   const uiLabels = /^(like|comment|share|reply|see more|view more|follow|following|message|more|点赞|评论|分享|回复|查看更多|关注|发消息|更多)$/i;
+  // 卡片底部「12 comments / 查看全部 12 条评论」；读不到返回 null。
+  const readCommentCount = (text) => {
+    const patterns = [
+      /(?:view all|see all|查看全部|查看所有)\s*([\d][\d.,]*\s*[kKmM万]?)\s*(?:comments?|commentaires|comentarios|комментари\w*|条评论|条留言|則留言)/i,
+      /([\d][\d.,]*\s*[kKmM万]?)\s*(?:comments?|commentaires|comentarios|комментари\w*|条评论|条留言|則留言)/i,
+    ];
+    for (const pattern of patterns) {
+      const match = pattern.exec(String(text || ''));
+      if (!match) continue;
+      const raw = String(match[1]).replace(/[,\s]/g, '');
+      const suffix = raw.slice(-1).toLowerCase();
+      const number = Number.parseFloat(raw);
+      if (!Number.isFinite(number) || number < 0) continue;
+      const scale = suffix === 'k' ? 1000 : suffix === 'm' ? 1000000 : suffix === '万' ? 10000 : 1;
+      return Math.round(number * scale);
+    }
+    return null;
+  };
 
   const topLevel = [];
   for (const article of document.querySelectorAll('div[role="article"], [role="article"]')) {
@@ -276,7 +302,17 @@ function extractProfilePosts({ limit }) {
     }
 
     if (!text && hrefs.length === 0) continue;
-    posts.push({ hrefs, text: text ?? null, postedAt });
+    let commentCount = readCommentCount(article.innerText);
+    if (commentCount === null) {
+      for (const node of article.querySelectorAll('[aria-label]')) {
+        const value = readCommentCount(node.getAttribute('aria-label'));
+        if (value !== null) {
+          commentCount = value;
+          break;
+        }
+      }
+    }
+    posts.push({ hrefs, text: text ?? null, postedAt, commentCount });
   }
 
   return posts;
@@ -290,6 +326,24 @@ function extractFeedPosts({ limit }) {
     .replace(/\n{3,}/g, '\n\n')
     .trim();
   const uiLabels = /^(like|comment|share|reply|see more|view more|follow|following|message|more|join|joined|点赞|评论|分享|回复|查看更多|关注|发消息|更多|加入)$/i;
+  // 卡片底部「12 comments / 查看全部 12 条评论」；读不到返回 null。
+  const readCommentCount = (text) => {
+    const patterns = [
+      /(?:view all|see all|查看全部|查看所有)\s*([\d][\d.,]*\s*[kKmM万]?)\s*(?:comments?|commentaires|comentarios|комментари\w*|条评论|条留言|則留言)/i,
+      /([\d][\d.,]*\s*[kKmM万]?)\s*(?:comments?|commentaires|comentarios|комментари\w*|条评论|条留言|則留言)/i,
+    ];
+    for (const pattern of patterns) {
+      const match = pattern.exec(String(text || ''));
+      if (!match) continue;
+      const raw = String(match[1]).replace(/[,\s]/g, '');
+      const suffix = raw.slice(-1).toLowerCase();
+      const number = Number.parseFloat(raw);
+      if (!Number.isFinite(number) || number < 0) continue;
+      const scale = suffix === 'k' ? 1000 : suffix === 'm' ? 1000000 : suffix === '万' ? 10000 : 1;
+      return Math.round(number * scale);
+    }
+    return null;
+  };
 
   const topLevel = [];
   for (const article of document.querySelectorAll('div[role="article"], [role="article"]')) {
@@ -385,7 +439,17 @@ function extractFeedPosts({ limit }) {
     }
 
     if (!text && !authorHref) continue;
-    posts.push({ text: text || null, hrefs, authorHref, authorName, postedAt, timeText });
+    let commentCount = readCommentCount(article.innerText);
+    if (commentCount === null) {
+      for (const node of article.querySelectorAll('[aria-label]')) {
+        const value = readCommentCount(node.getAttribute('aria-label'));
+        if (value !== null) {
+          commentCount = value;
+          break;
+        }
+      }
+    }
+    posts.push({ text: text || null, hrefs, authorHref, authorName, postedAt, timeText, commentCount });
   }
 
   return posts;
@@ -1305,7 +1369,7 @@ async function readCommentersForSalePosts(page, ctx, deadline, salePosts, {
 async function analyzeProfile(page, ctx, deadline, person, options) {
   const {
     accountRef, headless, xDays, now, label, terms, includeComments, exchangeRates,
-    maxPostsPerDealer, maxCommentsPerPost, postPauseMs, commentPauseMs, postBudget,
+    maxPostsPerDealer, maxCommentsPerPost, minComments, postPauseMs, commentPauseMs, postBudget,
   } = options;
   const skipped = [];
   let ignored = 0;
@@ -1352,7 +1416,7 @@ async function analyzeProfile(page, ctx, deadline, person, options) {
       const key = url ?? `text:${text}|${postedAt ?? ''}`;
       if (seenPosts.has(key)) continue;
       seenPosts.add(key);
-      rawPosts.push({ url, text: text || null, postedAt });
+      rawPosts.push({ url, text: text || null, postedAt, commentCount: normalizeCount(raw?.commentCount) });
       added += 1;
       if (rawPosts.length >= MAX_RAW_POSTS_PER_PROFILE) break;
     }
@@ -1383,7 +1447,12 @@ async function analyzeProfile(page, ctx, deadline, person, options) {
   for (const raw of rawPosts) {
     const date = parseFacebookTime(raw.postedAt, now);
     if (!date || !isWithinWindow(date, xDays, now)) continue;
-    posts.push({ url: raw.url ?? null, text: raw.text ?? '', postedAt: date.toISOString() });
+    posts.push({
+      url: raw.url ?? null,
+      text: raw.text ?? '',
+      postedAt: date.toISOString(),
+      commentCount: normalizeCount(raw.commentCount),
+    });
     if (posts.length >= maxPostsPerDealer) break;
   }
 
@@ -1411,7 +1480,10 @@ async function analyzeProfile(page, ctx, deadline, person, options) {
     }
     scannedPosts += 1;
     vehicles.push(...parsed.vehicles);
-    if (parsed.kind === 'sell' && post.url && includeComments && parsed.vehicles.length > 0) {
+    // 评论多的在售帖即使没解析出具体车型也值得看评论：出口商主页的帖子经常
+    // 只有「car ready / good price」这类泛描述，客户全在评论区问价。
+    const hotComments = minComments > 0 && (post.commentCount ?? 0) >= minComments;
+    if (parsed.kind === 'sell' && post.url && includeComments && (parsed.vehicles.length > 0 || hotComments)) {
       salePosts.push({ post, vehicles: parsed.vehicles });
     }
   }
@@ -1972,6 +2044,7 @@ export async function execute({ params, ctx }) {
                 postedAt: raw?.postedAt ?? null,
                 authorHref: raw?.authorHref ?? null,
                 authorName: cleanInline(raw?.authorName) || null,
+                commentCount: normalizeCount(raw?.commentCount),
               });
               added += 1;
             }
@@ -2202,8 +2275,10 @@ export async function execute({ params, ctx }) {
             });
             feedCustomers += 1;
 
-            // 3) sell 帖读评论询价；作者本人评论排除。
-            if (options.includeComments && parsed.kind === 'sell' && parsed.vehicles.length > 0) {
+            // 3) sell 帖读评论询价；作者本人评论排除。评论多的帖子即使没有
+            //    解析出车型也读（minComments 阈值）。
+            const hotComments = options.minComments > 0 && (raw.commentCount ?? 0) >= options.minComments;
+            if (options.includeComments && parsed.kind === 'sell' && (parsed.vehicles.length > 0 || hotComments)) {
               const commentResult = await collectCommenters(page, ctx, deadline, {
                 postUrl: raw.url,
                 postVehicles: parsed.vehicles,
@@ -2247,10 +2322,14 @@ export async function execute({ params, ctx }) {
       if (deadlineReached || Date.now() >= deadline) {
         throw new sdk.SkillError('page_load_timeout', 'run timed out before any profile could be read');
       }
+      const pageOnly = options.source === 'search' || options.pageUrls.length > 0;
       throw new sdk.SkillError(
         'no_data_found',
-        `no people could be read from the ${options.source} list of account ${options.accountRef}; `
-          + 'check the login state and list visibility',
+        pageOnly
+          ? `no customers were found on ${options.pageUrls.length} page(s); `
+            + 'check the page URLs, login state and the xDays window'
+          : `no people could be read from the ${options.source} list of account ${options.accountRef}; `
+            + 'check the login state and list visibility',
       );
     }
 

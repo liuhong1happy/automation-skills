@@ -47,6 +47,7 @@ test('normalizeParams: documented defaults', () => {
   assert.equal(params.maxPostsPerDealer, 15);
   assert.equal(params.includeComments, true);
   assert.equal(params.maxCommentsPerPost, 15);
+  assert.equal(params.minComments, 0);
   assert.equal(params.includeOwnPages, false);
   assert.deepEqual(params.pageUrls, []);
   assert.deepEqual(params.groupUrls, []);
@@ -90,6 +91,21 @@ test('normalizeParams: enums, ISO countries, region canonicalization and string 
   assert.equal(group.source, 'group');
   assert.deepEqual(group.groupUrls, []);
   assert.equal(group.skipLists, true);
+});
+
+test('normalizeParams: source=search scans explicit pages only', () => {
+  const page = normalizeParams({
+    source: ' SEARCH ',
+    pageUrls: ['https://www.facebook.com/AutoExportMei'],
+    minComments: 3,
+  });
+  assert.equal(page.source, 'search');
+  // search 不读关注/好友名单，只扫 pageUrls/profileUrls。
+  assert.equal(page.skipLists, true);
+  assert.deepEqual(page.pageUrls, ['https://www.facebook.com/AutoExportMei']);
+  assert.equal(page.minComments, 3);
+  expectInputError(() => normalizeParams({ minComments: -1 }));
+  expectInputError(() => normalizeParams({ minComments: 10001 }));
 });
 
 test('normalizeParams: rejects invalid enum/bounds/rhythm', () => {

@@ -35,7 +35,7 @@ import {
 import { getPlatform } from './platforms/index.mjs';
 
 export const id = 'social.video_publish';
-export const version = '0.2.0';
+export const version = '0.2.2';
 
 const NAV_TIMEOUT_MAX = 45000;
 const PREVIEW_DIR_NAME = 'social-video-publish';
@@ -711,7 +711,22 @@ export async function execute({ params, ctx }) {
       log(ctx, 'warn', `post-publish confirmation step failed: ${error?.message ?? error}`);
     }
 
-    const outcome = await confirmOutcome(page, config, options.platform, ctx, deadline, before);
+    let outcome = await confirmOutcome(page, config, options.platform, ctx, deadline, before);
+    if (!outcome?.postUrl && !outcome?.successSignal && typeof config.verifyPublished === 'function') {
+      // YouTube 的确认弹窗在 shadow DOM 里；打开内容列表按标题兜底确认。
+      try {
+        outcome = await config.verifyPublished({
+          page,
+          caption: options.caption,
+          before,
+          sleep: (ms) => sleepAbortable(ctx, ms),
+          log: (level, message) => log(ctx, level, message),
+        }) ?? outcome;
+      } catch (error) {
+        if (isAbort(error, sdk)) throw error;
+        log(ctx, 'warn', `${config.label} verification failed: ${error?.message ?? error}`);
+      }
+    }
     if (outcome?.needHuman) {
       throw new sdk.SkillError(
         'need_human',

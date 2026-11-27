@@ -15,6 +15,7 @@ import {
   config as instagramReels,
   prepare as igPrepare,
   confirmPublish as igConfirm,
+  verifyPublished as igVerifyPublished,
 } from './instagram_reels.mjs';
 import {
   config as youtube,
@@ -22,6 +23,7 @@ import {
   confirmPublish as ytConfirm,
   captionFor as ytCaptionFor,
   afterCaption as ytAfterCaption,
+  verifyPublished as ytVerifyPublished,
 } from './youtube.mjs';
 
 export const PLATFORMS = Object.freeze({
@@ -29,13 +31,16 @@ export const PLATFORMS = Object.freeze({
   tiktok: Object.freeze({
     ...tiktok, prepare: ttPrepare, confirmPublish: ttConfirm, ensurePublicVisibility: ttEnsurePublic,
   }),
-  instagram_reels: Object.freeze({ ...instagramReels, prepare: igPrepare, confirmPublish: igConfirm }),
+  instagram_reels: Object.freeze({
+    ...instagramReels, prepare: igPrepare, confirmPublish: igConfirm, verifyPublished: igVerifyPublished,
+  }),
   youtube: Object.freeze({
     ...youtube,
     prepare: ytPrepare,
     confirmPublish: ytConfirm,
     captionFor: ytCaptionFor,
     afterCaption: ytAfterCaption,
+    verifyPublished: ytVerifyPublished,
   }),
 });
 

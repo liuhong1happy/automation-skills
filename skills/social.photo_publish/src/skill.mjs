@@ -27,6 +27,7 @@ import {
   cleanPostUrl,
   isLoginPath,
   isPostUrl,
+  isRemoteImage,
   matchesLoginText,
   matchesSuccessText,
   normalizeParams,
@@ -34,7 +35,7 @@ import {
 } from './params.mjs';
 
 export const id = 'social.photo_publish';
-export const version = '0.1.0';
+export const version = '0.1.1';
 
 const HOME_URL = 'https://www.instagram.com/';
 const NAV_TIMEOUT_MAX = 45000;
@@ -427,6 +428,67 @@ async function confirmOutcome(page, ctx, deadline, before) {
   return null;
 }
 
+
+/** 下载 https 图片到 artifactDir；返回本地绝对路径，顺序与输入一致。 */
+async function downloadRemoteImages(images, options, ctx) {
+  const { sdk, signal } = ctx;
+  const artifactDir = options.artifactDir ?? path.join(os.tmpdir(), PREVIEW_DIR_NAME);
+  fs.mkdirSync(artifactDir, { recursive: true });
+  const urls = images.filter(isRemoteImage);
+  const allowedImageHosts = new Set();
+  for (const url of urls) {
+    try {
+      await sdk.assertPublicHttpUrl(url);
+      allowedImageHosts.add(new URL(url).hostname.toLowerCase());
+    } catch (error) {
+      throw new sdk.SkillError('url_not_allowed', `image rejected: ${error?.message ?? error}`);
+    }
+  }
+  let result;
+  try {
+    result = await sdk.abortable(sdk.downloadImages({
+      urls,
+      artifactDir,
+      allowedImageHosts,
+      signal,
+    }), signal);
+  } catch (error) {
+    if (isAbort(error, sdk)) throw error;
+    throw new sdk.SkillError('artifact_write_failed', `failed to download images: ${error?.message ?? error}`);
+  }
+  const downloaded = Array.isArray(result?.images) ? result.images : [];
+  if (downloaded.length !== urls.length) {
+    throw new sdk.SkillError(
+      'artifact_write_failed',
+      `downloaded ${downloaded.length}/${urls.length} image(s); refusing to post a partial gallery`,
+    );
+  }
+  const byUrl = new Map();
+  for (const item of downloaded) {
+    if (item?.sourceUrl && item?.name) byUrl.set(item.sourceUrl, path.join(artifactDir, item.name));
+  }
+  // downloadImages 不保证回传 sourceUrl 时，按顺序对应（它按输入顺序下载）。
+  const paths = images.map((image, index) => {
+    if (!isRemoteImage(image)) return image;
+    return byUrl.get(image) ?? (downloaded[index]?.name
+      ? path.join(artifactDir, downloaded[index].name)
+      : null);
+  });
+  if (paths.some((item) => !item)) {
+    throw new sdk.SkillError('artifact_write_failed', 'could not map downloaded images to URLs');
+  }
+  return paths;
+}
+
+/** 本地路径检查存在/可读；远端图片先下载。 */
+async function resolveImages(images, options, ctx) {
+  const resolved = await downloadRemoteImages(images, options, ctx);
+  for (const imagePath of resolved) {
+    if (!isRemoteImage(imagePath)) assertReadableImage(imagePath, ctx.sdk);
+  }
+  return resolved;
+}
+
 function assertReadableImage(imagePath, sdk) {
   let stat;
   try {
@@ -455,7 +517,13 @@ export async function execute({ params, ctx }) {
   } catch (error) {
     throw toSkillError(error, sdk);
   }
-  for (const imagePath of options.images) assertReadableImage(imagePath, sdk);
+  let imagePaths;
+  try {
+    imagePaths = await resolveImages(options.images, options, ctx);
+  } catch (error) {
+    if (isAbort(error, sdk)) throw error;
+    throw toSkillError(error, sdk);
+  }
 
   const deadline = Date.now() + options.timeoutMs;
   const explicitAccountRef = typeof params?.accountRef === 'string' && params.accountRef.trim() !== '';
@@ -483,7 +551,7 @@ export async function execute({ params, ctx }) {
     log(
       ctx,
       'info',
-      `publishing ${options.images.length} photo(s) to ${options.platform}; `
+      `publishing ${imagePaths.length} photo(s) to ${options.platform}; `
         + `dryRun=${options.dryRun} account=${accountRef}`,
     );
 
@@ -507,7 +575,7 @@ export async function execute({ params, ctx }) {
 
     progress(ctx, 35, 'selecting photos');
     await openCreateDialog(page, ctx);
-    await attachImages(page, options.images, ctx, deadline);
+    await attachImages(page, imagePaths, ctx, deadline);
     await dismissModals(page, ctx);
     await assertLoggedIn(page, accountRef, ctx);
 
@@ -539,7 +607,7 @@ export async function execute({ params, ctx }) {
         platform: options.platform,
         dryRun: true,
         status: 'dry_run',
-        imageCount: options.images.length,
+        imageCount: imagePaths.length,
         captionLength: captionLength(options.caption),
         previewPath,
       });
@@ -585,7 +653,7 @@ export async function execute({ params, ctx }) {
       platform: options.platform,
       dryRun: false,
       status: 'published',
-      imageCount: options.images.length,
+      imageCount: imagePaths.length,
       captionLength: captionLength(options.caption),
       postUrl: outcome?.postUrl,
       verifiedBy: outcome?.verifiedBy,

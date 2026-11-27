@@ -52,7 +52,7 @@ import {
 import { buildSiteUrls, SIGN_OUT_HREF_PATTERN, SITES } from './sites.mjs';
 
 export const id = 'africar.listing_publish';
-export const version = '0.2.0';
+export const version = '0.2.1';
 
 const NAV_TIMEOUT_MAX = 45000;
 const FORM_WAIT_MS = 25000;
@@ -675,7 +675,16 @@ async function fillCascading(page, normalized, ctx) {
           `${target.label} 下拉（${target.name}）在 ${SELECT_READY_MS}ms 内没有加载出选项`,
         );
       }
-      await setSelect(page, { ...target }, ctx);
+      try {
+        await setSelect(page, { ...target }, ctx);
+      } catch (error) {
+        if (!/nooption/.test(String(error?.message ?? error))) throw error;
+        // 中国品牌/车型通常不在这些非洲站的车型库里；退回「other」并把
+        // 具体型号留在标题和正文里，比直接失败更符合投放需要。
+        log(ctx, 'warn', `${target.label} "${target.aliases[0]}" not in site list; falling back to "other"`);
+        target.aliases = ['other'];
+        await setSelect(page, { ...target }, ctx);
+      }
       await sleep(ctx, 1800);
     }
 
@@ -768,11 +777,28 @@ async function fillPlainSelects(page, normalized, ctx) {
     label: 'year',
     contains: false,
   }, ctx);
-  await setSelect(page, {
+  const colorSelect = {
     name: 'listing[color_id]',
     aliases: normalized.colorAliases,
     label: 'color',
-  }, ctx);
+  };
+  try {
+    await setSelect(page, colorSelect, ctx);
+  } catch (error) {
+    // 部分站点的颜色枚举里没有灰/金；按最接近的颜色回退，最后退回 other。
+    if (!/nooption/.test(String(error?.message ?? error))) throw error;
+    const fallback = ['silver', 'other'];
+    let applied = false;
+    for (const candidate of fallback) {
+      try {
+        await setSelect(page, { ...colorSelect, aliases: [candidate] }, ctx);
+        applied = true;
+        log(ctx, 'warn', `color "${normalized.color}" not available; fell back to ${candidate}`);
+        break;
+      } catch { /* try next */ }
+    }
+    if (!applied) throw error;
+  }
   if (normalized.drivetrain) {
     await setSelect(page, {
       name: 'listing[drive_wheel_configuration]',

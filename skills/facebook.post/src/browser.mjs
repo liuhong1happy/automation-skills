@@ -477,7 +477,8 @@ async function fillBody(page, ctx, body, deadline) {
 
 async function uploadImages(page, ctx, imagePaths, deadline) {
   if (imagePaths.length === 0) return;
-  const input = page
+
+  const findInput = () => page
     .locator(
       'div[role="dialog"] input[type="file"][accept*="image"], '
         + 'div[role="dialog"] input[type="file"], '
@@ -487,12 +488,19 @@ async function uploadImages(page, ctx, imagePaths, deadline) {
 
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     try {
+      const input = findInput();
       if ((await input.count()) === 0) throw new Error('file input not found');
+      const multiple = await input.getAttribute('multiple').catch(() => null);
+      const files = imagePaths.length > 1 && multiple === null ? [imagePaths[0]] : imagePaths;
       await ctx.sdk.abortable(
-        input.setInputFiles(imagePaths, { timeout: timeoutFor(deadline, 60000) }),
+        input.setInputFiles(files, { timeout: timeoutFor(deadline, 60000) }),
         ctx.signal,
       );
-      log(ctx, 'info', `attached ${imagePaths.length} image(s)`);
+      if (files.length < imagePaths.length) {
+        log(ctx, 'warn', `file input is single-file; attached only the first of ${imagePaths.length} image(s)`);
+      } else {
+        log(ctx, 'info', `attached ${files.length} image(s)`);
+      }
       return;
     } catch (error) {
       if (isAbort(error, ctx.sdk)) throw error;

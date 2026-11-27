@@ -127,5 +127,44 @@ export async function prepare({ page, firstVisible, sleep, log }) {
   await sleep(2500);
 }
 
+
+/**
+ * 发布确认兜底：Instagram 的“已分享”提示经常在弹窗里一闪而过，30 秒轮询抓不到。
+ * 直接打开自己的主页，取最新一条帖子；只要不是提交前就存在的链接，就认定本次发布。
+ */
+export async function verifyPublished({ page, before, sleep, log }) {
+  const username = await page.evaluate(async () => {
+    const response = await fetch('https://www.instagram.com/api/v1/accounts/edit/web_form_data/', {
+      headers: { 'x-ig-app-id': '936619743392459' },
+      credentials: 'include',
+    });
+    const payload = await response.json().catch(() => null);
+    return payload?.form_data?.username ?? null;
+  }).catch(() => null);
+  if (!username) {
+    log('warn', 'Instagram profile verification: username not available');
+    return null;
+  }
+  await page.goto(`https://www.instagram.com/${username}/`, {
+    waitUntil: 'domcontentloaded',
+    timeout: 60000,
+  }).catch(() => {});
+  await sleep(7000);
+  const href = await page.evaluate(() => {
+    const anchor = document.querySelector('a[href*="/p/"], a[href*="/reel/"]');
+    return anchor ? new URL(anchor.getAttribute('href'), location.origin).href : null;
+  }).catch(() => null);
+  if (!href) {
+    log('warn', 'Instagram profile verification: no post link on profile');
+    return null;
+  }
+  if (before?.hrefs?.has?.(href)) {
+    log('warn', 'Instagram profile verification: newest post predates this run');
+    return null;
+  }
+  log('info', `Instagram profile verification: ${href}`);
+  return { postUrl: href, successSignal: 'profile', verifiedBy: 'profile' };
+}
+
 /** Instagram 点击分享后通常没有二次确认。 */
 export async function confirmPublish() {}

@@ -33,7 +33,8 @@ export const config = {
     captionWaitMs: 25000,
     // 大视频上传完成前 #done-button 一直是禁用的，等久一点。
     publishReadyMs: 120000,
-    confirmMs: 45000,
+    // 发布后 Studio 有时要等转码/弹窗，给足确认时间。
+    confirmMs: 90000,
   },
   // 未登录时 studio.youtube.com 会跳到 accounts.google.com。
   loginHosts: ['accounts.google.com'],
@@ -175,6 +176,43 @@ export async function afterCaption({ page, caption, visibility = 'public', first
   await radio.click({ timeout: 8000 }).catch(() => {});
   await sleep(1200);
   log('info', `YouTube visibility selected: ${visibility}`);
+}
+
+
+/**
+ * 发布确认兜底：YouTube Studio 的「视频已发布」弹窗在 shadow DOM 里，
+ * 通用扫描拿不到链接/文案。这里直接打开内容列表，按标题（文案首行）找新视频，
+ * 找到就返回 youtu.be 链接。
+ */
+export async function verifyPublished({ page, caption = '', sleep, log }) {
+  const snippet = String(caption).split('\n').map((line) => line.trim()).find(Boolean)?.slice(0, 40);
+  if (!snippet) return null;
+  await page.goto('https://studio.youtube.com/channel/UC/videos/upload', {
+    waitUntil: 'domcontentloaded',
+    timeout: 60000,
+  }).catch(() => {});
+  await sleep(9000);
+  const found = await page.evaluate((needle) => {
+    const rows = [...document.querySelectorAll('ytcp-video-row')];
+    for (const row of rows) {
+      if (!(row.innerText || '').includes(needle)) continue;
+      const anchor = row.querySelector('a[href*="/video/"]');
+      const href = anchor?.getAttribute('href') || '';
+      const match = href.match(/\/video\/([\w-]{6,})/);
+      return { id: match ? match[1] : null, title: (row.innerText || '').split('\n')[0].slice(0, 80) };
+    }
+    return null;
+  }, snippet).catch(() => null);
+  if (!found) {
+    log('warn', 'YouTube studio verification: uploaded video not found by title');
+    return null;
+  }
+  log('info', `YouTube studio verification: found "${found.title}"`);
+  return {
+    postUrl: found.id ? `https://youtu.be/${found.id}` : null,
+    successSignal: 'studio',
+    verifiedBy: 'studio',
+  };
 }
 
 /** 点击发布后 YouTube 通常直接关闭向导，没有二次确认。 */

@@ -78,19 +78,43 @@ function asOptionalAbsolutePath(value, name) {
   return asAbsolutePath(value, name);
 }
 
-/** 1–10 张本地图片，去重后按 original order 保留。 */
+/**
+ * 1–10 张图片，去重后按原顺序保留。
+ *
+ * 两种来源都接受：
+ *   - 本地绝对路径（jpg/jpeg/png/webp）；
+ *   - https 公网地址（平台任务里车辆图片都是 CDN URL，执行时再下载）。
+ */
 export function normalizeImages(value) {
   const list = typeof value === 'string'
     ? value.split(',').map((item) => item.trim()).filter(Boolean)
     : value;
-  if (!Array.isArray(list)) throw invalid('images must be an array of absolute paths');
+  if (!Array.isArray(list)) throw invalid('images must be an array of absolute paths or https URLs');
   if (list.length < IMAGE_MIN) throw invalid(`images requires at least ${IMAGE_MIN} file`);
   if (list.length > IMAGE_MAX) throw invalid(`images accepts at most ${IMAGE_MAX} files`);
 
   const seen = new Set();
   const images = [];
   for (const item of list) {
-    const imagePath = asAbsolutePath(item, 'images[]');
+    if (typeof item !== 'string' || item.trim() === '') {
+      throw invalid('images[] must be a non-empty string');
+    }
+    const raw = item.trim();
+    if (/^https:\/\//i.test(raw)) {
+      let url;
+      try {
+        url = new URL(raw);
+      } catch {
+        throw invalid(`images[] is not a valid URL: ${raw}`);
+      }
+      if (url.username || url.password) throw invalid('images[] must not contain credentials');
+      if (seen.has(url.href)) continue;
+      seen.add(url.href);
+      images.push(url.href);
+      continue;
+    }
+    if (/^http:\/\//i.test(raw)) throw invalid('images[] must use https');
+    const imagePath = asAbsolutePath(raw, 'images[]');
     const ext = path.extname(imagePath).toLowerCase();
     if (!IMAGE_EXTENSIONS.has(ext)) {
       throw invalid(`images[] must be one of ${[...IMAGE_EXTENSIONS].join(' ')}`);
@@ -100,6 +124,11 @@ export function normalizeImages(value) {
     images.push(imagePath);
   }
   return images;
+}
+
+/** 是否是 https 图片地址（相对本地绝对路径）。 */
+export function isRemoteImage(value) {
+  return typeof value === 'string' && /^https:\/\//i.test(value);
 }
 
 /** 字符数按 code point 计算，emoji 不会被算成两个字符。 */

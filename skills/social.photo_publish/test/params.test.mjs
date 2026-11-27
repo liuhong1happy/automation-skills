@@ -68,6 +68,18 @@ test('normalizeImages: 1–10 files, duplicate paths collapse, extensions enforc
     () => normalizeParams({ platform: 'instagram_feed', images: ['/tmp/a.gif'] }),
     'invalid_params',
   );
+  // 平台任务里的车辆图片是 https CDN 地址，必须接受。
+  assert.deepEqual(
+    normalizeParams({
+      platform: 'instagram_feed',
+      images: ['https://cdn.example.com/a.jpg', 'https://cdn.example.com/b.jpg'],
+    }).images,
+    ['https://cdn.example.com/a.jpg', 'https://cdn.example.com/b.jpg'],
+  );
+  expectInputError(
+    () => normalizeParams({ platform: 'instagram_feed', images: ['http://cdn.example.com/a.jpg'] }),
+    'invalid_params',
+  );
 });
 
 test('normalizeCaption: 2200 code points, emoji counted once', () => {

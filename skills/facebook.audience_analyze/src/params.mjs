@@ -45,7 +45,8 @@ export const REVIEW_LIMIT = 50;
 export const BLACKLIST_LIMIT = 500;
 
 export const SOURCES = Object.freeze(['following', 'friends', 'both']);
-export const LEAD_TYPES = Object.freeze(['dealer', 'importer', 'buyer_intent']);
+// dealer = 车商/经销商；exporter = 中国二手车出口商（供货方）
+export const LEAD_TYPES = Object.freeze(['dealer', 'exporter', 'importer', 'buyer_intent']);
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** 允许少量时钟偏差 / 时区误差的未来时间。 */

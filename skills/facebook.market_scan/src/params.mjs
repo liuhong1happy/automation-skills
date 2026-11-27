@@ -187,7 +187,8 @@ export const COMMENT_TEXT_MAX = 1000;
 // 并列，方便运营直接按入口类型创建任务并在报告里区分 sourceMode。
 // search = 指定主页直扫（pageUrls / profileUrls），不读关注/好友名单。
 export const SOURCE_MODES = Object.freeze(['following', 'friends', 'both', 'group', 'search']);
-export const CUSTOMER_TYPES = Object.freeze(['dealer', 'importer', 'procurement', 'buyer']);
+// dealer = 车商/经销商；exporter = 中国二手车出口商（供货方，单独筛选）。
+export const CUSTOMER_TYPES = Object.freeze(['dealer', 'exporter', 'importer', 'procurement', 'buyer']);
 export const RELATION_TYPES = Object.freeze(['sell', 'buy_intent', 'procure_intent']);
 export const CUSTOMER_SOURCES = Object.freeze(['following', 'friends', 'group', 'search', 'comment']);
 
@@ -854,6 +855,8 @@ export function normalizeParams(raw) {
     maxDealers,
     maxPostsPerDealer,
     includeComments: asBoolean(input.includeComments, true, 'includeComments'),
+    // 服务端配置了大模型时注入：评论不再用词典硬过滤，交给服务端 AI 读原帖+回复判定。
+    aiClassify: asBoolean(input.aiClassify, false, 'aiClassify'),
     maxCommentsPerPost,
     minComments,
     includeOwnPages: asBoolean(input.includeOwnPages, false, 'includeOwnPages'),
@@ -1613,7 +1616,7 @@ export function looksLikeChinaExporter({ countryCode = '', texts = [] } = {}) {
   return CHINA_MARKERS.test(body) && EXPORT_MARKERS.test(body);
 }
 
-const TYPE_RANK = Object.freeze({ importer: 0, dealer: 1, procurement: 2, buyer: 3 });
+const TYPE_RANK = Object.freeze({ exporter: 0, importer: 1, dealer: 2, procurement: 3, buyer: 4 });
 const SOURCE_RANK = Object.freeze({ following: 0, friends: 1, group: 2, search: 3, comment: 4 });
 
 /** 潜客评分与 A/B/C 分级（确定性；无随机、无模型）。 */
@@ -1626,7 +1629,7 @@ export function scoreCustomer({ customerType, vehicles = [], recentPosts = 0, co
   const hasContact = Boolean(contact?.phone || contact?.email || contact?.whatsapp);
 
   let score = 0.12;
-  if (customerType === 'dealer') score += 0.25;
+  if (customerType === 'dealer' || customerType === 'exporter') score += 0.25;
   else if (customerType === 'importer') score += 0.3;
   else if (customerType === 'procurement') score += 0.25;
   else if (customerType === 'buyer') score += 0.2;

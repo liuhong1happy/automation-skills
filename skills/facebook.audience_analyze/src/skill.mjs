@@ -33,7 +33,7 @@ import {
 import { inferCountry } from './country.mjs';
 
 export const id = 'facebook.audience_analyze';
-export const version = '0.2.7';
+export const version = '0.2.8';
 
 const NAV_TIMEOUT_MAX = 45000;
 const WAIT_FIRST_ARTICLE_MS = 15000;
@@ -618,6 +618,11 @@ async function analyzeProfile(page, ctx, deadline, person, options) {
     postsText: posts.map((post) => post.text).filter(Boolean),
   });
   const classification = classifyPerson({ headline, posts, xDays, now });
+  // 中国作者在售/批发帖：对出口业务是出口商（供货方），单独成类。
+  if (classification.leadType === 'dealer'
+    && String(country.countryCode || '').toUpperCase() === 'CN') {
+    classification.leadType = 'exporter';
+  }
   if (!classification.leadType) {
     skipped.push({ stage: 'person', target: person.profileUrl, reason: 'no_signal' });
     // 窗口内至少 3 条有正文的帖子仍然读不到任何车商/买家信号，才建议拉黑；

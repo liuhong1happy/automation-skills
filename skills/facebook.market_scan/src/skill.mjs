@@ -51,7 +51,7 @@ import {
 import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.1.57';
+export const version = '0.1.58';
 
 /** 未指定群组地址时，source=group 遍历账号自己的群组信息流。 */
 const GROUP_FEED_URL = 'https://www.facebook.com/groups/feed/';
@@ -1124,7 +1124,8 @@ function pickPhoneText(links) {
  * 只在 includeComments=true 且帖子被判定为 sell 时调用。
  */
 async function collectCommenters(page, ctx, deadline, {
-  postUrl, postVehicles, terms, maxCommentsPerPost, commentPauseMs, ownerProfileUrls = [],
+  postUrl, postText = '', postVehicles, terms, maxCommentsPerPost, commentPauseMs,
+  ownerProfileUrls = [], aiClassify = false,
 }) {
   const result = { customers: [], skipped: [], ignored: 0, commentCount: 0 };
   // 帖子作者/主页本人：其一级评论不是买家询价，直接忽略。
@@ -1222,11 +1223,16 @@ async function collectCommenters(page, ctx, deadline, {
       result.ignored += 1;
       continue;
     }
+    // 服务端配置了大模型（aiClassify）时，词典只用来排序，不再直接丢弃评论：
+    // 原帖 + 回复一起交给服务端 AI 判定，避免本地语言/口语化的询价被漏掉。
     const verdict = classifyInquiryText(text, terms);
-    if (!verdict.valid) {
+    if (!verdict.valid && !aiClassify) {
       result.ignored += 1;
       continue;
     }
+    const inquiryConfidence = verdict.valid
+      ? Math.min(0.9, 0.6 + Math.min(0.3, verdict.matchedTerms.length * 0.05))
+      : 0.45;
 
     const candidates = filterProfileLinks(
       (Array.isArray(comment?.anchors) ? comment.anchors : []).map((anchor) => ({
@@ -1269,8 +1275,10 @@ async function collectCommenters(page, ctx, deadline, {
       sourcePostUrl: sanitizeFacebookUrl(postUrl),
       targetPostUrl: commentUrl,
       postedAt: comment?.postedAt ?? null,
-      confidence: Math.min(0.9, 0.6 + Math.min(0.3, verdict.matchedTerms.length * 0.05)),
-      evidence: `[hit: ${verdict.matchedTerms.join(', ')}] ${text.slice(0, 300)}`,
+      confidence: inquiryConfidence,
+      evidence: verdict.valid
+        ? `[hit: ${verdict.matchedTerms.join(', ')}] ${text.slice(0, 300)}`
+        : `[ai] ${text.slice(0, 300)}`,
       commentText: text,
       commentCount: result.commentCount,
     }];
@@ -1308,12 +1316,21 @@ async function collectCommenters(page, ctx, deadline, {
         isPrimary: true,
         source: 'auto',
       }],
-      evidence: [{
-        type: 'comment',
-        text: text.slice(0, 200),
-        url: commentUrl ?? sanitizeFacebookUrl(postUrl),
-        postedAt: comment?.postedAt ?? null,
-      }],
+      // 证据带两条：回复原文 + 原帖正文，服务端 AI 判角色时两段都要读。
+      evidence: [
+        {
+          type: 'comment',
+          text: text.slice(0, 200),
+          url: commentUrl ?? sanitizeFacebookUrl(postUrl),
+          postedAt: comment?.postedAt ?? null,
+        },
+        {
+          type: 'post',
+          text: String(postText || '').slice(0, 200),
+          url: sanitizeFacebookUrl(postUrl),
+          postedAt: null,
+        },
+      ].filter((item) => item.text),
       recentPosts: 1,
       lastPostAt: comment?.postedAt ?? null,
     });
@@ -1330,7 +1347,7 @@ async function collectCommenters(page, ctx, deadline, {
  * 每帖之间 postPauseMs 随机停顿；读完一帖再开下一帖，不并发。
  */
 async function readCommentersForSalePosts(page, ctx, deadline, salePosts, {
-  terms, maxCommentsPerPost, postPauseMs, commentPauseMs, ownerProfileUrls = [],
+  terms, maxCommentsPerPost, postPauseMs, commentPauseMs, ownerProfileUrls = [], aiClassify = false,
 }) {
   const customers = [];
   const skipped = [];
@@ -1345,10 +1362,12 @@ async function readCommentersForSalePosts(page, ctx, deadline, salePosts, {
     try {
       const result = await collectCommenters(page, ctx, deadline, {
         postUrl: post.url,
+        postText: post.text ?? '',
         postVehicles: vehicles,
         terms,
         maxCommentsPerPost,
         commentPauseMs,
+        aiClassify,
         // 信息流路径按每帖作者；个人主页路径用调用方的默认值（本人主页）。
         ownerProfileUrls: postOwnerUrls ?? ownerProfileUrls,
       });
@@ -1529,7 +1548,12 @@ async function analyzeProfile(page, ctx, deadline, person, options) {
     };
   }
 
-  if (!matchesCountryFilters(country, options.filters)) {
+  // 中国作者在售/批发 → exporter（供货方），单独筛选，不受目标国家过滤影响。
+  if (customerType === 'dealer' && String(country.countryCode || '').toUpperCase() === 'CN') {
+    customerType = 'exporter';
+    segment = 'b2b';
+  }
+  if (customerType !== 'exporter' && !matchesCountryFilters(country, options.filters)) {
     skipped.push({ stage: 'profile', target: profileUrl, reason: 'country_unmatched' });
     return {
       customer: null, skipped, ignored, irrelevantPosts, commenters: [], salePosts, chinaExporter,
@@ -1945,6 +1969,7 @@ export async function execute({ params, ctx }) {
           postPauseMs: options.postPauseMs,
           commentPauseMs: options.commentPauseMs,
           ownerProfileUrls: [person.profileUrl],
+          aiClassify: options.aiClassify,
         });
         ignoredCount += commentRead.ignored;
         skipped.push(...commentRead.skipped);
@@ -2183,11 +2208,11 @@ export async function execute({ params, ctx }) {
               postsText: [text],
               groupText: target.kind === 'group' ? target.url : '',
             });
-            if (!matchesCountryFilters(country, filters)) {
-              skipped.push({ stage: target.kind, target: raw.url, reason: 'country_unmatched' });
-              continue;
-            }
             if (reviewOnly) {
+              if (!matchesCountryFilters(country, filters)) {
+                skipped.push({ stage: target.kind, target: raw.url, reason: 'country_unmatched' });
+                continue;
+              }
               feedStats.ignored += 1;
               ignoredCount += 1;
               addReviewPost({
@@ -2240,12 +2265,29 @@ export async function execute({ params, ctx }) {
                 language: classified.language ?? null,
               };
             }
+            // 中国作者在售/批发：对出口业务是出口商（供货方），单独成类，
+            // 且不受目标国家过滤影响（运营要单独筛选出口商）。
+            if (classified.customerType === 'dealer'
+              && String(country.countryCode || '').toUpperCase() === 'CN') {
+              classified = {
+                customerType: 'exporter',
+                confidence: classified.confidence,
+                segment: 'b2b',
+                language: classified.language ?? null,
+              };
+            }
+            const authorMatches = classified.customerType === 'exporter'
+              || matchesCountryFilters(country, filters);
+            if (!authorMatches && target.kind !== 'page') {
+              skipped.push({ stage: target.kind, target: raw.url, reason: 'country_unmatched' });
+              continue;
+            }
             const scored = scoreCustomer({
               customerType: classified.customerType,
               vehicles: parsed.vehicles,
               recentPosts: 1,
             });
-            customers.push({
+            const authorCustomer = {
               ...groupFields,
               uid: authorProfile.userId || authorProfile.profileUrl,
               name: cleanInline(pageInfo?.authorName) || raw.authorName || null,
@@ -2284,8 +2326,13 @@ export async function execute({ params, ctx }) {
               recentPosts: 1,
               lastPostAt: date.toISOString(),
               vehicles: parsed.vehicles,
-            });
-            feedCustomers += 1;
+            };
+            // 页面直扫时作者可能不在目标国家（中国出口商主页），仍继续读评论；
+            // 但不要把作者本人当客户写入。
+            if (authorMatches) {
+              customers.push(authorCustomer);
+              feedCustomers += 1;
+            }
 
             // 3) sell 帖读评论询价；作者本人评论排除。评论多的帖子即使没有
             //    解析出车型也读（minComments 阈值）。
@@ -2293,11 +2340,13 @@ export async function execute({ params, ctx }) {
             if (options.includeComments && parsed.kind === 'sell' && (parsed.vehicles.length > 0 || hotComments)) {
               const commentResult = await collectCommenters(page, ctx, deadline, {
                 postUrl: raw.url,
+                postText: text,
                 postVehicles: parsed.vehicles,
                 terms,
                 maxCommentsPerPost: options.maxCommentsPerPost,
                 commentPauseMs: options.commentPauseMs,
                 ownerProfileUrls: [authorProfile.profileUrl],
+                aiClassify: options.aiClassify,
               });
               ignoredCount += commentResult.ignored ?? 0;
               skipped.push(...commentResult.skipped);

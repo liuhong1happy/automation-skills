@@ -342,3 +342,16 @@ test('looksLikeChinaExporter: Chinese exporters are exempt from the blacklist', 
   );
   assert.equal(looksLikeChinaExporter({ countryCode: 'NG', texts: ['import from china'] }), false);
 });
+
+test('normalizeCustomer: exporter is a first-class customer type', () => {
+  const customer = normalizeCustomer({
+    uid: 'exporter-1',
+    profileUrl: 'https://www.facebook.com/AutoExportMei',
+    customerType: 'exporter',
+    segment: 'b2b',
+    confidence: 0.8,
+    vehicles: [],
+  });
+  assert.equal(customer.customerType, 'exporter');
+  assert.equal(customer.segment, 'b2b');
+});

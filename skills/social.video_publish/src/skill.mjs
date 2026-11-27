@@ -35,7 +35,7 @@ import {
 import { getPlatform } from './platforms/index.mjs';
 
 export const id = 'social.video_publish';
-export const version = '0.1.0';
+export const version = '0.1.1';
 
 const NAV_TIMEOUT_MAX = 45000;
 const PREVIEW_DIR_NAME = 'social-video-publish';
@@ -707,6 +707,24 @@ export async function execute({ params, ctx }) {
 
     log(ctx, 'info', `published: ${outcome?.postUrl ?? 'confirmed by toast'}`);
     progress(ctx, 100, 'published');
+
+    // TikTok 默认可见性可能是「仅自己」，发布后回到作品列表改成「所有人」。
+    let visibility;
+    if (typeof config.ensurePublicVisibility === 'function') {
+      try {
+        visibility = await config.ensurePublicVisibility({
+          page,
+          caption: options.caption,
+          sleep: (ms) => sleepAbortable(ctx, ms),
+          log: (level, message) => log(ctx, level, message),
+        });
+        log(ctx, visibility === 'public' ? 'info' : 'warn', `visibility: ${visibility}`);
+      } catch (error) {
+        if (isAbort(error, sdk)) throw error;
+        log(ctx, 'warn', `visibility step failed: ${error?.message ?? error}`);
+      }
+    }
+
     return buildPublishResult({
       platform: options.platform,
       dryRun: false,
@@ -716,6 +734,7 @@ export async function execute({ params, ctx }) {
       postUrl: outcome?.postUrl,
       verifiedBy: outcome?.verifiedBy,
       coverPath: options.coverPath ?? undefined,
+      visibility,
     });
   } catch (error) {
     // 点击发布之后的优先级最高：即使此时被 cancel/超时，也必须报 post_unknown，

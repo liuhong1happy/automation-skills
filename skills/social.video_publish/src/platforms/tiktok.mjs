@@ -8,6 +8,8 @@ export const config = {
   id: 'tiktok',
   label: 'TikTok',
   uploadUrl: 'https://www.tiktok.com/tiktokstudio/upload',
+  // 发布后用作品列表把「仅自己」改成「所有人」。
+  contentListUrl: 'https://www.tiktok.com/tiktokstudio/content',
   captionMax: 2200,
   videoExtensions: ['.mp4', '.mov', '.m4v', '.webm'],
   maxAdvanceSteps: 2,
@@ -89,4 +91,53 @@ export async function confirmPublish({ page, firstVisible, sleep, log }) {
     log('info', 'TikTok publish confirmation clicked');
     await sleep(3000);
   }
+}
+
+/**
+ * 发布后把作品可见性从「仅自己」改成「所有人」。
+ *
+ * TikTok Studio 默认可见性经常是「仅自己」，页面上的选择器不会体现在发布瞬间；
+ * 11-09 的实际发布就是 UI 显示「所有人」、成片却是仅自己。这里在发布成功后回到
+ * 作品列表，按文案片段定位本次作品，再改一次隐私。找不到作品行时返回 unknown，
+ * 不会去动别的视频。
+ */
+export async function ensurePublicVisibility({ page, caption = '', sleep, log }) {
+  const snippet = String(caption || '').trim().slice(0, 24);
+  if (!snippet) {
+    log('warn', 'tiktok visibility: empty caption, skip');
+    return 'unknown';
+  }
+  await page.goto(config.contentListUrl, { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
+  await sleep(7000);
+
+  const row = page.locator('tr, div[role="row"]').filter({ hasText: snippet }).first();
+  if (!(await row.count().catch(() => 0))) {
+    log('warn', 'tiktok visibility: post row not found, leave as is');
+    return 'unknown';
+  }
+
+  const privateCell = row.locator('text=仅自己').first();
+  if (!(await privateCell.count().catch(() => 0))) {
+    const publicCell = row.locator('text=所有人').first();
+    return (await publicCell.count().catch(() => 0)) ? 'public' : 'unknown';
+  }
+
+  await privateCell.click({ timeout: 5000 }).catch(() => {});
+  await sleep(1500);
+  const publicOption = page.locator('text=所有人').first();
+  if (!(await publicOption.count().catch(() => 0))) {
+    log('warn', 'tiktok visibility: 所有人 option not found');
+    return 'private';
+  }
+  await publicOption.click({ timeout: 5000 }).catch(() => {});
+  await sleep(1500);
+  const confirm = page
+    .locator('button:has-text("确认"), button:has-text("保存"), button:has-text("确定")')
+    .first();
+  if (await confirm.count().catch(() => 0)) {
+    await confirm.click({ timeout: 5000 }).catch(() => {});
+    await sleep(2500);
+  }
+  const stillPrivate = await row.locator('text=仅自己').count().catch(() => 0);
+  return stillPrivate ? 'private' : 'public';
 }

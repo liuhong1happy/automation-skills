@@ -233,6 +233,7 @@ export function buildPublishResult({
   postUrl,
   verifiedBy,
   coverPath,
+  visibility,
 } = {}) {
   if (!PLATFORMS[platform]) throw invalid(`unknown platform: ${platform}`);
   if (!RESULT_STATUSES.includes(status)) throw invalid(`unknown result status: ${status}`);
@@ -247,6 +248,7 @@ export function buildPublishResult({
   if (typeof postUrl === 'string' && postUrl !== '') result.postUrl = postUrl;
   if (typeof verifiedBy === 'string' && verifiedBy !== '') result.verifiedBy = verifiedBy;
   if (typeof coverPath === 'string' && coverPath !== '') result.coverPath = coverPath;
+  if (typeof visibility === 'string' && visibility !== '') result.visibility = visibility;
   return result;
 }
 

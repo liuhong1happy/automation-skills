@@ -4,7 +4,12 @@
 //   3. 同步 manifest 的 platform 枚举与 description 里的 accountRef 说明。
 
 import { config as facebookReels, prepare as fbPrepare, confirmPublish as fbConfirm } from './facebook_reels.mjs';
-import { config as tiktok, prepare as ttPrepare, confirmPublish as ttConfirm } from './tiktok.mjs';
+import {
+  config as tiktok,
+  prepare as ttPrepare,
+  confirmPublish as ttConfirm,
+  ensurePublicVisibility as ttEnsurePublic,
+} from './tiktok.mjs';
 import {
   config as instagramReels,
   prepare as igPrepare,
@@ -13,7 +18,9 @@ import {
 
 export const PLATFORMS = Object.freeze({
   facebook_reels: Object.freeze({ ...facebookReels, prepare: fbPrepare, confirmPublish: fbConfirm }),
-  tiktok: Object.freeze({ ...tiktok, prepare: ttPrepare, confirmPublish: ttConfirm }),
+  tiktok: Object.freeze({
+    ...tiktok, prepare: ttPrepare, confirmPublish: ttConfirm, ensurePublicVisibility: ttEnsurePublic,
+  }),
   instagram_reels: Object.freeze({ ...instagramReels, prepare: igPrepare, confirmPublish: igConfirm }),
 });
 

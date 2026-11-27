@@ -377,3 +377,16 @@ test('login detection: path and body helpers', () => {
   assert.equal(matchesSuccessText('tiktok', 'something else'), false);
   assert.equal(matchesSuccessText('instagram_reels', 'Reel shared'), true);
 });
+
+test('buildPublishResult: visibility is carried when provided', () => {
+  const result = buildPublishResult({
+    platform: 'tiktok',
+    status: 'published',
+    videoPath: VIDEO,
+    postUrl: 'https://www.tiktok.com/@liuhong1happy/video/123',
+    visibility: 'public',
+  });
+  assert.equal(result.visibility, 'public');
+  const without = buildPublishResult({ platform: 'tiktok', status: 'published', videoPath: VIDEO });
+  assert.equal(without.visibility, undefined);
+});

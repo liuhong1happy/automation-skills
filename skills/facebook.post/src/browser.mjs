@@ -71,6 +71,12 @@ const COMPOSER_TRIGGERS = [
   'div[role="button"][aria-label*="写点什么"]',
   'div[role="button"]:has-text("Write something")',
   'div[role="button"]:has-text("Create post")',
+  // 2026-11 中文首页的占位文案：「刘红，分享你的新鲜事吧！」/「分享你的想法」
+  'div[role="button"]:has-text("分享你的新鲜事")',
+  // 个人主页上的入口文案是「分享新鲜事」。
+  'div[role="button"]:has-text("分享新鲜事")',
+  'div[role="button"]:has-text("分享你的想法")',
+  'div[role="button"]:has-text("，分享")',
   "div[role=\"button\"]:has-text(\"What's on your mind\")",
   'div[role="button"]:has-text("写点什么")',
   'div[role="button"]:has-text("发帖")',

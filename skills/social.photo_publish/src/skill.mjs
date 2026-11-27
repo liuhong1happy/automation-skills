@@ -56,12 +56,19 @@ const SELECTORS = {
     'input[type="file"][accept*="image"]',
   ],
   next: [
+    // 2026-11 的 Instagram 向导用「继续」：裁剪 → 编辑 → 配文 → 分享。
+    'div[role="dialog"] div[role="button"]:has-text("继续")',
+    'div[role="dialog"] button:has-text("继续")',
+    'div[role="dialog"] div[role="button"]:has-text("Continue")',
+    'div[role="dialog"] button:has-text("Continue")',
     'div[role="dialog"] div[role="button"]:has-text("下一步")',
     'div[role="dialog"] button:has-text("下一步")',
     'div[role="dialog"] div[role="button"]:has-text("Next")',
     'div[role="dialog"] button:has-text("Next")',
   ],
   caption: [
+    'div[role="dialog"] div[contenteditable="true"][role="textbox"][aria-label*="配文"]',
+    'div[role="dialog"] div[contenteditable="true"][role="textbox"][aria-label*="caption" i]',
     'div[role="dialog"] div[contenteditable="true"][role="textbox"]',
     'div[role="dialog"] textarea[aria-label*="写说明"]',
     'div[role="dialog"] textarea[aria-label*="caption" i]',

@@ -17,7 +17,8 @@ export const config = {
     afterNavMs: 5000,
     uploadWaitMs: 25000,
     captionWaitMs: 25000,
-    publishReadyMs: 15000,
+    // TikTok 要等上传/转码完成 Post 才可点，短视频也经常超过 15s。
+    publishReadyMs: 60000,
     confirmMs: 30000,
   },
   loginPathPatterns: [

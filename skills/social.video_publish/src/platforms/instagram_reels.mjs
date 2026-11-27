@@ -51,12 +51,21 @@ export const config = {
       'div[role="dialog"] button:has-text("Select")',
     ],
     caption: [
+      // 2026-11 新版：说明框是可编辑的 role=textbox，aria-label="添加配文…"。
+      'div[role="dialog"] div[contenteditable="true"][role="textbox"][aria-label*="配文"]',
+      'div[role="dialog"] div[contenteditable="true"][role="textbox"][aria-label*="caption" i]',
+      'div[role="dialog"] div[contenteditable="true"][role="textbox"]',
       'div[role="dialog"] textarea[aria-label*="写说明"]',
       'div[role="dialog"] textarea[aria-label*="说明"]',
       'div[role="dialog"] div[contenteditable="true"][aria-label*="说明"]',
       'div[role="dialog"] textarea',
     ],
     advance: [
+      // 新版向导用「继续」：裁剪 → 编辑 → 配文/分享。
+      'div[role="dialog"] div[role="button"]:has-text("继续")',
+      'div[role="dialog"] button:has-text("继续")',
+      'div[role="dialog"] div[role="button"]:has-text("Continue")',
+      'div[role="dialog"] button:has-text("Continue")',
       'div[role="dialog"] div[role="button"]:has-text("下一步")',
       'div[role="dialog"] button:has-text("下一步")',
       'div[role="dialog"] div[role="button"]:has-text("Next")',
@@ -93,14 +102,23 @@ export const config = {
 };
 
 /**
- * Instagram 先点首页「新帖子」，再在弹窗里选 Reel。
- * 找不到入口时抛普通 Error，由 skill 转成 post_failed（此时尚未提交）。
+ * Instagram 先点首页「新帖子」。
+ *
+ * 2026-11 的界面已经不再弹「Post / Reel」二选一：点开就是「创建新帖子」，
+ * 直接给一个接收图片/视频的 file input，视频会被当作 Reel 处理。所以先看
+ * 对话框里有没有 file input；只有在还是旧版二选一界面时才去点 Reel。
  */
 export async function prepare({ page, firstVisible, sleep, log }) {
   const create = await firstVisible(page, config.selectors.createEntry, 15000);
   if (!create) throw new Error('Instagram create entry not found');
   await create.click({ timeout: 8000 });
   await sleep(2500);
+
+  const dialogInput = page.locator('div[role="dialog"] input[type="file"]').first();
+  if ((await dialogInput.count().catch(() => 0)) > 0) {
+    log('info', 'Instagram composer opened with file input (new UI)');
+    return;
+  }
 
   const reel = await firstVisible(page, config.selectors.reelOption, 8000);
   if (!reel) throw new Error('Instagram Reel option not found');

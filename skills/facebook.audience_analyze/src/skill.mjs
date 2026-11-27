@@ -32,7 +32,7 @@ import {
 import { inferCountry } from './country.mjs';
 
 export const id = 'facebook.audience_analyze';
-export const version = '0.2.5';
+export const version = '0.2.6';
 
 const NAV_TIMEOUT_MAX = 45000;
 const WAIT_FIRST_ARTICLE_MS = 15000;
@@ -166,10 +166,24 @@ function extractProfileHeader() {
 
   const visible = (el) => !!el && el.getClientRects().length > 0;
   const main = document.querySelector('div[role="main"]') || document.body;
-  const name = [...document.querySelectorAll('h1')]
+  // 姓名：优先页面 h1；公共主页 / 新版个人主页偶尔没有可见 h1，
+  // 退回 og:title 和 document.title（去掉「| Facebook」后缀与未读数前缀）。
+  const h1Name = [...document.querySelectorAll('h1')]
     .filter((node) => visible(node) && !node.closest('[role="dialog"]'))
     .map((node) => clean(node.innerText))
     .find((value) => value && !uiLabels.test(value)) || null;
+  const metaTitle = clean(
+    document.querySelector('meta[property="og:title"]')?.getAttribute('content')
+    || document.querySelector('meta[name="twitter:title"]')?.getAttribute('content')
+    || '',
+  );
+  const docTitle = clean(document.title)
+    .replace(/^\(\d+\+?\)\s*/, '')
+    .replace(/\s*[|\-–]\s*Facebook\s*$/i, '')
+    .trim();
+  const metaName = [metaTitle, docTitle]
+    .find((value) => value && value.length <= 120 && !uiLabels.test(value) && !/^facebook$/i.test(value)) || null;
+  const name = h1Name || metaName;
 
   const lines = [];
   const seen = new Set();

@@ -35,7 +35,7 @@ import {
 import { getPlatform } from './platforms/index.mjs';
 
 export const id = 'social.video_publish';
-export const version = '0.1.1';
+export const version = '0.1.2';
 
 const NAV_TIMEOUT_MAX = 45000;
 const PREVIEW_DIR_NAME = 'social-video-publish';

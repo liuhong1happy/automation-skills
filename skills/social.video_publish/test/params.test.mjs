@@ -77,48 +77,28 @@ test('normalizeParams: safe defaults (dryRun=true, per-platform accountRef, empt
 
   assert.equal(
     normalizeParams({ platform: 'tiktok', videoPath: VIDEO }).accountRef,
-    'tiktok-main',
+    'facebook-main',
   );
   assert.equal(
     normalizeParams({ platform: 'instagram_reels', videoPath: VIDEO }).accountRef,
-    'instagram-main',
+    'facebook-main',
   );
 });
 
-test('resolveEffectiveAccountRef: platform default beats another platform injected default', () => {
-  assert.equal(
-    resolveEffectiveAccountRef({
-      accountRef: 'tiktok-main',
-      profileDir: '/home/u/.ops/profiles/facebook-main',
-      explicitAccountRef: false,
-    }),
-    'tiktok-main',
-  );
-  assert.equal(
-    resolveEffectiveAccountRef({
-      accountRef: 'instagram-main',
-      profileDir: '/home/u/.ops/profiles/facebook-main',
-      explicitAccountRef: false,
-    }),
-    'instagram-main',
-  );
-  // 自定义 profile 名（不是任何平台默认）保留注入值。
-  assert.equal(
-    resolveEffectiveAccountRef({
-      accountRef: 'tiktok-main',
-      profileDir: '/home/u/.ops/profiles/brand-tiktok',
-      explicitAccountRef: false,
-    }),
-    'brand-tiktok',
-  );
-  assert.equal(
-    resolveEffectiveAccountRef({
-      accountRef: 'facebook-main',
-      profileDir: '/home/u/.ops/profiles/facebook-main',
-      explicitAccountRef: false,
-    }),
-    'facebook-main',
-  );
+test('resolveEffectiveAccountRef: the runner-injected profile wins', () => {
+  // 运营终端三个平台共用 facebook-main；注入的 profileDir 必须生效。
+  for (const accountRef of ['facebook_reels', 'tiktok', 'instagram_reels']) {
+    assert.equal(
+      resolveEffectiveAccountRef({
+        accountRef,
+        profileDir: '/home/u/.ops/profiles/facebook-main',
+        explicitAccountRef: false,
+      }),
+      'facebook-main',
+      accountRef,
+    );
+  }
+  // 显式 accountRef 优先于注入目录。
   assert.equal(
     resolveEffectiveAccountRef({
       accountRef: 'tiktok-main',
@@ -127,32 +107,33 @@ test('resolveEffectiveAccountRef: platform default beats another platform inject
     }),
     'tiktok-main',
   );
+  // 自定义 profile 名同样保留注入值。
+  assert.equal(
+    resolveEffectiveAccountRef({
+      accountRef: 'facebook-main',
+      profileDir: '/home/u/.ops/profiles/brand-tiktok',
+      explicitAccountRef: false,
+    }),
+    'brand-tiktok',
+  );
   assert.equal(
     resolveEffectiveAccountRef({ accountRef: 'tiktok-main', profileDir: null }),
     'tiktok-main',
   );
 });
 
-test('normalizeAccountRef: rejects another platform default, allows custom refs', () => {
-  expectInputError(
-    () => normalizeParams({ platform: 'tiktok', videoPath: VIDEO, accountRef: 'facebook-main' }),
-    'invalid_params',
-  );
-  expectInputError(
-    () => normalizeParams({ platform: 'facebook_reels', videoPath: VIDEO, accountRef: 'tiktok-main' }),
-    'invalid_params',
-  );
-  expectInputError(
-    () => normalizeParams({ platform: 'instagram_reels', videoPath: VIDEO, accountRef: 'facebook-main' }),
-    'invalid_params',
-  );
+test('normalizeAccountRef: shared facebook-main is allowed for every platform', () => {
+  for (const platform of ['facebook_reels', 'tiktok', 'instagram_reels']) {
+    assert.equal(
+      normalizeParams({ platform, videoPath: VIDEO, accountRef: 'facebook-main' }).accountRef,
+      'facebook-main',
+      platform,
+    );
+  }
+  // 自定义 profile 名仍然允许（例如单独登录的品牌号）。
   assert.equal(
     normalizeParams({ platform: 'tiktok', videoPath: VIDEO, accountRef: 'brand-tiktok' }).accountRef,
     'brand-tiktok',
-  );
-  assert.equal(
-    normalizeParams({ platform: 'tiktok', videoPath: VIDEO, accountRef: 'tiktok-main' }).accountRef,
-    'tiktok-main',
   );
 });
 

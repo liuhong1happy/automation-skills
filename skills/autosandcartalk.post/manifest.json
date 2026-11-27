@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "autosandcartalk.post",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "name": "Autos and Car Talk 发帖",
   "summary": "在 Autos and Car Talk（XenForo）指定品牌子板发新帖，最多 4 张图片附件；默认只预览不提交。有副作用，提交后拿不到确认转人工。",
   "description": "把车辆信息发到 Autos and Car Talk 的 Autos 区品牌子板。正文由服务端组装；图片先下载再作为附件上传，上传失败的图片地址追加到正文并计数，不中断发帖。限制：远端图片最多 4 张（保守上限，站点为单个多选上传框，未公示单帖附件上限）；站点实测单图超过约 2MB 会一直卡在上传 0%，因此超过 2MB 的图片不上传、只把地址附到正文。dryRun 默认 true，只填表并截图；只有显式 dryRun=false 才点击提交。发帖页若出现「发帖过于频繁 / 服务器繁忙 / 维护中」提示且发帖表单没出现，抛 rate_limited（本次确定未提交，可稍后重试）；提交后若 30 秒内拿不到 /threads/<slug>.<id>/ 确认页会抛 need_human 转人工复核，而不是 failed（避免自动重试重复发帖），并把页面提示写进原因。Cloudflare 挑战超过 15 秒同样 need_human。同一 VIN 的幂等由服务端唯一索引兜底。错误码：invalid_params / url_not_allowed / board_required / account_not_logged_in / browser_launch_failed / page_load_timeout / selector_timeout / post_failed / artifact_write_failed / rate_limited / need_human。",
@@ -49,7 +49,7 @@
       "name": "boardUrl",
       "type": "string(uri)",
       "required": false,
-      "description": "发帖版块地址，形如 https://www.autosandcartalk.com/forums/toyota.16/；缺省时从首页找 post-thread 入口"
+      "description": "发帖版块地址，形如 https://www.autosandcartalk.com/forums/toyota.16/；缺省时从首页找 post-thread 入口，找不到则用 Car/Vehicle Talk (All makes) 版块"
     },
     {
       "name": "imageUrls",

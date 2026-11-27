@@ -35,6 +35,8 @@ const ALLOWED_HOSTS = new Set(['autosandcartalk.com', 'www.autosandcartalk.com']
 const SUBJECT_MAX = 120;
 const BODY_MAX = 5000;
 const IMAGE_MAX = 4;
+// 首页找不到 post-thread 入口时的兜底版块：Car/Vehicle Talk (All makes)。
+const DEFAULT_BOARD_URL = 'https://www.autosandcartalk.com/forums/car-vehicle-talk-all-makes.4/post-thread';
 const TIMEOUT_MIN = 30000;
 const TIMEOUT_MAX = 600000;
 const TIMEOUT_DEFAULT = 180000;
@@ -384,10 +386,8 @@ async function discoverPostThreadUrl(page, sdk, signal) {
     throw new sdk.SkillError('page_load_timeout', `failed to read homepage links: ${error?.message ?? error}`);
   }
   if (!href) {
-    throw new sdk.SkillError(
-      'board_required',
-      'boardUrl is required: no post-thread entry was found on the homepage',
-    );
+    // 首页改版后入口可能消失；用固定的全品牌版块兜底，不再中断发布。
+    return DEFAULT_BOARD_URL;
   }
   return derivePostThreadUrl(href, sdk.SkillError);
 }
@@ -651,7 +651,7 @@ async function confirmSubmitted(page, { sdk, signal, deadline }) {
 }
 
 export const id = 'autosandcartalk.post';
-export const version = '0.1.0';
+export const version = '0.1.1';
 
 /**
  * @param {{ params: object, ctx: {signal: AbortSignal, log: Function, progress: Function, sdk: object} }} input

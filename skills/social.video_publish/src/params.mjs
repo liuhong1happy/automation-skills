@@ -6,10 +6,12 @@ import path from 'node:path';
 import { PLATFORMS, PLATFORM_IDS } from './platforms/index.mjs';
 
 export const SKILL_ID = 'social.video_publish';
+// 运营终端的持久 profile 是同一个 facebook-main（已登录 facebook / tiktok /
+// instagram），三个平台默认都用它；需要分开登录时可显式传自定义 accountRef。
 export const DEFAULT_ACCOUNT_REFS = Object.freeze({
   facebook_reels: 'facebook-main',
-  tiktok: 'tiktok-main',
-  instagram_reels: 'instagram-main',
+  tiktok: 'facebook-main',
+  instagram_reels: 'facebook-main',
 });
 export const DEFAULT_ACCOUNT_REF = DEFAULT_ACCOUNT_REFS.facebook_reels;
 export const TIMEOUT_DEFAULT = 300000;
@@ -153,11 +155,7 @@ export function normalizeCaption(value, platform) {
  */
 export function resolveEffectiveAccountRef({ accountRef, profileDir, explicitAccountRef } = {}) {
   if (!profileDir || explicitAccountRef) return accountRef;
-  const injected = path.basename(profileDir);
-  if (injected && injected !== accountRef && Object.values(DEFAULT_ACCOUNT_REFS).includes(injected)) {
-    return accountRef;
-  }
-  return injected || accountRef;
+  return path.basename(profileDir) || accountRef;
 }
 
 export function normalizeAccountRef(value, platform) {
@@ -169,7 +167,9 @@ export function normalizeAccountRef(value, platform) {
   }
   const accountRef = value.trim();
   for (const [otherPlatform, otherRef] of Object.entries(DEFAULT_ACCOUNT_REFS)) {
-    if (otherPlatform !== platform && otherRef === accountRef) {
+    // 三个平台共用同一个默认 profile（facebook-main）时不冲突；
+    // 只有“另一个平台独有”的默认 profile 才拒绝。
+    if (otherPlatform !== platform && otherRef === accountRef && otherRef !== fallback) {
       throw invalid(
         `accountRef ${accountRef} belongs to ${otherPlatform}; `
           + `use ${fallback} for ${platform} or a custom ref`,

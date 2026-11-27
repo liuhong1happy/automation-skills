@@ -1,7 +1,7 @@
-// skill: social.video_publish@0.1.0
+// skill: social.video_publish@0.2.0
 //
 // 用 runner 注入的持久 Chrome profile，把本地视频上传到 Facebook Reels / TikTok /
-// Instagram Reels 之一。
+// Instagram Reels / YouTube 之一。
 //
 // 关键约束：
 //   - dryRun 默认 true：打开上传页、选文件、填文案、校验发布按钮可用，然后截图，不提交。
@@ -35,7 +35,7 @@ import {
 import { getPlatform } from './platforms/index.mjs';
 
 export const id = 'social.video_publish';
-export const version = '0.1.2';
+export const version = '0.2.0';
 
 const NAV_TIMEOUT_MAX = 45000;
 const PREVIEW_DIR_NAME = 'social-video-publish';
@@ -154,21 +154,30 @@ async function readBodyState(page, config, ctx) {
   );
 }
 
+/** 有的平台（YouTube）未登录时直接跳到别的域名，必须连 host 一起判断。 */
+function isLoginUrl(config, platform, rawUrl) {
+  let url;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+  if (Array.isArray(config.loginHosts) && config.loginHosts.includes(url.hostname.toLowerCase())) {
+    return true;
+  }
+  return isLoginPath(platform, url.pathname);
+}
+
 /**
  * 登录墙/检查点 -> need_human；其它情况返回。
  * 这是点击发布前也必须做的检查：profile 没登录时不要把任务当普通失败重试。
  */
 async function assertLoggedIn(page, config, platform, accountRef, ctx) {
-  let pathname = '';
-  try {
-    pathname = new URL(page.url()).pathname;
-  } catch {
-    pathname = '';
-  }
   const state = await readBodyState(page, config, ctx);
   const body = state.body.toLowerCase();
 
-  if (isLoginPath(platform, pathname) || state.password || matchesLoginText(platform, body)) {
+  if (isLoginUrl(config, platform, page.url())
+    || state.password || matchesLoginText(platform, body)) {
     throw new ctx.sdk.SkillError(
       'need_human',
       `account ${accountRef} is not logged in for ${config.label} `
@@ -442,14 +451,8 @@ async function confirmOutcome(page, config, platform, ctx, deadline, before) {
       await sleepAbortable(ctx, 1000);
       continue;
     }
-    let pathname = '';
-    try {
-      pathname = new URL(page.url()).pathname;
-    } catch {
-      pathname = '';
-    }
-    // 不再看隐藏的 password input（有些页面带着隐藏登录表单），只看路径与检查点。
-    if (state.checkpoint || isLoginPath(platform, pathname)) {
+    // 不再看隐藏的 password input（有些页面带着隐藏登录表单），只看路径、域名与检查点。
+    if (state.checkpoint || isLoginUrl(config, platform, page.url())) {
       return { needHuman: true };
     }
 
@@ -616,8 +619,33 @@ export async function execute({ params, ctx }) {
     progress(ctx, 62, 'filling caption');
     const caption = await waitForCaption(page, config, ctx, deadline)
       ?? await advanceToCaption(page, config, ctx, deadline);
-    await fillCaption(page, options.caption, caption, ctx);
+    // 有的平台（YouTube）单框有额外限制，只放进 box 的部分由平台自己裁。
+    const captionText = typeof config.captionFor === 'function'
+      ? config.captionFor(options.caption)
+      : options.caption;
+    await fillCaption(page, captionText, caption, ctx);
     noteCover(config, options.coverPath, ctx);
+
+    // YouTube 需要描述/受众/可见性等向导步骤；其它平台没有这个钩子。
+    if (typeof config.afterCaption === 'function') {
+      progress(ctx, 72, 'preparing publish options');
+      try {
+        await config.afterCaption({
+          page,
+          caption: options.caption,
+          visibility: options.visibility,
+          firstVisible: (target, selectors, timeoutMs) => firstVisible(target, selectors, timeoutMs, ctx),
+          sleep: (ms) => sleepAbortable(ctx, ms),
+          log: (level, message) => log(ctx, level, message),
+        });
+      } catch (error) {
+        if (isAbort(error, sdk)) throw error;
+        throw new sdk.SkillError(
+          'post_failed',
+          `${config.label} publish options failed: ${error?.message ?? error}`,
+        );
+      }
+    }
 
     progress(ctx, 78, 'checking publish button');
     const publishButton = await waitPublishReady(page, config, ctx, deadline);
@@ -647,6 +675,8 @@ export async function execute({ params, ctx }) {
         captionLength: captionLength(options.caption),
         previewPath,
         coverPath: options.coverPath ?? undefined,
+        // YouTube 的可见性是我们选中的值；其它平台不适用。
+        visibility: options.platform === 'youtube' ? options.visibility : undefined,
       });
     }
 
@@ -734,7 +764,8 @@ export async function execute({ params, ctx }) {
       postUrl: outcome?.postUrl,
       verifiedBy: outcome?.verifiedBy,
       coverPath: options.coverPath ?? undefined,
-      visibility,
+      // YouTube 记录选中的可见性；TikTok 记录发布后回查的真实可见性。
+      visibility: visibility ?? (options.platform === 'youtube' ? options.visibility : undefined),
     });
   } catch (error) {
     // 点击发布之后的优先级最高：即使此时被 cancel/超时，也必须报 post_unknown，

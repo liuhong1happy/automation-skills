@@ -1,5 +1,6 @@
 // 平台注册表。新增平台时：
-//   1. 在本目录加 <id>.mjs（导出 config / prepare / confirmPublish）；
+//   1. 在本目录加 <id>.mjs（导出 config / prepare / confirmPublish，可选
+//      captionFor / afterCaption / ensurePublicVisibility）；
 //   2. 在这里挂进 PLATFORMS；
 //   3. 同步 manifest 的 platform 枚举与 description 里的 accountRef 说明。
 
@@ -15,6 +16,13 @@ import {
   prepare as igPrepare,
   confirmPublish as igConfirm,
 } from './instagram_reels.mjs';
+import {
+  config as youtube,
+  prepare as ytPrepare,
+  confirmPublish as ytConfirm,
+  captionFor as ytCaptionFor,
+  afterCaption as ytAfterCaption,
+} from './youtube.mjs';
 
 export const PLATFORMS = Object.freeze({
   facebook_reels: Object.freeze({ ...facebookReels, prepare: fbPrepare, confirmPublish: fbConfirm }),
@@ -22,6 +30,13 @@ export const PLATFORMS = Object.freeze({
     ...tiktok, prepare: ttPrepare, confirmPublish: ttConfirm, ensurePublicVisibility: ttEnsurePublic,
   }),
   instagram_reels: Object.freeze({ ...instagramReels, prepare: igPrepare, confirmPublish: igConfirm }),
+  youtube: Object.freeze({
+    ...youtube,
+    prepare: ytPrepare,
+    confirmPublish: ytConfirm,
+    captionFor: ytCaptionFor,
+    afterCaption: ytAfterCaption,
+  }),
 });
 
 export const PLATFORM_IDS = Object.freeze(Object.keys(PLATFORMS));

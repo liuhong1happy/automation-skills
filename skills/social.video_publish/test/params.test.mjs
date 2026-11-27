@@ -15,6 +15,7 @@ import {
   matchesSuccessText,
   normalizeParams,
   normalizePlatform,
+  normalizeVisibility,
   platformIds,
   platformMeta,
   resolveEffectiveAccountRef,
@@ -33,21 +34,24 @@ function expectInputError(fn, code) {
 }
 
 test('normalizePlatform: accepts exactly the three supported platforms', () => {
-  assert.deepEqual(platformIds(), ['facebook_reels', 'tiktok', 'instagram_reels']);
+  assert.deepEqual(platformIds(), ['facebook_reels', 'tiktok', 'instagram_reels', 'youtube']);
   assert.equal(normalizePlatform('facebook_reels'), 'facebook_reels');
   assert.equal(normalizePlatform(' tiktok '), 'tiktok');
   assert.equal(normalizePlatform('instagram_reels'), 'instagram_reels');
-  expectInputError(() => normalizePlatform('youtube'), 'invalid_params');
+  assert.equal(normalizePlatform('youtube'), 'youtube');
+  expectInputError(() => normalizePlatform('twitter'), 'invalid_params');
   expectInputError(() => normalizePlatform(''), 'invalid_params');
   expectInputError(() => normalizePlatform(undefined), 'invalid_params');
 });
 
 test('platform configs: caption limits, upload hosts and per-platform hooks', () => {
   assert.equal(CAPTION_MAX, 2200);
+  const LIMITS = { youtube: 5000 };
   for (const platform of platformIds()) {
+    const limit = LIMITS[platform] ?? 2200;
     const meta = platformMeta(platform);
-    assert.equal(meta.captionMax, 2200, `${platform} caption limit`);
-    assert.equal(captionLimit(platform), 2200);
+    assert.equal(meta.captionMax, limit, `${platform} caption limit`);
+    assert.equal(captionLimit(platform), limit);
     assert.ok(meta.uploadUrl.startsWith('https://'), `${platform} upload url`);
     const config = PLATFORMS[platform];
     assert.ok(Array.isArray(config.selectors.fileInput) && config.selectors.fileInput.length > 0);
@@ -60,6 +64,12 @@ test('platform configs: caption limits, upload hosts and per-platform hooks', ()
   assert.ok(PLATFORMS.facebook_reels.uploadUrl.includes('facebook.com/reels/create'));
   assert.ok(PLATFORMS.tiktok.uploadUrl.includes('tiktok.com'));
   assert.ok(PLATFORMS.instagram_reels.uploadUrl.includes('instagram.com'));
+  assert.ok(PLATFORMS.youtube.uploadUrl.includes('studio.youtube.com'));
+  assert.equal(typeof PLATFORMS.youtube.captionFor, 'function');
+  assert.equal(typeof PLATFORMS.youtube.afterCaption, 'function');
+  // YouTube 标题取第一行并截到 100 字符；完整文案进描述。
+  assert.equal(PLATFORMS.youtube.captionFor('2021 Tank 300\nUSD 12,800 FOB'), '2021 Tank 300');
+  assert.equal(PLATFORMS.youtube.captionFor('x'.repeat(200)).length, 100);
 });
 
 test('normalizeParams: safe defaults (dryRun=true, per-platform accountRef, empty caption)', () => {
@@ -83,11 +93,14 @@ test('normalizeParams: safe defaults (dryRun=true, per-platform accountRef, empt
     normalizeParams({ platform: 'instagram_reels', videoPath: VIDEO }).accountRef,
     'facebook-main',
   );
+  const youtube = normalizeParams({ platform: 'youtube', videoPath: VIDEO });
+  assert.equal(youtube.accountRef, 'facebook-main');
+  assert.equal(youtube.visibility, 'public');
 });
 
 test('resolveEffectiveAccountRef: the runner-injected profile wins', () => {
   // 运营终端三个平台共用 facebook-main；注入的 profileDir 必须生效。
-  for (const accountRef of ['facebook_reels', 'tiktok', 'instagram_reels']) {
+  for (const accountRef of ['facebook_reels', 'tiktok', 'instagram_reels', 'youtube']) {
     assert.equal(
       resolveEffectiveAccountRef({
         accountRef,
@@ -123,7 +136,7 @@ test('resolveEffectiveAccountRef: the runner-injected profile wins', () => {
 });
 
 test('normalizeAccountRef: shared facebook-main is allowed for every platform', () => {
-  for (const platform of ['facebook_reels', 'tiktok', 'instagram_reels']) {
+  for (const platform of ['facebook_reels', 'tiktok', 'instagram_reels', 'youtube']) {
     assert.equal(
       normalizeParams({ platform, videoPath: VIDEO, accountRef: 'facebook-main' }).accountRef,
       'facebook-main',
@@ -157,23 +170,24 @@ test('normalizeParams: videoPath must be absolute and a supported video extensio
   );
 });
 
-test('normalizeCaption: 2200 code points per platform, emoji counted once', () => {
+test('normalizeCaption: per-platform code points, emoji counted once', () => {
   for (const platform of platformIds()) {
-    const atLimit = 'a'.repeat(2200);
-    assert.equal(normalizeParams({ platform, videoPath: VIDEO, caption: atLimit }).caption.length, 2200);
+    const limit = platform === 'youtube' ? 5000 : 2200;
+    const atLimit = 'a'.repeat(limit);
+    assert.equal(normalizeParams({ platform, videoPath: VIDEO, caption: atLimit }).caption.length, limit);
     expectInputError(
-      () => normalizeParams({ platform, videoPath: VIDEO, caption: 'a'.repeat(2201) }),
+      () => normalizeParams({ platform, videoPath: VIDEO, caption: 'a'.repeat(limit + 1) }),
       'invalid_params',
     );
 
-    const emoji = '🚗'.repeat(2200);
-    assert.equal(captionLength(emoji), 2200);
+    const emoji = '🚗'.repeat(limit);
+    assert.equal(captionLength(emoji), limit);
     assert.equal(
       normalizeParams({ platform, videoPath: VIDEO, caption: emoji }).caption,
       emoji,
     );
     expectInputError(
-      () => normalizeParams({ platform, videoPath: VIDEO, caption: '🚗'.repeat(2201) }),
+      () => normalizeParams({ platform, videoPath: VIDEO, caption: '🚗'.repeat(limit + 1) }),
       'invalid_params',
     );
   }
@@ -299,7 +313,7 @@ test('buildPublishResult: published carries postUrl and verification method', ()
     'invalid_params',
   );
   expectInputError(
-    () => buildPublishResult({ platform: 'youtube', status: 'dry_run', videoPath: VIDEO }),
+    () => buildPublishResult({ platform: 'twitter', status: 'dry_run', videoPath: VIDEO }),
     'invalid_params',
   );
 });
@@ -327,8 +341,32 @@ test('isPostUrl: platform-specific hosts and paths only', () => {
   assert.equal(isPostUrl('instagram_reels', 'https://www.instagram.com/accounts/login/'), false);
   assert.equal(isPostUrl('instagram_reels', 'https://instagram.com.evil.com/reel/1'), false);
 
+  assert.equal(isPostUrl('youtube', 'https://www.youtube.com/watch?v=abc123'), true);
+  assert.equal(isPostUrl('youtube', 'https://www.youtube.com/watch'), false);
+  assert.equal(isPostUrl('youtube', 'https://youtu.be/abc123'), true);
+  assert.equal(isPostUrl('youtube', 'https://www.youtube.com/shorts/abc123'), true);
+  assert.equal(isPostUrl('youtube', 'https://studio.youtube.com/video/abc123/edit'), false);
+  assert.equal(isPostUrl('youtube', 'https://youtube.com.evil.com/watch?v=abc'), false);
+
   assert.equal(isPostUrl('tiktok', 'not a url'), false);
   assert.equal(isPostUrl('unknown', 'https://www.tiktok.com/@a/video/1'), false);
+});
+
+test('normalizeVisibility: YouTube only, defaults to public', () => {
+  assert.equal(normalizeParams({ platform: 'youtube', videoPath: VIDEO }).visibility, 'public');
+  assert.equal(
+    normalizeParams({ platform: 'youtube', videoPath: VIDEO, visibility: 'UNLISTED' }).visibility,
+    'unlisted',
+  );
+  expectInputError(
+    () => normalizeParams({ platform: 'youtube', videoPath: VIDEO, visibility: 'friends' }),
+    'invalid_params',
+  );
+  // 其它平台不支持可见性，传了就是参数错误，避免误以为改了隐私。
+  expectInputError(
+    () => normalizeParams({ platform: 'tiktok', videoPath: VIDEO, visibility: 'public' }),
+    'invalid_params',
+  );
 });
 
 test('cleanPostUrl: strips query, hash and trailing slash', () => {

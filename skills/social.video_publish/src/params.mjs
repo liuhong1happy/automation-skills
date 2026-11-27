@@ -7,12 +7,14 @@ import { PLATFORMS, PLATFORM_IDS } from './platforms/index.mjs';
 
 export const SKILL_ID = 'social.video_publish';
 // 运营终端的持久 profile 是同一个 facebook-main（已登录 facebook / tiktok /
-// instagram），三个平台默认都用它；需要分开登录时可显式传自定义 accountRef。
+// instagram / youtube），各平台默认都用它；需要分开登录时可显式传自定义 accountRef。
 export const DEFAULT_ACCOUNT_REFS = Object.freeze({
   facebook_reels: 'facebook-main',
   tiktok: 'facebook-main',
   instagram_reels: 'facebook-main',
+  youtube: 'facebook-main',
 });
+export const VISIBILITIES = Object.freeze(['public', 'unlisted', 'private']);
 export const DEFAULT_ACCOUNT_REF = DEFAULT_ACCOUNT_REFS.facebook_reels;
 export const TIMEOUT_DEFAULT = 300000;
 export const TIMEOUT_MIN = 60000;
@@ -28,6 +30,7 @@ const HOSTS = Object.freeze({
   facebook_reels: new Set(['facebook.com', 'www.facebook.com', 'web.facebook.com', 'm.facebook.com']),
   tiktok: new Set(['tiktok.com', 'www.tiktok.com']),
   instagram_reels: new Set(['instagram.com', 'www.instagram.com']),
+  youtube: new Set(['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be']),
 });
 
 /** 参数/URL 校验失败。execute 会把它转换成 ctx.sdk.SkillError。 */
@@ -198,6 +201,20 @@ export function shouldPublish(dryRun) {
   return dryRun === false;
 }
 
+/** 可见性目前只对 YouTube 生效；其它平台传了就是参数错误，避免误以为改到了隐私。 */
+export function normalizeVisibility(value, platform) {
+  if (value === undefined || value === null || value === '') return 'public';
+  if (typeof value !== 'string') throw invalid('visibility must be a string');
+  const visibility = value.trim().toLowerCase();
+  if (!VISIBILITIES.includes(visibility)) {
+    throw invalid(`visibility must be one of ${VISIBILITIES.join(' / ')}`);
+  }
+  if (platform !== 'youtube') {
+    throw invalid(`visibility is only supported for youtube, not ${platform}`);
+  }
+  return visibility;
+}
+
 export function normalizeParams(raw) {
   const input = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const platform = normalizePlatform(input.platform);
@@ -213,6 +230,7 @@ export function normalizeParams(raw) {
     caption: normalizeCaption(input.caption, platform),
     accountRef: normalizeAccountRef(input.accountRef, platform),
     dryRun: asBoolean(input.dryRun, true, 'dryRun'),
+    visibility: normalizeVisibility(input.visibility, platform),
     sourceUrl: normalizeSourceUrl(input.sourceUrl),
     timeoutMs,
     profileDir: asOptionalAbsolutePath(input.profileDir, 'profileDir'),
@@ -284,6 +302,13 @@ export function isPostUrl(platform, raw) {
   if (platform === 'facebook_reels') {
     // Facebook 的 watch 页把视频 id 放在 query 里。
     if (url.pathname.replace(/\/+$/, '') === '/watch' && url.searchParams.get('v')) return true;
+  }
+  if (platform === 'youtube') {
+    // YouTube 的视频页是 /watch?v=<id>，短链是 youtu.be/<id>。
+    if (url.pathname.replace(/\/+$/, '') === '/watch' && url.searchParams.get('v')) return true;
+    if (url.hostname.toLowerCase() === 'youtu.be') {
+      return /^\/[A-Za-z0-9_-]{6,}$/.test(url.pathname.replace(/\/+$/, ''));
+    }
   }
   return config.successUrlPatterns.some((pattern) => pattern.test(url.pathname));
 }

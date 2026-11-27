@@ -11,6 +11,7 @@ import {
   extractContact,
   isChinaImportingBuyer,
   isFacebookHttpsUrl,
+  looksLikeChinaExporter,
   isWithinWindow,
   normalizeCustomer,
   normalizeGroupUrl,
@@ -326,4 +327,18 @@ test('isChinaImportingBuyer: foreign resellers sourcing from China are importers
   // 没有中国进货语境的本地车商不升级为进口商。
   assert.equal(isChinaImportingBuyer({ text: 'Toyota Camry for sale in Lagos', countryCode: 'NG' }), false);
   assert.equal(isChinaImportingBuyer({ text: 'import cars, delivery', countryCode: '' }), false);
+});
+
+test('looksLikeChinaExporter: Chinese exporters are exempt from the blacklist', () => {
+  assert.equal(looksLikeChinaExporter({ countryCode: 'CN', texts: [] }), true);
+  assert.equal(looksLikeChinaExporter({ texts: ['二手车出口，广州现车'] }), true);
+  assert.equal(
+    looksLikeChinaExporter({ texts: ['Guangzhou used car exporter, low price'] }),
+    true,
+  );
+  assert.equal(
+    looksLikeChinaExporter({ texts: ['Toyota Camry for sale in Lagos'] }),
+    false,
+  );
+  assert.equal(looksLikeChinaExporter({ countryCode: 'NG', texts: ['import from china'] }), false);
 });

@@ -16,6 +16,7 @@ import {
   defaultListUrl,
   filterProfileLinks,
   isWithinWindow,
+  looksLikeChinaExporter,
   normalizeParams,
   parseFacebookTime,
   parsePostPermalink,
@@ -412,4 +413,18 @@ test('buildAnalysisResult: review candidates are deduped, capped and trimmed to 
   assert.equal(result.review[0].uid, 'u1');
   assert.equal(result.review[0].posts.length, 3);
   assert.equal(result.review[1].uid, 'u2');
+});
+
+test('looksLikeChinaExporter: Chinese exporters are exempt from the blacklist', () => {
+  assert.equal(looksLikeChinaExporter({ countryCode: 'CN', texts: [] }), true);
+  assert.equal(looksLikeChinaExporter({ texts: ['二手车出口，广州现车'] }), true);
+  assert.equal(
+    looksLikeChinaExporter({ texts: ['Guangzhou used car exporter, low price'] }),
+    true,
+  );
+  assert.equal(
+    looksLikeChinaExporter({ texts: ['Toyota Camry for sale in Lagos'] }),
+    false,
+  );
+  assert.equal(looksLikeChinaExporter({ countryCode: 'NG', texts: ['import from china'] }), false);
 });

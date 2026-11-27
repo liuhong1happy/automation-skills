@@ -24,6 +24,7 @@ import {
   defaultListUrl,
   filterProfileLinks,
   isWithinWindow,
+  looksLikeChinaExporter,
   normalizeParams,
   parseFacebookTime,
   parsePostPermalink,
@@ -32,7 +33,7 @@ import {
 import { inferCountry } from './country.mjs';
 
 export const id = 'facebook.audience_analyze';
-export const version = '0.2.6';
+export const version = '0.2.7';
 
 const NAV_TIMEOUT_MAX = 45000;
 const WAIT_FIRST_ARTICLE_MS = 15000;
@@ -622,7 +623,12 @@ async function analyzeProfile(page, ctx, deadline, person, options) {
     // 窗口内至少 3 条有正文的帖子仍然读不到任何车商/买家信号，才建议拉黑；
     // 只有 0–2 条帖子时证据不足，保留到下一轮再看。
     const irrelevantCount = posts.filter((post) => (post.text ?? '').trim().length > 0).length;
-    const blacklistEntry = irrelevantCount >= 3
+    // 中国二手车出口车商主页是挖评论客户的重要入口，即使词典判不出也不能拉黑。
+    const chinaExporter = looksLikeChinaExporter({
+      countryCode: country.countryCode,
+      texts: [name, headline, ...posts.map((post) => post.text)],
+    });
+    const blacklistEntry = irrelevantCount >= 3 && !chinaExporter
       ? { entryType: 'profile', entryUrl: person.profileUrl, entryName: name, count: irrelevantCount }
       : null;
     // 词典判不出来不等于不是车商：正文与简介交给服务端模型复核。

@@ -30,6 +30,7 @@ import {
   inferCountry,
   isChinaImportingBuyer,
   isWithinWindow,
+  looksLikeChinaExporter,
   matchVehicleTerms,
   matchesCountryFilters,
   MAX_POSTS_PER_SCAN,
@@ -50,7 +51,7 @@ import {
 import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.1.56';
+export const version = '0.1.57';
 
 /** 未指定群组地址时，source=group 遍历账号自己的群组信息流。 */
 const GROUP_FEED_URL = 'https://www.facebook.com/groups/feed/';
@@ -1505,11 +1506,6 @@ async function analyzeProfile(page, ctx, deadline, person, options) {
     segment = classified.segment;
   }
 
-  if (!customerType) {
-    // 术语表判不了：直接忽略，不输出 customer，也不进 skipped。
-    return { customer: null, skipped, ignored: ignored + 1, irrelevantPosts, commenters: [], salePosts };
-  }
-
   const profileUrl = person.profileUrl;
   const country = inferCountry({
     profileUrl,
@@ -1519,9 +1515,25 @@ async function analyzeProfile(page, ctx, deadline, person, options) {
     bioText: header?.headline ?? '',
     postsText: posts.map((post) => post.text).filter(Boolean),
   });
+  // 中国二手车出口车商主页是挖评论客户的重要入口：即使本轮没判成客户，
+  // 也不能进黑名单，否则下一轮直接被跳过。
+  const chinaExporter = looksLikeChinaExporter({
+    countryCode: country.countryCode,
+    texts: [header?.name, header?.headline, ...posts.map((post) => post.text)],
+  });
+
+  if (!customerType) {
+    // 术语表判不了：直接忽略，不输出 customer，也不进 skipped。
+    return {
+      customer: null, skipped, ignored: ignored + 1, irrelevantPosts, commenters: [], salePosts, chinaExporter,
+    };
+  }
+
   if (!matchesCountryFilters(country, options.filters)) {
     skipped.push({ stage: 'profile', target: profileUrl, reason: 'country_unmatched' });
-    return { customer: null, skipped, ignored, irrelevantPosts, commenters: [], salePosts };
+    return {
+      customer: null, skipped, ignored, irrelevantPosts, commenters: [], salePosts, chinaExporter,
+    };
   }
 
   const contact = extractContact([
@@ -1917,7 +1929,7 @@ export async function execute({ params, ctx }) {
 
       skipped.push(...result.skipped);
       ignoredCount += result.ignored ?? 0;
-      if ((result.irrelevantPosts ?? 0) >= 3) {
+      if ((result.irrelevantPosts ?? 0) >= 3 && !result.chinaExporter) {
         addBlacklist('profile', person.profileUrl, result.customer?.name, result.irrelevantPosts);
       }
       if (result.customer) {

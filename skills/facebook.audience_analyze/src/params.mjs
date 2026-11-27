@@ -69,6 +69,24 @@ export function cleanInline(value) {
   return value.replace(/​/g, '').replace(/\s+/g, ' ').trim();
 }
 
+const CHINESE_SCRIPT = /[\u4e00-\u9fff]/;
+const CHINA_MARKERS = /\b(?:china|prc|guangzhou|shenzhen|qingdao|shanghai|tianjin|ningbo|xiamen|zhengzhou|chengdu|yiwu)\b|中国|广州|深圳|青岛|上海|天津|宁波|厦门|郑州|成都|义乌/i;
+const EXPORT_MARKERS = /\b(?:export(?:er|ers|ing|s)?|used\s*cars?|second[-\s]?hand\s*cars?)\b|出口|二手车/i;
+
+/**
+ * 中国二手车出口车商（主页/公司）识别，用于**豁免黑名单**：
+ * 这些主页是挖评论客户的重要入口，即使本轮没判成画像也不能被拉黑。
+ * 判定宽松一点（中文内容、中国城市 + 出口/二手车词、国家 CN 任一命中），
+ * 宁可少拉黑，也不要把出口商入口清掉。
+ */
+export function looksLikeChinaExporter({ countryCode = '', texts = [] } = {}) {
+  if (String(countryCode || '').trim().toUpperCase() === 'CN') return true;
+  const body = (Array.isArray(texts) ? texts : [texts]).filter(Boolean).join('\n');
+  if (!body) return false;
+  if (CHINESE_SCRIPT.test(body)) return true;
+  return CHINA_MARKERS.test(body) && EXPORT_MARKERS.test(body);
+}
+
 export function cleanText(value) {
   if (typeof value !== 'string') return '';
   return value

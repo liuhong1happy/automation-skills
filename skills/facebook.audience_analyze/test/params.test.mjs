@@ -253,6 +253,37 @@ test('parsePostPermalink: accepts posts/permalink/share/photo links only', () =>
   assert.equal(parsePostPermalink('https://www.facebook.com/groups/123'), null);
 });
 
+test('parsePostPermalink: keeps video/reel permalinks so evidence has links', () => {
+  assert.equal(
+    parsePostPermalink('https://www.facebook.com/AutoExportMei/videos/1155480855432297/'),
+    'https://www.facebook.com/AutoExportMei/videos/1155480855432297',
+  );
+  assert.equal(
+    parsePostPermalink('https://www.facebook.com/reel/1234567890'),
+    'https://www.facebook.com/reel/1234567890',
+  );
+  assert.equal(
+    parsePostPermalink('https://www.facebook.com/AutoExportMei/reels/1234567890/?ref=1'),
+    'https://www.facebook.com/AutoExportMei/reels/1234567890',
+  );
+  assert.equal(
+    parsePostPermalink('https://www.facebook.com/share/v/abc123/'),
+    'https://www.facebook.com/share/v/abc123',
+  );
+  assert.equal(
+    parsePostPermalink('https://www.facebook.com/share/r/abc123/'),
+    'https://www.facebook.com/share/r/abc123',
+  );
+  assert.equal(
+    parsePostPermalink('https://www.facebook.com/watch/?v=1234567890&ref=watch'),
+    'https://www.facebook.com/watch/?v=1234567890',
+  );
+  assert.equal(
+    parsePostPermalink('https://www.facebook.com/video.php?v=1234567890'),
+    'https://www.facebook.com/watch/?v=1234567890',
+  );
+});
+
 test('filterProfileLinks: dedupes, drops UI labels and the logged-in profile', () => {
   const out = filterProfileLinks([
     { href: '/john.autos', text: 'John Autos Follow' },

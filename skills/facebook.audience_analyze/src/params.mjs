@@ -807,8 +807,15 @@ const POST_PATH_PATTERNS = Object.freeze([
   /^\/[^/]+\/posts\/[^/]+$/,
   /^\/posts\/[^/]+$/,
   /^\/permalink\/[^/]+$/,
-  /^\/share\/p\/[^/]+$/,
+  /^\/share\/[pvr]\/[^/]+$/,
   /^\/[^/]+\/photos\/[^/]+(?:\/[^/]+)?$/,
+  // 视频 / 短视频帖：主页视频列表和 reel 卡片的锚点大多长这样，
+  // 之前漏掉导致这些帖子（也是车商最常发的）证据没有永久链接。
+  /^\/[^/]+\/videos\/[^/]+$/,
+  /^\/videos\/[^/]+$/,
+  /^\/reel\/[^/]+$/,
+  /^\/reels\/[^/]+$/,
+  /^\/[^/]+\/reels\/[^/]+$/,
 ]);
 
 /** 从帖子卡片的一堆锚点里挑出真正的永久链接；其余返回 null。 */
@@ -828,6 +835,11 @@ export function parsePostPermalink(rawHref, baseUrl = 'https://www.facebook.com/
   }
 
   const pathname = url.pathname.replace(/\/+$/, '') || '/';
+  // /watch/?v=<id> 与 /video.php?v=<id> 都归一成 watch 永久链接。
+  if (pathname === '/watch' || pathname === '/video.php') {
+    const v = url.searchParams.get('v');
+    return v ? `https://www.facebook.com/watch/?v=${encodeURIComponent(v)}` : null;
+  }
   if (pathname === '/photo' || pathname === '/photo.php') {
     const fbid = url.searchParams.get('fbid');
     if (!fbid) return null;

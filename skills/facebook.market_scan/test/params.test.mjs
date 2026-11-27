@@ -184,6 +184,22 @@ test('URL helpers: sanitize only facebook.com https, preserve post/photo links',
   assert.equal(parsePostPermalink('https://www.facebook.com/groups/1/posts/2'), null);
 });
 
+test('URL helpers: video/reel permalinks are kept as evidence links', () => {
+  assert.equal(
+    parsePostPermalink('https://www.facebook.com/AutoExportMei/videos/1155480855432297/'),
+    'https://www.facebook.com/AutoExportMei/videos/1155480855432297',
+  );
+  assert.equal(parsePostPermalink('https://www.facebook.com/reel/1234567890'), 'https://www.facebook.com/reel/1234567890');
+  assert.equal(
+    parsePostPermalink('https://www.facebook.com/share/v/abc123/'),
+    'https://www.facebook.com/share/v/abc123',
+  );
+  assert.equal(
+    parsePostPermalink('https://www.facebook.com/watch/?v=1234567890&ref=x'),
+    'https://www.facebook.com/watch/?v=1234567890',
+  );
+});
+
 test('comment permalinks keep comment_id and drop tracking params', () => {
   assert.equal(
     parseCommentPermalink('https://www.facebook.com/groups/123/posts/456/?comment_id=789&__cft__[0]=abc'),

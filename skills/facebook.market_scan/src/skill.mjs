@@ -50,7 +50,7 @@ import {
 import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.1.54';
+export const version = '0.1.55';
 
 /** 未指定群组地址时，source=group 遍历账号自己的群组信息流。 */
 const GROUP_FEED_URL = 'https://www.facebook.com/groups/feed/';
@@ -890,7 +890,7 @@ async function discoverJoinedGroups(page, ctx, deadline, { accountRef, headless,
     log(ctx, 'info', `discovered ${groups.length} joined group(s)`);
     return groups;
   } catch (error) {
-    if (isAbort(error, sdk)) throw error;
+    if (isAbort(error, ctx.sdk)) throw error;
     log(ctx, 'warn', `group discovery failed: ${scrubMessage(error)}`);
     return [];
   }

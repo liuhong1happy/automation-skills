@@ -52,7 +52,7 @@ import {
 import { buildSiteUrls, SIGN_OUT_HREF_PATTERN, SITES } from './sites.mjs';
 
 export const id = 'africar.listing_publish';
-export const version = '0.2.1';
+export const version = '0.2.2';
 
 const NAV_TIMEOUT_MAX = 45000;
 const FORM_WAIT_MS = 25000;
@@ -1238,11 +1238,24 @@ export async function execute({ params, ctx }) {
     }
 
     await navigationPromise;
-    await sleep(ctx, 1500);
 
     progress(ctx, 92, '确认发布结果');
+    // 站点提交后先弹「Your listing is being published, please wait…」，
+    // 再异步跳到 /congratulation?id=…；固定等 1.5s 会误判成 post_unknown。
+    const redirectEnd = Math.min(deadline, Date.now() + 45000);
+    let currentUrl = page.url();
+    while (Date.now() < redirectEnd) {
+      if (parseCongratulationUrl(config, currentUrl) || parseListingUrl(config, currentUrl)) break;
+      await sleep(ctx, 1500);
+      currentUrl = page.url();
+      if (!/\/ads\/new/.test(new URL(currentUrl).pathname)) {
+        await sleep(ctx, 2000);
+        currentUrl = page.url();
+        break;
+      }
+    }
     const currentState = (await readStateSafe(page, ctx)) ?? { bodyText: '' };
-    const currentUrl = page.url();
+    currentUrl = page.url();
 
     if (/\/users\/sign_in|\/login(?:[/?#]|$)/i.test(currentUrl)) {
       throw new sdk.SkillError(

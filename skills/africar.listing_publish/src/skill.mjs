@@ -52,7 +52,7 @@ import {
 import { buildSiteUrls, SIGN_OUT_HREF_PATTERN, SITES } from './sites.mjs';
 
 export const id = 'africar.listing_publish';
-export const version = '0.2.2';
+export const version = '0.2.3';
 
 const NAV_TIMEOUT_MAX = 45000;
 const FORM_WAIT_MS = 25000;
@@ -493,6 +493,32 @@ async function assertLoggedIn(page, { config, urls, accountRef, ctx, deadline })
         + `auto-login: ${login.reason}）；请检查 ~/.ops/secrets/sites.json 里的 ${config.site} 凭据`,
     );
   }
+}
+
+
+/**
+ * 兜底确认：站点把广告放进「/en/ads」最新列表，但提交页不跳转。
+ * 在列表里按 年款 + 品牌 + 车型 找本次广告，找到就返回它的公开链接。
+ */
+async function verifyViaAdsList(page, { config, urls, normalized, ctx }) {
+  const base = urls.base;
+  await goto(page, `${base}/ads`, ctx, Math.min(Date.now() + 60000, Date.now() + 60000)).catch(() => {});
+  await sleep(ctx, 6000);
+  const needle = `${normalized.year} ${normalized.make} ${normalized.model}`.toLowerCase();
+  return ctx.sdk.abortable(
+    page.evaluate((text) => {
+      const anchors = [...document.querySelectorAll('a[href]')].filter((a) => /\/ads\/ad-|\/vehicle_listings\//.test(a.getAttribute('href') || ''));
+      for (const anchor of anchors) {
+        const card = anchor.closest('div, li, article') || anchor;
+        const content = (card.textContent || '').replace(/\s+/g, ' ').toLowerCase();
+        if (content.includes(text)) {
+          return new URL(anchor.getAttribute('href'), location.origin).href;
+        }
+      }
+      return null;
+    }, needle),
+    ctx.signal,
+  ).catch(() => null);
 }
 
 async function openForm(page, { config, urls, ctx, deadline }) {
@@ -1300,6 +1326,18 @@ export async function execute({ params, ctx }) {
       if (isAbort(error, sdk)) throw error;
     }
 
+    if (outcome === 'post_unknown') {
+      const verifiedUrl = await verifyViaAdsList(page, { config, urls, normalized, ctx });
+      if (verifiedUrl) {
+        log(ctx, 'info', `confirmed via /ads list: ${verifiedUrl}`);
+        return {
+          site: config.site,
+          dryRun: false,
+          postUrl: verifiedUrl,
+          sourceUrl: normalized.sourceUrl ?? null,
+        };
+      }
+    }
     if (outcome === 'post_unknown') {
       const details = [
         guestPath ? '提交打到了游客接口 /users/listings（登录态可能失效）' : '',

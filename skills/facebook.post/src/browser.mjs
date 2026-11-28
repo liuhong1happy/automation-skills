@@ -703,6 +703,91 @@ async function confirmPosted(page, ctx, deadline, beforeUrls, beforePageUrl, tex
   return null;
 }
 
+
+/* ------------------------------------------------------------------ */
+/* 主页身份切换（FB 2026-11 新版：账户菜单 → 查看所有主页 → 选择主页）  */
+/* ------------------------------------------------------------------ */
+
+/** 读当前个人主页的显示名（/me 的 h1）。 */
+async function currentPersonalName(page, ctx) {
+  try {
+    await page.goto('https://www.facebook.com/me', { waitUntil: 'domcontentloaded', timeout: 45000 });
+    await sleepAbortable(ctx, 4000);
+    const name = await page.evaluate(() => {
+      const heading = document.querySelector('div[role="main"] h1, h1');
+      return (heading?.innerText || '').trim().split('\n')[0] || null;
+    });
+    return name;
+  } catch {
+    return null;
+  }
+}
+
+/** 打开「选择主页」对话框，返回对话框 locator。 */
+async function openProfileSwitcher(page, ctx) {
+  await page.locator('[aria-label="账户，你的主页"]').first().click({ timeout: 10000 });
+  await sleepAbortable(ctx, 2000);
+  const seeAll = page.getByText('查看所有主页', { exact: true }).first();
+  if (await seeAll.count().catch(() => 0)) {
+    await seeAll.click({ timeout: 8000 }).catch(() => {});
+    await sleepAbortable(ctx, 2500);
+  }
+  return page.locator('div[role="dialog"]').last();
+}
+
+/** 按名字切换身份；成功返回 true。 */
+async function switchProfileByName(page, ctx, name) {
+  const dialog = await openProfileSwitcher(page, ctx);
+  // 用 aria-label 精确命中（「Sinoautocars，目前选中」这类文案会被 hasText 误匹配）。
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  let item = dialog.locator(`div[role="button"][aria-label^="${name}"]`).first();
+  if (!(await item.count().catch(() => 0))) {
+    item = dialog.locator('div[role="button"]').filter({ hasText: new RegExp(escaped) }).first();
+  }
+  if (!(await item.count().catch(() => 0))) return false;
+  await item.click({ timeout: 8000 }).catch(() => {});
+  await page.waitForLoadState('domcontentloaded', { timeout: 45000 }).catch(() => {});
+  await sleepAbortable(ctx, 6000);
+  const confirm = page.locator('div[role="dialog"] div[role="button"]:has-text("切换"), div[role="dialog"] button:has-text("切换")').first();
+  if (await confirm.count().catch(() => 0)) {
+    await confirm.click({ timeout: 8000 }).catch(() => {});
+    await sleepAbortable(ctx, 7000);
+  }
+  return true;
+}
+
+/** 当前发帖框的身份名；用于切换后校验，避免把主页帖子发到个人主页。 */
+async function composerIdentity(page, ctx) {
+  return page.evaluate(() => {
+    const trigger = [...document.querySelectorAll('div[role="button"], [contenteditable="true"]')]
+      .map((el) => (el.getAttribute('aria-label') || el.innerText || '').replace(/\s+/g, ' ').trim())
+      .find((text) => /分享.*新鲜事|What's on your mind/.test(text)) || '';
+    return trigger;
+  }).catch(() => '');
+}
+
+/** 主页身份的发帖向导会先出「下一页」，没有就直接找发布按钮。 */
+async function advancePageComposer(page, ctx, deadline) {
+  // 刚输入完文字时「下一页」可能还是禁用；等它变成可点击再点，避免直接落到
+  // waitPublishReady 里找不到发布按钮。
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    const next = await firstVisible(page, [
+      'div[role="dialog"] div[role="button"]:has-text("下一页")',
+      'div[role="dialog"] button:has-text("下一页")',
+      'div[role="dialog"] div[role="button"]:has-text("Next")',
+    ]);
+    if (!next) break;
+    const disabled = await next.isDisabled().catch(() => false);
+    const ariaDisabled = await next.getAttribute('aria-disabled').catch(() => null);
+    if (!disabled && ariaDisabled !== 'true') {
+      await ctx.sdk.abortable(next.click({ timeout: 8000 }), ctx.signal).catch(() => {});
+      await sleepAbortable(ctx, 4000);
+      return;
+    }
+    await sleepAbortable(ctx, 1000);
+  }
+}
+
 export async function publishTarget(page, ctx, {
   target,
   text,
@@ -711,10 +796,52 @@ export async function publishTarget(page, ctx, {
   deadline,
   accountRef,
 }) {
-  const url = target.url
-    || (target.kind === 'personal'
-      ? 'https://www.facebook.com/me'
-      : pageUrlForId(target.pageId ?? String(target.target).replace(/^page:/, '')));
+  // 非数字的 page:<slug> 是「用名字切换身份」：FB 新版不再暴露 /pages 列表，
+  // 只能从账户菜单切换。切换后在自己的主页首页用主页身份发帖，发完切回个人。
+  const slugPage = target.kind === 'page' && target.pageId && !/^\d{3,}$/.test(target.pageId);
+  let personalName = null;
+  let switched = false;
+  if (slugPage) {
+    personalName = await currentPersonalName(page, ctx);
+    switched = await switchProfileByName(page, ctx, target.pageId);
+    if (!switched) {
+      return {
+        status: 'failed',
+        errorCode: 'page_switch_failed',
+        message: `could not switch into page ${target.pageId}`,
+      };
+    }
+    log(ctx, 'info', `switched identity to page ${target.pageId}`);
+  }
+  const restoreIdentity = async () => {
+    if (!switched || !personalName) return;
+    await switchProfileByName(page, ctx, personalName).catch(() => {
+      log(ctx, 'warn', `could not switch back to ${personalName}; session may stay as page`);
+    });
+    await navigate(page, 'https://www.facebook.com/', ctx, deadline).catch(() => {});
+  };
+
+  if (slugPage) {
+    await navigate(page, 'https://www.facebook.com/', ctx, deadline);
+    await sleepAbortable(ctx, 4000);
+    const identity = await composerIdentity(page, ctx);
+    if (identity && !identity.includes(target.pageId)) {
+      log(ctx, 'warn', `identity check failed for ${target.pageId}: "${identity}"; switching back`);
+      await switchProfileByName(page, ctx, personalName ?? '刘红').catch(() => {});
+      return {
+        status: 'failed',
+        errorCode: 'page_switch_failed',
+        message: `active identity is "${identity}", not ${target.pageId}; nothing submitted`,
+      };
+    }
+  }
+
+  const url = slugPage
+    ? 'https://www.facebook.com/'
+    : (target.url
+      || (target.kind === 'personal'
+        ? 'https://www.facebook.com/me'
+        : pageUrlForId(target.pageId ?? String(target.target).replace(/^page:/, ''))));
 
   // Personal-profile fallback URLs can come from page data; validate before goto.
   assertFacebookNavUrl(url, ctx.sdk, target.target);
@@ -735,6 +862,7 @@ export async function publishTarget(page, ctx, {
   try {
     await openComposer(page, ctx, deadline);
     await fillBody(page, ctx, text, deadline);
+    if (slugPage) await advancePageComposer(page, ctx, deadline);
     // dryRun must not send image bytes to Facebook. Downloading to artifactDir
     // is local only; setInputFiles is the network-bound upload step.
     if (imagePaths.length > 0 && !dryRun) {
@@ -756,6 +884,7 @@ export async function publishTarget(page, ctx, {
   }
 
   if (dryRun) {
+    await restoreIdentity();
     log(ctx, 'info', `${target.target}: dry run complete, publishable, nothing submitted`);
     return { status: 'dry_run' };
   }
@@ -775,6 +904,7 @@ export async function publishTarget(page, ctx, {
     };
   }
   if (!clicked) {
+    await restoreIdentity();
     return {
       status: 'failed',
       errorCode: 'post_failed',
@@ -799,6 +929,7 @@ export async function publishTarget(page, ctx, {
         hasFormFields: risk.hasComposer || risk.hasFeed,
       }))
       : null;
+    await restoreIdentity();
     return {
       status: 'post_unknown',
       errorCode: 'post_unknown',
@@ -806,6 +937,7 @@ export async function publishTarget(page, ctx, {
     };
   }
 
+  await restoreIdentity();
   log(ctx, 'info', `${target.target}: posted (url withheld from logs)`);
   return { status: 'posted', url: postUrl };
 }

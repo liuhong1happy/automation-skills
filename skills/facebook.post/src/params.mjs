@@ -135,11 +135,15 @@ export function parseTarget(raw) {
   if (value === 'all' || value === 'everywhere') {
     return { kind: 'all', target: 'all', pageId: null };
   }
-  const pageMatch = /^page:([^/?#\s]+)$/i.exec(raw.trim());
+  // page:<slug> 或 page:<主页显示名>（新版 FB 只能用显示名切换身份，名字可能带空格）。
+  const pageMatch = /^page:(.+)$/i.exec(raw.trim());
   if (pageMatch) {
-    const id = pageMatch[1];
-    if (id === '.' || id === '..' || /^\.+$/.test(id)
-      || !PAGE_ID_PATTERN.test(id) || RESERVED_PAGE_SEGMENTS.has(id.toLowerCase())) {
+    const id = pageMatch[1].trim().replace(/\s+/g, ' ');
+    const slugLike = !id.includes(' ');
+    const digitOrSlug = PAGE_ID_PATTERN.test(id) && !RESERVED_PAGE_SEGMENTS.has(id.toLowerCase());
+    const displayName = id.length <= 120 && !/[\u0000-\u001f/?#]/.test(id)
+      && !(slugLike && RESERVED_PAGE_SEGMENTS.has(id.toLowerCase()));
+    if (id === '.' || id === '..' || /^\.+$/.test(id) || !(digitOrSlug || displayName)) {
       throw invalid(`target page id is not allowed: ${id}`);
     }
     return { kind: 'page', target: `page:${id}`, pageId: id };

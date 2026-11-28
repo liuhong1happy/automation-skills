@@ -13,6 +13,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import {
   mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, utimes, writeFile,
@@ -119,8 +120,9 @@ function options(overrides = {}) {
 /* ------------------------------------------------------------------ */
 
 test('identity: id and version match the package', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
   assert.equal(id, 'facebook.post');
-  assert.equal(version, '0.1.0');
+  assert.equal(version, manifest.version);
 });
 
 test('parseTarget: personal / all_pages / all / page:<id>', () => {
@@ -128,6 +130,13 @@ test('parseTarget: personal / all_pages / all / page:<id>', () => {
   assert.deepEqual(parseTarget('all'), { kind: 'all', target: 'all', pageId: null });
   assert.deepEqual(parseTarget('all_pages'), { kind: 'all_pages', target: 'all_pages', pageId: null });
   assert.deepEqual(parseTarget('page:12345'), { kind: 'page', target: 'page:12345', pageId: '12345' });
+  // 新版 FB 只能用显示名切换身份，名字里可能有空格。
+  assert.deepEqual(parseTarget('page:Sinoautocars'), {
+    kind: 'page', target: 'page:Sinoautocars', pageId: 'Sinoautocars',
+  });
+  assert.deepEqual(parseTarget('page:China Used Car'), {
+    kind: 'page', target: 'page:China Used Car', pageId: 'China Used Car',
+  });
   assert.throws(() => parseTarget('group:1'), (error) => error.code === 'invalid_params');
   assert.throws(() => parseTarget('page:me'), (error) => error.code === 'invalid_params');
   assert.throws(() => parseTarget('page:.'), (error) => error.code === 'invalid_params');

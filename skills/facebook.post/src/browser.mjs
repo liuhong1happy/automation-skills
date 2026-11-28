@@ -712,10 +712,17 @@ async function confirmPosted(page, ctx, deadline, beforeUrls, beforePageUrl, tex
 async function currentPersonalName(page, ctx) {
   try {
     await page.goto('https://www.facebook.com/me', { waitUntil: 'domcontentloaded', timeout: 45000 });
-    await sleepAbortable(ctx, 4000);
+    await sleepAbortable(ctx, 5000);
     const name = await page.evaluate(() => {
-      const heading = document.querySelector('div[role="main"] h1, h1');
-      return (heading?.innerText || '').trim().split('\n')[0] || null;
+      // 发帖框占位文案是「<名字>，分享你的新鲜事吧！」，比 h1 可靠
+      // （h1 常被消息面板的「聊天」抢走）。
+      const labels = [...document.querySelectorAll('[contenteditable="true"], div[role="button"]')]
+        .map((el) => (el.getAttribute('aria-label') || el.innerText || '').replace(/\s+/g, ' ').trim());
+      for (const text of labels) {
+        const match = /^(.{1,40}?)，分享/.exec(text);
+        if (match) return match[1];
+      }
+      return null;
     });
     return name;
   } catch {
@@ -737,14 +744,40 @@ async function openProfileSwitcher(page, ctx) {
 
 /** 按名字切换身份；成功返回 true。 */
 async function switchProfileByName(page, ctx, name) {
-  const dialog = await openProfileSwitcher(page, ctx);
-  // 用 aria-label 精确命中（「Sinoautocars，目前选中」这类文案会被 hasText 误匹配）。
-  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  let item = dialog.locator(`div[role="button"][aria-label^="${name}"]`).first();
-  if (!(await item.count().catch(() => 0))) {
-    item = dialog.locator('div[role="button"]').filter({ hasText: new RegExp(escaped) }).first();
+  // 1) 账户菜单里通常直接有「切换到 <主页名>」入口，最快也最稳。
+  await page.locator('[aria-label="账户，你的主页"]').first().click({ timeout: 10000 }).catch(() => {});
+  await sleepAbortable(ctx, 2000);
+  const direct = page.locator(`div[role="button"][aria-label*="切换到${name}"]`).first();
+  if (await direct.count().catch(() => 0)) {
+    await direct.click({ timeout: 8000 }).catch(() => {});
+    await page.waitForLoadState('domcontentloaded', { timeout: 45000 }).catch(() => {});
+    await sleepAbortable(ctx, 6000);
+    const confirm = page.locator('div[role="dialog"] div[role="button"]:has-text("切换"), div[role="dialog"] button:has-text("切换")').first();
+    if (await confirm.count().catch(() => 0)) {
+      await confirm.click({ timeout: 8000 }).catch(() => {});
+      await sleepAbortable(ctx, 7000);
+    }
+    return true;
   }
-  if (!(await item.count().catch(() => 0))) return false;
+
+  // 2) 回退：查看所有主页 → 选择主页。
+  let item = null;
+  for (let attempt = 0; attempt < 2 && !item; attempt += 1) {
+    const dialog = await openProfileSwitcher(page, ctx);
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    for (let wait = 0; wait < 10; wait += 1) {
+      const byLabel = dialog.locator(`div[role="button"][aria-label*="${name}"]`).first();
+      if (await byLabel.count().catch(() => 0)) { item = byLabel; break; }
+      const byText = dialog.locator('div[role="button"]').filter({ hasText: new RegExp(escaped) }).first();
+      if (await byText.count().catch(() => 0)) { item = byText; break; }
+      await sleepAbortable(ctx, 700);
+    }
+    if (!item) {
+      await page.keyboard.press('Escape').catch(() => {});
+      await sleepAbortable(ctx, 1200);
+    }
+  }
+  if (!item) return false;
   await item.click({ timeout: 8000 }).catch(() => {});
   await page.waitForLoadState('domcontentloaded', { timeout: 45000 }).catch(() => {});
   await sleepAbortable(ctx, 6000);

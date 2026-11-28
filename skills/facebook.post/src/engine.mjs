@@ -330,6 +330,7 @@ export async function runPostWorkflow({ options, ctx, adapter, now = Date.now(),
         target,
         text: options.text,
         imagePaths: options.imagePaths ?? [],
+        artifactDir: options.artifactDir,
         dryRun: options.dryRun,
         deadline,
       });

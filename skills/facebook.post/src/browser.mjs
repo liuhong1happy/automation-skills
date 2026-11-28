@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
 // facebook.post 的浏览器适配层：枚举个人主页/自有公共主页，填写并提交图文帖。
 //
 // 选择器只依赖相对稳定的结构（role="dialog"、contenteditable、role="button"
@@ -540,17 +543,20 @@ async function waitForUploadsSettled(page, ctx, deadline) {
 async function publishButtonState(page, ctx) {
   return ctx.sdk.abortable(
     page.evaluate((labels) => {
+      // 主页的「创建帖子」是全屏页，发布按钮不在 dialog 里；先查弹窗再查整页。
       const dialog = document.querySelector('div[role="dialog"]');
-      const scope = dialog || document;
-      for (const element of scope.querySelectorAll('[role="button"], button')) {
-        const text = (element.innerText || element.textContent || '')
-          .replace(/\s+/g, ' ')
-          .trim();
-        const label = (element.getAttribute('aria-label') || '').trim();
-        if (!labels.includes(text) && !labels.includes(label)) continue;
-        const disabled = element.getAttribute('aria-disabled') === 'true'
-          || element.disabled === true;
-        return { found: true, enabled: !disabled };
+      const scopes = dialog ? [dialog, document] : [document];
+      for (const scope of scopes) {
+        for (const element of scope.querySelectorAll('[role="button"], button')) {
+          const text = (element.innerText || element.textContent || '')
+            .replace(/\s+/g, ' ')
+            .trim();
+          const label = (element.getAttribute('aria-label') || '').trim();
+          if (!labels.includes(text) && !labels.includes(label)) continue;
+          const disabled = element.getAttribute('aria-disabled') === 'true'
+            || element.disabled === true;
+          return { found: true, enabled: !disabled };
+        }
       }
       return { found: false, enabled: false };
     }, PUBLISH_LABELS),
@@ -578,18 +584,20 @@ async function clickPublish(page, ctx) {
     return await ctx.sdk.abortable(
       page.evaluate((labels) => {
         const dialog = document.querySelector('div[role="dialog"]');
-        const scope = dialog || document;
-        for (const element of scope.querySelectorAll('[role="button"], button')) {
-          const text = (element.innerText || element.textContent || '')
-            .replace(/\s+/g, ' ')
-            .trim();
-          const label = (element.getAttribute('aria-label') || '').trim();
-          if (!labels.includes(text) && !labels.includes(label)) continue;
-          const disabled = element.getAttribute('aria-disabled') === 'true'
-            || element.disabled === true;
-          if (disabled) return false;
-          element.click();
-          return true;
+        const scopes = dialog ? [dialog, document] : [document];
+        for (const scope of scopes) {
+          for (const element of scope.querySelectorAll('[role="button"], button')) {
+            const text = (element.innerText || element.textContent || '')
+              .replace(/\s+/g, ' ')
+              .trim();
+            const label = (element.getAttribute('aria-label') || '').trim();
+            if (!labels.includes(text) && !labels.includes(label)) continue;
+            const disabled = element.getAttribute('aria-disabled') === 'true'
+              || element.disabled === true;
+            if (disabled) return false;
+            element.click();
+            return true;
+          }
         }
         return false;
       }, PUBLISH_LABELS),
@@ -828,6 +836,7 @@ export async function publishTarget(page, ctx, {
   dryRun,
   deadline,
   accountRef,
+  artifactDir,
 }) {
   // 非数字的 page:<slug> 是「用名字切换身份」：FB 新版不再暴露 /pages 列表，
   // 只能从账户菜单切换。切换后在自己的主页首页用主页身份发帖，发完切回个人。
@@ -908,6 +917,18 @@ export async function publishTarget(page, ctx, {
     if (error?.code === 'need_human') throw error;
     if (error?.code === 'rate_limited') {
       return { status: 'rate_limited', errorCode: 'rate_limited', message: error.message };
+    }
+    // 失败现场留一张图，方便判断是身份、编辑器还是发布按钮的问题。
+    if (artifactDir) {
+      try {
+        fs.mkdirSync(artifactDir, { recursive: true });
+        await page.screenshot({
+          path: path.join(artifactDir, `failed-${Date.now()}.png`),
+          fullPage: false,
+        });
+      } catch {
+        // 截图失败不影响错误返回。
+      }
     }
     return {
       status: 'failed',

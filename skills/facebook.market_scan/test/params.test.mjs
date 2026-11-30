@@ -109,6 +109,16 @@ test('normalizeParams: source=search scans explicit pages only', () => {
   expectInputError(() => normalizeParams({ minComments: 10001 }));
 });
 
+test('normalizeParams: countries accepts the 52 export-target codes and caps at 100', () => {
+  const codes = Array.from({ length: 52 }, (_, i) =>
+    String.fromCharCode(65 + Math.floor(i / 26)) + String.fromCharCode(65 + (i % 26)));
+  assert.equal(normalizeParams({ countries: codes }).countries.length, 52);
+
+  const tooMany = Array.from({ length: 101 }, (_, i) =>
+    String.fromCharCode(65 + Math.floor(i / 26)) + String.fromCharCode(65 + (i % 26)));
+  expectInputError(() => normalizeParams({ countries: tooMany }));
+});
+
 test('normalizeParams: rejects invalid enum/bounds/rhythm', () => {
   expectInputError(() => normalizeParams({ source: 'followers' }));
   for (const xDays of [0, 91, -1, 2.5, 'month']) expectInputError(() => normalizeParams({ xDays }));

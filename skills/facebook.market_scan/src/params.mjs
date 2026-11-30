@@ -302,7 +302,8 @@ export function canonicalRegion(value) {
 }
 
 export function normalizeCountries(value) {
-  return parseStringList(value, 'countries', 50).map((item) => {
+  // 出口目标国家配置默认就有 52 个，上限必须高于它，否则服务端注入即失败。
+  return parseStringList(value, 'countries', 100).map((item) => {
     if (!/^[A-Za-z]{2}$/.test(item)) throw invalid(`countries must be ISO-2 codes (got ${item})`);
     return item.toUpperCase();
   });

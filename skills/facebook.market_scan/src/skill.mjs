@@ -51,7 +51,7 @@ import {
 import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.1.59';
+export const version = '0.1.60';
 
 /** 未指定群组地址时，source=group 遍历账号自己的群组信息流。 */
 const GROUP_FEED_URL = 'https://www.facebook.com/groups/feed/';
@@ -77,6 +77,16 @@ function toSkillError(error, sdk) {
 
 function isAbort(error, sdk) {
   return error instanceof sdk.AbortError || error?.name === 'AbortError';
+}
+
+/**
+ * Playwright 在浏览器/页面被关闭或进程崩溃后抛出的错误。
+ * 出现这类错误后后续所有 profile 都不可能成功，必须让整次 run 失败，
+ * 而不是把每个人记成 analyze_failed 后仍返回“成功”的空批次。
+ */
+export function isBrowserClosedError(error) {
+  const text = typeof error === 'string' ? error : String(error?.message ?? error ?? '');
+  return /has been closed|has disconnected|browser process (?:exited|closed)|connection closed/i.test(text);
 }
 
 /** 日志中只出现不可逆短哈希，绝不打印昵称或完整主页 URL。 */
@@ -1860,6 +1870,12 @@ export async function execute({ params, ctx }) {
       } catch (error) {
         if (isAbort(error, sdk)) throw error;
         if (error instanceof sdk.SkillError && error.code === 'need_human') throw error;
+        if (isBrowserClosedError(error)) {
+          throw new sdk.SkillError(
+            'browser_launch_failed',
+            `browser closed while reading ${kind} list: ${scrubMessage(error)}`,
+          );
+        }
         skipped.push({ stage: 'list', target: kind, reason: 'list_read_failed' });
         log(ctx, 'warn', `${kind} list failed: ${scrubMessage(error)}`);
         continue;
@@ -1946,6 +1962,12 @@ export async function execute({ params, ctx }) {
       } catch (error) {
         if (isAbort(error, sdk)) throw error;
         if (error instanceof sdk.SkillError && error.code === 'need_human') throw error;
+        if (isBrowserClosedError(error)) {
+          throw new sdk.SkillError(
+            'browser_launch_failed',
+            `browser closed during profile analysis: ${scrubMessage(error)}`,
+          );
+        }
         skipped.push({ stage: 'profile', target: person.profileUrl, reason: 'analyze_failed' });
         log(ctx, 'warn', `could not analyze ${label}: ${scrubMessage(error)}`);
         continue;

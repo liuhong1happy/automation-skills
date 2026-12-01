@@ -7,7 +7,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { execute, version } from '../src/skill.mjs';
+import { execute, isBrowserClosedError, version } from '../src/skill.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SKILL_DIR = path.resolve(HERE, '..');
@@ -640,4 +640,15 @@ test('static: the only click in the skill is the read-only comment expander', as
   for (const fn of ['expandMoreComments', 'expandSeeMore']) {
     assert.ok(source.includes(`function ${fn}()`), `${fn} must exist`);
   }
+});
+
+test('isBrowserClosedError only matches browser/context disconnects', () => {
+  assert.equal(
+    isBrowserClosedError(new Error('page.goto: Target page, context or browser has been closed')),
+    true,
+  );
+  assert.equal(isBrowserClosedError(new Error('Browser has disconnected!')), true);
+  assert.equal(isBrowserClosedError(new Error('browser process exited')), true);
+  assert.equal(isBrowserClosedError(new Error('page load timeout')), false);
+  assert.equal(isBrowserClosedError(undefined), false);
 });

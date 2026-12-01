@@ -179,7 +179,7 @@ function trustedLedger(entries = fixture.ledger) {
 
 test('identity and manifest contract', () => {
   assert.equal(manifest.id, 'facebook.friend_review');
-  assert.equal(manifest.version, '0.1.2');
+  assert.equal(manifest.version, '0.1.3');
   assert.equal(manifest.sideEffects, true);
   assert.equal(manifest.accountRef, 'facebook-main');
   const dryRun = manifest.params.find((param) => param.name === 'dryRun');

@@ -1,4 +1,4 @@
-// skill: facebook.friend_review@0.1.2
+// skill: facebook.friend_review@0.1.3
 //
 // 处理 Facebook 好友请求，并在严格范围内清理机器人加上的好友。
 //
@@ -51,7 +51,7 @@ import {
 } from './state.mjs';
 
 export const id = 'facebook.friend_review';
-export const version = '0.1.2';
+export const version = '0.1.3';
 
 const NAV_TIMEOUT_MAX = 45000;
 const ACTION_SETTLE_MS = 800;
@@ -129,6 +129,9 @@ function readReviewPageState() {
       'input[name="email"][type="text"], input[name="pass"]',
     )),
     hasFeed: Boolean(document.querySelector('div[role="feed"], div[role="main"]')),
+    hasRequestCards: Boolean(document.querySelector(
+      'div[role="main"] [role="article"], div[role="main"] a[href*="/profile.php"]',
+    )),
     unavailable: /this content isn't available|content not available|该内容暂时无法显示|内容暂时无法显示|you don't have permission|无权查看/i
       .test(clean(document.body?.innerText || '').slice(0, 4000)),
     noRequests: /no new requests|no friend requests|you don't have any friend requests|没有(?:新的?)?(?:好友)?请求|暂无好友请求/i
@@ -548,7 +551,20 @@ function assertOnTargetProfile(page, item, sdk) {
 
 async function assertSession(page, ctx, accountRef) {
   assertNotLoginPath(page, accountRef, ctx.sdk);
-  const state = await readPageState(page, ctx);
+  let state = await readPageState(page, ctx);
+  // Facebook is an SPA: domcontentloaded fires before the request list or
+  // its empty-state text renders. Without this settle loop an empty page is
+  // misread as "list did not render" (page_load_timeout) on slower loads.
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    if (
+      state.checkpoint || state.loginForm || state.unavailable
+      || state.noRequests || state.hasRequestCards
+    ) {
+      break;
+    }
+    await sleepAbortable(ctx, 500);
+    state = await readPageState(page, ctx);
+  }
   if (state.checkpoint || (state.loginForm && !state.hasFeed)) {
     throw new ctx.sdk.SkillError(
       'need_human',

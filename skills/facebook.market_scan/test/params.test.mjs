@@ -109,6 +109,22 @@ test('normalizeParams: source=search scans explicit pages only', () => {
   expectInputError(() => normalizeParams({ minComments: 10001 }));
 });
 
+test('normalizeParams: exporter countries and includeExporters are independent of target countries', () => {
+  const params = normalizeParams({
+    countries: ['NG'],
+    exporterCountries: ['cn'],
+    includeExporters: false,
+  });
+  assert.deepEqual(params.countries, ['NG']);
+  assert.deepEqual(params.exporterCountries, ['CN']);
+  assert.equal(params.includeExporters, false);
+
+  const defaults = normalizeParams({});
+  assert.deepEqual(defaults.exporterCountries, ['CN']);
+  assert.equal(defaults.includeExporters, true);
+  expectInputError(() => normalizeParams({ exporterCountries: ['CHN'] }));
+});
+
 test('normalizeParams: countries accepts the 52 export-target codes and caps at 100', () => {
   const codes = Array.from({ length: 52 }, (_, i) =>
     String.fromCharCode(65 + Math.floor(i / 26)) + String.fromCharCode(65 + (i % 26)));

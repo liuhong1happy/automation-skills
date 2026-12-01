@@ -51,7 +51,7 @@ import {
 import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.1.60';
+export const version = '0.1.61';
 
 /** 未指定群组地址时，source=group 遍历账号自己的群组信息流。 */
 const GROUP_FEED_URL = 'https://www.facebook.com/groups/feed/';
@@ -87,6 +87,19 @@ function isAbort(error, sdk) {
 export function isBrowserClosedError(error) {
   const text = typeof error === 'string' ? error : String(error?.message ?? error ?? '');
   return /has been closed|has disconnected|browser process (?:exited|closed)|connection closed/i.test(text);
+}
+
+/**
+ * exporter（中国出口商/供货方）是否保留：受 includeExporters 开关与
+ * exporterCountries 来源国家名单约束；国家未知时不过度过滤。
+ */
+export function exporterAllowed(options, country) {
+  if (!options?.includeExporters) return false;
+  const list = Array.isArray(options?.exporterCountries) ? options.exporterCountries : [];
+  if (list.length === 0) return true;
+  const code = String(country?.countryCode || '').trim().toUpperCase();
+  if (!code) return true;
+  return list.includes(code);
 }
 
 /** 日志中只出现不可逆短哈希，绝不打印昵称或完整主页 URL。 */
@@ -1563,6 +1576,12 @@ async function analyzeProfile(page, ctx, deadline, person, options) {
     customerType = 'exporter';
     segment = 'b2b';
   }
+  if (customerType === 'exporter' && !exporterAllowed(options, country)) {
+    skipped.push({ stage: 'profile', target: profileUrl, reason: 'exporter_filtered' });
+    return {
+      customer: null, skipped, ignored, irrelevantPosts, commenters: [], salePosts, chinaExporter,
+    };
+  }
   if (customerType !== 'exporter' && !matchesCountryFilters(country, options.filters)) {
     skipped.push({ stage: 'profile', target: profileUrl, reason: 'country_unmatched' });
     return {
@@ -2297,6 +2316,10 @@ export async function execute({ params, ctx }) {
                 segment: 'b2b',
                 language: classified.language ?? null,
               };
+            }
+            if (classified.customerType === 'exporter' && !exporterAllowed(options, country)) {
+              skipped.push({ stage: target.kind, target: raw.url, reason: 'exporter_filtered' });
+              continue;
             }
             const authorMatches = classified.customerType === 'exporter'
               || matchesCountryFilters(country, filters);

@@ -7,7 +7,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { execute, isBrowserClosedError, version } from '../src/skill.mjs';
+import { execute, exporterAllowed, isBrowserClosedError, version } from '../src/skill.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SKILL_DIR = path.resolve(HERE, '..');
@@ -651,4 +651,12 @@ test('isBrowserClosedError only matches browser/context disconnects', () => {
   assert.equal(isBrowserClosedError(new Error('browser process exited')), true);
   assert.equal(isBrowserClosedError(new Error('page load timeout')), false);
   assert.equal(isBrowserClosedError(undefined), false);
+});
+
+test('exporterAllowed honours includeExporters and exporterCountries', () => {
+  assert.equal(exporterAllowed({ includeExporters: true, exporterCountries: ['CN'] }, { countryCode: 'CN' }), true);
+  assert.equal(exporterAllowed({ includeExporters: false, exporterCountries: ['CN'] }, { countryCode: 'CN' }), false);
+  assert.equal(exporterAllowed({ includeExporters: true, exporterCountries: ['CN'] }, { countryCode: 'NG' }), false);
+  assert.equal(exporterAllowed({ includeExporters: true, exporterCountries: [] }, { countryCode: 'NG' }), true);
+  assert.equal(exporterAllowed({ includeExporters: true, exporterCountries: ['CN'] }, { countryCode: null }), true);
 });

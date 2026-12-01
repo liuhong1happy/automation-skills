@@ -309,6 +309,15 @@ export function normalizeCountries(value) {
   });
 }
 
+/** 出口商来源国家：与目标国家 countries 分开配置；缺省 CN（中国出口商）。 */
+export function normalizeExporterCountries(value) {
+  if (value === undefined || value === null || value === '') return ['CN'];
+  return parseStringList(value, 'exporterCountries', 100).map((item) => {
+    if (!/^[A-Za-z]{2}$/.test(item)) throw invalid(`exporterCountries must be ISO-2 codes (got ${item})`);
+    return item.toUpperCase();
+  });
+}
+
 export function normalizeRegions(value) {
   return parseStringList(value, 'regions', 20).map(canonicalRegion).filter(Boolean);
 }
@@ -774,6 +783,7 @@ export function normalizeParams(raw) {
 
   const regions = normalizeRegions(input.regions);
   const countries = normalizeCountries(input.countries);
+  const exporterCountries = normalizeExporterCountries(input.exporterCountries);
 
   const xDays = asBoundedInteger(input.xDays, X_DAYS_DEFAULT, X_DAYS_MIN, X_DAYS_MAX, 'xDays');
   const maxPeople = asBoundedInteger(input.maxPeople, MAX_PEOPLE_DEFAULT, MAX_PEOPLE_MIN, MAX_PEOPLE_MAX, 'maxPeople');
@@ -851,6 +861,9 @@ export function normalizeParams(raw) {
     source,
     regions,
     countries,
+    exporterCountries,
+    // 社群调研是否保留出口商（供货方）客户；false 时 exporter 类型直接跳过。
+    includeExporters: asBoolean(input.includeExporters, true, 'includeExporters'),
     xDays,
     maxPeople,
     maxDealers,

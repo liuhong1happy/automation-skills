@@ -5,6 +5,7 @@ import {
   InputError,
   MAX_CANDIDATES_LIMIT,
   MAX_SEARCHES,
+  TARGET_TYPES,
   buildQueries,
   buildResult,
   findTerm,
@@ -15,6 +16,7 @@ import {
   normalizeParams,
   parseGroupUrl,
   parseIdentityUrl,
+  parseMemberCount,
   parseSearchUrl,
 } from '../src/params.mjs';
 
@@ -782,4 +784,207 @@ test('findTerm and inferCandidateType use whole-word Latin matching', () => {
   assert.equal(inferCandidateType('Car Dealers', { target: 'groups' }), 'group');
   assert.equal(inferCandidateType('Random Shop'), 'unknown');
   assert.deepEqual(matchPackedKeywords('Car Importer Ltd'), ['car importer']);
+});
+
+/* ------------------------------------------------------------------ */
+/* keywords-only / targets（§2.10.3）                                   */
+/* ------------------------------------------------------------------ */
+
+test('normalizeParams: keywords alone drive the search', () => {
+  const normalized = normalizeParams({ keywords: ['Used Car Nigeria'] });
+  assert.deepEqual(normalized.countries, []);
+  assert.deepEqual(normalized.groups, []);
+  assert.deepEqual(normalized.keywords, ['Used Car Nigeria']);
+  assert.deepEqual(normalized.targets, [...TARGET_TYPES]);
+
+  expectInputError(() => normalizeParams({}), 'invalid_params');
+  expectInputError(() => normalizeParams({ cities: ['Lagos'] }), 'invalid_params');
+});
+
+test('normalizeParams: targets subset is validated and deduped', () => {
+  assert.deepEqual(
+    normalizeParams({ keywords: ['cars'], targets: ['GROUPS'] }).targets,
+    ['groups'],
+  );
+  assert.deepEqual(
+    normalizeParams({ keywords: ['cars'], targets: ['pages', 'people', 'pages'] }).targets,
+    ['pages', 'people'],
+  );
+  expectInputError(() => normalizeParams({ keywords: ['cars'], targets: [] }), 'invalid_params');
+  expectInputError(() => normalizeParams({ keywords: ['cars'], targets: ['videos'] }), 'invalid_params');
+  expectInputError(() => normalizeParams({ keywords: ['cars'], targets: 'groups' }), 'invalid_params');
+  expectInputError(
+    () => normalizeParams({
+      keywords: ['cars'],
+      targets: ['pages'],
+      groups: ['https://www.facebook.com/groups/42'],
+    }),
+    'invalid_params',
+  );
+});
+
+test('buildQueries: keywords-only with targets=["groups"] plans group searches only', () => {
+  const queries = buildQueries({ keywords: ['Used Car Nigeria'], targets: ['groups'] });
+  assert.equal(queries.length, 1);
+  assert.equal(queries[0].target, 'groups');
+  assert.equal(queries[0].term, 'Used Car Nigeria');
+  assert.equal(queries[0].query, 'Used Car Nigeria');
+  assert.equal(queries[0].countryCode, null);
+  assert.equal(queries[0].city, null);
+  assert.equal(queries[0].url, 'https://www.facebook.com/search/groups/?q=Used%20Car%20Nigeria');
+});
+
+test('buildQueries: every explicit keyword drives a group search (not only keywords[0])', () => {
+  const queries = buildQueries({
+    keywords: ['Used Car Nigeria', 'cars for sale Lagos', 'auto dealers Abuja'],
+    targets: ['groups'],
+  });
+  assert.deepEqual(
+    queries.map((query) => query.query),
+    ['Used Car Nigeria', 'cars for sale Lagos', 'auto dealers Abuja'],
+  );
+  assert.equal(queries.every((query) => query.target === 'groups'), true);
+});
+
+test('buildQueries: keywords are used verbatim (no translation or expansion)', () => {
+  const queries = buildQueries({
+    keywords: ['二手车 拉各斯', 'car dealers Lagos'],
+    targets: ['pages'],
+  });
+  // 前两条主查询原样使用显式关键词；后续补充词来自英文语言包，不是关键词翻译。
+  assert.deepEqual(
+    queries.slice(0, 2).map((query) => query.term),
+    ['二手车 拉各斯', 'car dealers Lagos'],
+  );
+  assert.equal(queries[0].target, 'pages');
+  assert.equal(queries[1].target, 'pages');
+  assert.equal(queries.every((query) => query.target === 'pages'), true);
+});
+
+test('buildQueries: targets limits pages/people/groups independently', () => {
+  const pagesOnly = buildQueries({ countries: ['NG'], cities: ['Lagos'], targets: ['pages'] });
+  assert.ok(pagesOnly.length > 0);
+  assert.equal(pagesOnly.every((query) => query.target === 'pages'), true);
+
+  const groupsOnly = buildQueries({ countries: ['NG'], cities: ['Lagos'], targets: ['groups'] });
+  assert.ok(groupsOnly.length > 0);
+  assert.equal(groupsOnly.every((query) => query.target === 'groups'), true);
+  assert.equal(groupsOnly[0].query, 'car dealers Lagos');
+
+  const peopleOnly = buildQueries({ keywords: ['Toyota'], targets: ['people'] });
+  assert.ok(peopleOnly.length > 0);
+  assert.equal(peopleOnly.every((query) => query.target === 'people'), true);
+  assert.equal(peopleOnly[0].term, 'Toyota');
+});
+
+test('buildQueries: explicit groups still rotate keywords and skip generic group search', () => {
+  const queries = buildQueries({
+    groups: [
+      'https://www.facebook.com/groups/111',
+      'https://www.facebook.com/groups/222',
+    ],
+    keywords: ['Toyota', 'Honda'],
+    targets: ['groups'],
+  });
+  assert.deepEqual(queries.map((query) => `${query.groupId}:${query.term}`), [
+    '111:Toyota',
+    '222:Honda',
+  ]);
+});
+
+/* ------------------------------------------------------------------ */
+/* 群成员数（§2.10.3 群组候选额外输出）                                 */
+/* ------------------------------------------------------------------ */
+
+test('parseMemberCount: parses localized member counts without guessing', () => {
+  assert.equal(parseMemberCount('1.2K members'), 1200);
+  assert.equal(parseMemberCount('12,345 Members'), 12345);
+  assert.equal(parseMemberCount('1 234 membres'), 1234);
+  assert.equal(parseMemberCount('1,234 membres'), 1234);
+  assert.equal(parseMemberCount('3 mil miembros'), 3000);
+  assert.equal(parseMemberCount('2M members'), 2000000);
+  assert.equal(parseMemberCount('1.5万成员'), 15000);
+  assert.equal(parseMemberCount('1,2 тыс. участников'), 1200);
+  assert.equal(parseMemberCount('No members here'), null);
+  assert.equal(parseMemberCount('Toyota Camry'), null);
+  assert.equal(parseMemberCount(''), null);
+  assert.equal(parseMemberCount(null), null);
+  assert.equal(parseMemberCount(undefined), null);
+});
+
+test('normalizeCandidate: group candidates carry memberCount, others stay null', () => {
+  const group = normalizeCandidate(
+    {
+      groupUrl: 'https://www.facebook.com/groups/123456',
+      name: 'Used Cars Nigeria',
+      text: '1.2K members · Public group',
+    },
+    { target: 'groups', countryCode: 'NG' },
+  );
+  assert.equal(group.candidateType, 'group');
+  assert.equal(group.memberCount, 1200);
+  assert.deepEqual(group.matchedKeywords.includes('used cars'), true);
+  assert.equal(group.countryCode, 'NG');
+
+  const explicit = normalizeCandidate(
+    { groupUrl: 'https://www.facebook.com/groups/42', name: 'Auto Traders', memberCount: 321 },
+    { target: 'groups' },
+  );
+  assert.equal(explicit.memberCount, 321);
+
+  const dealer = normalizeCandidate(
+    { profileUrl: 'https://www.facebook.com/profile.php?id=100001', name: 'Dealer 2K members' },
+    { target: 'people' },
+  );
+  assert.equal(dealer.memberCount, null);
+
+  const unknownGroup = normalizeCandidate(
+    { groupUrl: 'https://www.facebook.com/groups/9', name: 'Cars' },
+    { target: 'groups' },
+  );
+  assert.equal(unknownGroup.memberCount, null);
+});
+
+test('buildResult: merged group candidates keep the larger memberCount', () => {
+  const result = buildResult({
+    candidates: [
+      makeCandidate({
+        uid: 'g1',
+        candidateType: 'group',
+        profileUrl: null,
+        pageUrl: 'https://www.facebook.com/groups/77',
+        memberCount: 100,
+        confidence: 0.6,
+      }),
+      makeCandidate({
+        uid: 'g1',
+        candidateType: 'group',
+        profileUrl: null,
+        pageUrl: 'https://www.facebook.com/groups/77',
+        memberCount: 500,
+        confidence: 0.8,
+      }),
+    ],
+  });
+  assert.equal(result.candidateCount, 1);
+  assert.equal(result.candidates[0].memberCount, 500);
+});
+
+test('buildQueries: explicit keywords are not suffixed with country/city', () => {
+  const keywordDriven = buildQueries({
+    countries: ['NG'],
+    cities: ['Lagos'],
+    keywords: ['Used Car Nigeria'],
+    targets: ['groups'],
+  });
+  assert.equal(keywordDriven[0].term, 'Used Car Nigeria');
+  assert.equal(keywordDriven[0].query, 'Used Car Nigeria');
+  assert.equal(
+    keywordDriven[0].url,
+    'https://www.facebook.com/search/groups/?q=Used%20Car%20Nigeria',
+  );
+
+  const packDriven = buildQueries({ countries: ['NG'], cities: ['Lagos'], targets: ['groups'] });
+  assert.equal(packDriven[0].term, 'car dealers');
+  assert.equal(packDriven[0].query, 'car dealers Lagos');
 });

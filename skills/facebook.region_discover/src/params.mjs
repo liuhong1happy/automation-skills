@@ -43,6 +43,11 @@ export const MAX_QUERY_TEXT = 200;
 /** 单次计划的搜索页上限，防止参数组合把时间预算撑爆。 */
 export const MAX_SEARCHES = 60;
 
+/** 搜索目标：groups / pages / people，默认三类全开。 */
+export const TARGET_TYPES = Object.freeze(['groups', 'pages', 'people']);
+export const TARGET_TYPES_DEFAULT = TARGET_TYPES;
+export const MEMBER_COUNT_MAX = 1000000000;
+
 export const CANDIDATE_TYPES = Object.freeze(['dealer', 'importer', 'group', 'unknown']);
 export const CANDIDATE_SOURCES = Object.freeze(['query', 'group']);
 export const KEYWORDS_PER_CANDIDATE = 10;
@@ -371,6 +376,26 @@ function asOptionalAbsoluteDir(value, name) {
   return value;
 }
 
+/**
+ * targets：搜索目标子集，默认 ["groups","pages","people"]。
+ * 只接受这三类，去重后保持用户给定顺序（便于查询计划稳定）。
+ */
+function asTargets(value, name = 'targets') {
+  if (value === undefined || value === null) return [...TARGET_TYPES_DEFAULT];
+  if (!Array.isArray(value)) throw invalid(`${name} must be an array of ${TARGET_TYPES.join(' / ')}`);
+  const out = [];
+  for (const raw of value) {
+    if (typeof raw !== 'string') throw invalid(`${name} must contain only strings`);
+    const item = raw.trim().toLowerCase();
+    if (!TARGET_TYPES.includes(item)) {
+      throw invalid(`${name} entries must be one of ${TARGET_TYPES.join(' / ')}`);
+    }
+    if (!out.includes(item)) out.push(item);
+  }
+  if (out.length === 0) throw invalid(`${name} must contain at least one of ${TARGET_TYPES.join(' / ')}`);
+  return out;
+}
+
 const FACEBOOK_HOSTS = new Set(['facebook.com', 'www.facebook.com', 'm.facebook.com']);
 const GROUP_PATH = /^\/groups\/([^/]+)\/?$/;
 const SLUG_PATTERN = /^[A-Za-z0-9._-]{1,120}$/;
@@ -429,6 +454,7 @@ export function parseGroupUrl(raw) {
  *   cities          城市名，默认 []
  *   keywords        自定义查询词，默认 []
  *   groups          指定群组 URL，默认 []；数量不得超过 maxGroups
+ *   targets         搜索目标子集（groups/pages/people），默认三类
  *   maxCandidates   默认 100，1..300
  *   maxGroups       默认 20，1..50
  *   headless        默认 false
@@ -437,7 +463,8 @@ export function parseGroupUrl(raw) {
  *   maxDelayMs      默认 8000，minDelayMs..60000
  *   pagePauseMs     默认 2000，500..15000
  *   accountRef      默认 facebook-main
- * countries 与 groups 至少给一个，否则没有可执行的搜索入口。
+ * countries / groups / keywords 至少给一个，否则没有可执行的搜索入口。
+ * keywords 可以单独驱动（关键词原样使用，不翻译、不扩展）。
  */
 export function normalizeParams(raw) {
   const input = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
@@ -453,6 +480,7 @@ export function normalizeParams(raw) {
 
   const cities = asStringArray(input.cities, { name: 'cities', maxItems: MAX_CITIES });
   const keywords = asStringArray(input.keywords, { name: 'keywords', maxItems: MAX_KEYWORDS });
+  const targets = asTargets(input.targets);
 
   const maxCandidates = asBoundedInteger(
     input.maxCandidates, MAX_CANDIDATES_DEFAULT, 1, MAX_CANDIDATES_LIMIT, 'maxCandidates',
@@ -477,8 +505,12 @@ export function normalizeParams(raw) {
     groups.push(parsed.groupUrl);
   }
 
-  if (countries.length === 0 && groups.length === 0) {
-    throw invalid('at least one of countries / groups is required');
+  if (groups.length > 0 && !targets.includes('groups')) {
+    throw invalid('targets must include "groups" when explicit groups are provided');
+  }
+
+  if (countries.length === 0 && groups.length === 0 && keywords.length === 0) {
+    throw invalid('at least one of countries / groups / keywords is required');
   }
 
   const minDelayMs = asBoundedInteger(
@@ -515,6 +547,7 @@ export function normalizeParams(raw) {
     cities,
     keywords,
     groups,
+    targets,
     maxCandidates,
     maxGroups,
     headless: asBoolean(input.headless, false, 'headless'),
@@ -564,14 +597,18 @@ function queryText(term, location) {
   return text.length <= MAX_QUERY_TEXT ? text : text.slice(0, MAX_QUERY_TEXT).trim();
 }
 
-function makeQuery({ target, term, location, countryCode, city, language, groupId = null }) {
-  const text = queryText(term, location);
+function makeQuery({
+  target, term, location, countryCode, city, language, groupId = null, verbatim = false,
+}) {
+  // 显式 keywords 原样使用，不追加城市/国名；语言包词条才拼地理限定词。
+  const text = verbatim ? cleanInline(term) : queryText(term, location);
   if (!text) return null;
+  const query = text.length <= MAX_QUERY_TEXT ? text : text.slice(0, MAX_QUERY_TEXT).trim();
   return {
     target,
     term,
-    query: text,
-    url: searchUrlFor(target, text, groupId),
+    query,
+    url: searchUrlFor(target, query, groupId),
     countryCode: countryCode ?? null,
     city: city ?? null,
     language,
@@ -585,7 +622,8 @@ function makeQuery({ target, term, location, countryCode, city, language, groupI
  *   2. 每个国家 × 城市（缺城市用英文国名）× 语言包：
  *      pages 用 keyword[0] 或语言包 dealer[0]，people 用 keyword[1] 或 dealer[1]，
  *      未指定群组时 groups 搜索用 group[0]。
- *   3. 剩余 keywords 与语言包词条作为补充查询，直到 MAX_SEARCHES。
+ *   3. 剩余 keywords 与语言包词条作为补充查询（groups 补充剩余显式 keywords），
+ *      直到 MAX_SEARCHES。
  * 同一 target + 查询文本只保留第一次出现（先出现的国家/城市作为归属）。
  */
 export function buildQueries({
@@ -594,9 +632,13 @@ export function buildQueries({
   keywords = [],
   groups = [],
   maxGroups = MAX_GROUPS_DEFAULT,
+  targets = TARGET_TYPES_DEFAULT,
 } = {}) {
   const list = [];
   const seen = new Set();
+  const allowed = new Set(
+    Array.isArray(targets) && targets.length ? targets : TARGET_TYPES_DEFAULT,
+  );
 
   const add = (query) => {
     if (!query || list.length >= MAX_SEARCHES) return false;
@@ -613,7 +655,7 @@ export function buildQueries({
   const safeGroups = Array.isArray(groups) ? groups.slice(0, maxGroups) : [];
 
   /* 1) 指定群组：群内搜索最先执行，保证用户显式目标不会被总上限挤掉。 */
-  for (let index = 0; index < safeGroups.length; index += 1) {
+  for (let index = 0; allowed.has('groups') && index < safeGroups.length; index += 1) {
     const parsed = parseGroupUrl(safeGroups[index]);
     const countryCode = safeCountries.length === 1 ? safeCountries[0] : null;
     const languages = countryCode ? languagesForCountry(countryCode) : ['en'];
@@ -629,6 +671,7 @@ export function buildQueries({
       city: location,
       language: languages[index % languages.length],
       groupId: parsed.groupId,
+      verbatim: safeKeywords.length > 0,
     }));
   }
 
@@ -653,7 +696,7 @@ export function buildQueries({
       }
     }
   }
-  if (buckets.length === 0 && safeGroups.length === 0) {
+  if (buckets.length === 0 && !(safeGroups.length > 0 && allowed.has('groups'))) {
     buckets.push({
       countryCode: null,
       location: safeCities[0] ?? null,
@@ -666,64 +709,105 @@ export function buildQueries({
     const pack = LANGUAGE_PACKS[bucket.language] ?? LANGUAGE_PACKS.en;
     const pagesTerm = safeKeywords[0] ?? pack.dealer[0];
     const peopleTerm = safeKeywords[1] ?? safeKeywords[0] ?? pack.dealer[1] ?? pack.dealer[0];
-    add(makeQuery({
-      target: 'pages',
-      term: pagesTerm,
-      location: bucket.location,
-      countryCode: bucket.countryCode,
-      city: bucket.city,
-      language: bucket.language,
-    }));
-    add(makeQuery({
-      target: 'people',
-      term: peopleTerm,
-      location: bucket.location,
-      countryCode: bucket.countryCode,
-      city: bucket.city,
-      language: bucket.language,
-    }));
-    if (safeGroups.length === 0) {
+    const groupTerm = safeKeywords[0] ?? pack.group[0];
+    if (allowed.has('pages')) {
       add(makeQuery({
-        target: 'groups',
-        term: safeKeywords[0] ?? pack.group[0],
+        target: 'pages',
+        term: pagesTerm,
         location: bucket.location,
         countryCode: bucket.countryCode,
         city: bucket.city,
         language: bucket.language,
+        verbatim: safeKeywords[0] !== undefined,
+      }));
+    }
+    if (allowed.has('people')) {
+      add(makeQuery({
+        target: 'people',
+        term: peopleTerm,
+        location: bucket.location,
+        countryCode: bucket.countryCode,
+        city: bucket.city,
+        language: bucket.language,
+        verbatim: safeKeywords[1] !== undefined || safeKeywords[0] !== undefined,
+      }));
+    }
+    if (allowed.has('groups') && safeGroups.length === 0) {
+      add(makeQuery({
+        target: 'groups',
+        term: groupTerm,
+        location: bucket.location,
+        countryCode: bucket.countryCode,
+        city: bucket.city,
+        language: bucket.language,
+        verbatim: safeKeywords[0] !== undefined,
       }));
     }
   }
 
-  /* 3) 补充查询：剩余 keywords 与语言包 dealer 词条。 */
+  /* 3) 补充查询：剩余 keywords 原样使用，语言包词条才拼地理限定词。 */
   for (const bucket of buckets) {
     const pack = LANGUAGE_PACKS[bucket.language] ?? LANGUAGE_PACKS.en;
-    const pagesExtras = [
-      ...safeKeywords.slice(1),
-      ...pack.dealer.slice(1),
-    ];
-    for (const term of pagesExtras) {
-      add(makeQuery({
-        target: 'pages',
-        term,
-        location: bucket.location,
-        countryCode: bucket.countryCode,
-        city: bucket.city,
-        language: bucket.language,
-      }));
+    if (allowed.has('pages')) {
+      for (const term of safeKeywords.slice(1)) {
+        add(makeQuery({
+          target: 'pages',
+          term,
+          location: bucket.location,
+          countryCode: bucket.countryCode,
+          city: bucket.city,
+          language: bucket.language,
+          verbatim: true,
+        }));
+      }
+      for (const term of pack.dealer.slice(1)) {
+        add(makeQuery({
+          target: 'pages',
+          term,
+          location: bucket.location,
+          countryCode: bucket.countryCode,
+          city: bucket.city,
+          language: bucket.language,
+        }));
+      }
     }
-    const peopleExtras = [
-      ...safeKeywords.slice(2),
-      ...pack.dealer.slice(2),
-    ];
-    for (const term of peopleExtras) {
-      add(makeQuery({
-        target: 'people',
-        term,
-        location: bucket.location,
-        countryCode: bucket.countryCode,
-        city: bucket.city,
-        language: bucket.language,
-      }));
+    if (allowed.has('people')) {
+      for (const term of safeKeywords.slice(2)) {
+        add(makeQuery({
+          target: 'people',
+          term,
+          location: bucket.location,
+          countryCode: bucket.countryCode,
+          city: bucket.city,
+          language: bucket.language,
+          verbatim: true,
+        }));
+      }
+      for (const term of pack.dealer.slice(2)) {
+        add(makeQuery({
+          target: 'people',
+          term,
+          location: bucket.location,
+          countryCode: bucket.countryCode,
+          city: bucket.city,
+          language: bucket.language,
+        }));
+      }
+    }
+    // 群组主查询只用了 keywords[0]；其余显式 keywords 逐条补成 group 搜索，
+    // 否则 keywords 驱动群发现（§2.10.3 示例）只会搜第一个关键词。
+    if (allowed.has('groups') && safeGroups.length === 0) {
+      for (const term of safeKeywords.slice(1)) {
+        add(makeQuery({
+          target: 'groups',
+          term,
+          location: bucket.location,
+          countryCode: bucket.countryCode,
+          city: bucket.city,
+          language: bucket.language,
+          verbatim: true,
+        }));
+      }
     }
   }
 
@@ -932,6 +1016,53 @@ export function matchPackedKeywords(text) {
   return out;
 }
 
+/**
+ * 从卡片文本里解析群成员数（仅在明确出现 members 类词时取值，不猜）。
+ * 支持：12,345 members / 1.2K members / 3 mil miembros / 1.5万成员 /
+ * 1 234 membres / 1,2 тыс. участников。
+ * 抽不到返回 null。
+ */
+export function parseMemberCount(text) {
+  if (typeof text !== 'string' || text.trim() === '') return null;
+  const pattern = /(\d[\d\s.,]*?)\s*(k|m|b|mil|thousand|тыс\.?|千|万)?\s*(?:members?|membres?|miembros?|mitglieder|участник\w*|成员)/i;
+  const match = pattern.exec(text);
+  if (!match) return null;
+
+  let raw = match[1].replace(/\s+/g, '');
+  if (!raw) return null;
+  // 数位分隔符：1,234 / 1.234 / 1 234 / 12,5。两种分隔符同时出现时，
+  // 最后出现的是小数分隔符，另一种是千分位；只有一种且后面正好 3 位按千分位处理。
+  const comma = raw.lastIndexOf(',');
+  const dot = raw.lastIndexOf('.');
+  if (comma >= 0 && dot >= 0) {
+    const decimal = comma > dot ? ',' : '.';
+    const thousands = decimal === ',' ? '.' : ',';
+    raw = raw.split(thousands).join('').replace(decimal, '.');
+  } else if (comma >= 0 || dot >= 0) {
+    const sep = comma >= 0 ? ',' : '.';
+    const parts = raw.split(sep);
+    if (parts.length === 2 && parts[1].length === 3 && parts[0].length <= 3) {
+      raw = parts.join('');
+    } else {
+      raw = parts.join('.');
+    }
+  }
+
+  const base = Number(raw);
+  if (!Number.isFinite(base) || base < 0) return null;
+  const unit = (match[2] || '').toLowerCase();
+  let multiplier = 1;
+  if (unit === 'k' || unit === 'thousand' || unit === 'тыс' || unit === 'тыс.' || unit === '千') multiplier = 1e3;
+  else if (unit === 'm') multiplier = 1e6;
+  else if (unit === 'b') multiplier = 1e9;
+  else if (unit === 'mil') multiplier = 1e3;
+  else if (unit === '万') multiplier = 1e4;
+
+  const count = Math.round(base * multiplier);
+  if (!Number.isFinite(count) || count < 0) return null;
+  return Math.min(MEMBER_COUNT_MAX, count);
+}
+
 /** 用全部语言包的 dealer / importer 词条判定候选类型。 */
 export function inferCandidateType(text, { urlKind = null, target = 'pages' } = {}) {
   if (urlKind === 'group') return 'group';
@@ -957,6 +1088,14 @@ export function inferCandidateType(text, { urlKind = null, target = 'pages' } = 
 function asCountryCode(value) {
   const text = typeof value === 'string' ? value.trim().toUpperCase() : '';
   return /^[A-Z]{2}$/.test(text) ? text : null;
+}
+
+/** 明确给出的 memberCount（整数）优先；非数字/负数返回 null。 */
+function normalizeMemberCount(value) {
+  if (value === undefined || value === null || value === '') return null;
+  const number = typeof value === 'number' ? value : Number(String(value).trim());
+  if (!Number.isFinite(number) || !Number.isInteger(number) || number < 0) return null;
+  return Math.min(MEMBER_COUNT_MAX, number);
 }
 
 function validCandidateType(value) {
@@ -1033,6 +1172,9 @@ export function normalizeCandidate(raw, context = {}) {
 
   const countryCode = asCountryCode(ctx.countryCode ?? input.countryCode);
   const city = stringOrNull(ctx.city ?? input.city);
+  const memberCount = candidateType === 'group'
+    ? normalizeMemberCount(input.memberCount) ?? parseMemberCount(combinedText)
+    : null;
   const source = CANDIDATE_SOURCES.includes(ctx.source)
     ? ctx.source
     : (input.source === 'group' ? 'group' : 'query');
@@ -1063,6 +1205,7 @@ export function normalizeCandidate(raw, context = {}) {
     candidateType,
     countryCode,
     city,
+    memberCount,
     matchedKeywords: matched,
     evidenceUrl,
     source,
@@ -1088,9 +1231,12 @@ function mergeCandidate(existing, incoming) {
   }
   const winner = incoming.confidence > existing.confidence ? incoming : existing;
   const loser = winner === existing ? incoming : existing;
+  const memberCounts = [existing.memberCount, incoming.memberCount]
+    .filter((value) => Number.isFinite(value));
   return {
     ...winner,
     matchedKeywords,
+    memberCount: memberCounts.length ? Math.max(...memberCounts) : null,
     uid: winner.uid ?? loser.uid,
     name: winner.name ?? loser.name,
     profileUrl: winner.profileUrl ?? loser.profileUrl,

@@ -17,10 +17,13 @@ import {
   filterProfileLinks,
   isWithinWindow,
   looksLikeChinaExporter,
+  mutualFriendsSignal,
   normalizeParams,
   parseFacebookTime,
+  parseMutualFriends,
   parsePostPermalink,
   parseProfileLink,
+  suggestedProfileType,
 } from '../src/params.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -51,6 +54,9 @@ test('normalizeParams: applies documented defaults', () => {
   assert.equal(params.headless, false);
   assert.equal(params.timeoutMs, 900000);
   assert.equal(params.profileDir, null);
+  assert.equal(params.minMutualFriends, 0);
+  assert.equal(params.includeSuggestedPages, false);
+  assert.equal(params.excludeExisting, true);
   assert.deepEqual(params.blacklistUrls, []);
 });
 
@@ -74,11 +80,20 @@ test('normalizeParams: blacklistUrls are canonicalized and invalid entries ignor
 test('normalizeParams: accepts all documented sources and integer strings', () => {
   assert.equal(normalizeParams({ source: 'friends' }).source, 'friends');
   assert.equal(normalizeParams({ source: 'both' }).source, 'both');
+  assert.equal(normalizeParams({ source: 'suggested' }).source, 'suggested');
   assert.equal(normalizeParams({ source: ' FOLLOWING ' }).source, 'following');
   assert.equal(normalizeParams({ xDays: '30' }).xDays, 30);
   assert.equal(normalizeParams({ maxPeople: 1 }).maxPeople, 1);
   assert.equal(normalizeParams({ maxPeople: 500 }).maxPeople, 500);
+  // §2.9.3: suggested defaults to 100; an explicit value still wins.
+  assert.equal(normalizeParams({ source: 'suggested' }).maxPeople, 100);
+  assert.equal(normalizeParams({ source: 'suggested', maxPeople: 150 }).maxPeople, 150);
   assert.equal(normalizeParams({ minConfidence: '0.75' }).minConfidence, 0.75);
+  assert.equal(normalizeParams({ minMutualFriends: 0 }).minMutualFriends, 0);
+  assert.equal(normalizeParams({ minMutualFriends: 100 }).minMutualFriends, 100);
+  assert.equal(normalizeParams({ minMutualFriends: '12' }).minMutualFriends, 12);
+  assert.equal(normalizeParams({ includeSuggestedPages: true }).includeSuggestedPages, true);
+  assert.equal(normalizeParams({ excludeExisting: false }).excludeExisting, false);
 });
 
 test('normalizeParams: rejects invalid enums and out-of-range values', () => {
@@ -91,6 +106,14 @@ test('normalizeParams: rejects invalid enums and out-of-range values', () => {
   }
   expectInputError(() => normalizeParams({ minConfidence: 1.1 }));
   expectInputError(() => normalizeParams({ minConfidence: 'high' }));
+  for (const minMutualFriends of [-1, 101, 1.5, 'many']) {
+    expectInputError(
+      () => normalizeParams({ minMutualFriends }),
+      `minMutualFriends=${minMutualFriends}`,
+    );
+  }
+  expectInputError(() => normalizeParams({ includeSuggestedPages: 'yes' }));
+  expectInputError(() => normalizeParams({ excludeExisting: 0 }));
 });
 
 test('normalizeParams: timeout is capped at the sidecar 1.8M ms budget', () => {
@@ -206,6 +229,64 @@ test('classifyPerson: negations and job/repair noise are not leads', () => {
     const result = classifyPerson({ ...sample, xDays: 30, now: NOW });
     assert.equal(result.leadType, '', JSON.stringify(sample));
   }
+});
+
+test('classifyPerson: procurement needs an explicit strong term', () => {
+  const now = NOW;
+  const cases = [
+    {
+      headline: 'Procurement manager | sourcing used vehicles',
+      posts: [{ url: 'https://www.facebook.com/p/posts/1', text: 'We are buying used cars weekly', postedAt: '2026-11-20T10:00:00.000Z' }],
+    },
+    { headline: 'Buyer for Tokunbo cars, purchasing weekly', posts: [] },
+    { headline: '采购经理，进口二手车 wholesale', posts: [] },
+  ];
+  for (const sample of cases) {
+    const result = classifyPerson({ ...sample, xDays: 30, now });
+    assert.equal(result.leadType, 'procurement', JSON.stringify(sample));
+    assert.ok(result.confidence >= 0.55);
+    assert.ok(result.signals.length > 0);
+  }
+});
+
+test('classifyPerson: importer / dealer are not reclassified as procurement', () => {
+  const importer = classifyPerson({
+    headline: 'Car importer and clearing agent',
+    posts: [{ url: 'https://www.facebook.com/p/posts/1', text: 'Container arriving next week', postedAt: '2026-11-20T10:00:00.000Z' }],
+    xDays: 30,
+    now: NOW,
+  });
+  assert.equal(importer.leadType, 'importer');
+
+  const dealer = classifyPerson({
+    headline: 'Tokunbo car dealer in Lagos',
+    posts: [],
+    xDays: 30,
+    now: NOW,
+  });
+  assert.equal(dealer.leadType, 'dealer');
+  assert.equal(dealer.categoryScores.procurement, 0);
+});
+
+test('parseMutualFriends: reads multilingual mutual-friend counts', () => {
+  assert.equal(parseMutualFriends('John Doe · 12 mutual friends · Add friend'), 12);
+  assert.equal(parseMutualFriends('Maya and 3 other mutual friends'), 3);
+  assert.equal(parseMutualFriends('5 个共同好友'), 5);
+  assert.equal(parseMutualFriends('共同好友 8 人'), 8);
+  assert.equal(parseMutualFriends('Suggested for you'), 0);
+  assert.equal(parseMutualFriends(''), 0);
+  assert.deepEqual(mutualFriendsSignal(12), {
+    type: 'mutual_friends', text: '12 mutual friends', url: null, postedAt: null,
+  });
+  assert.equal(mutualFriendsSignal(0), null);
+});
+
+test('suggestedProfileType: person cards vs suggested public pages', () => {
+  assert.equal(suggestedProfileType('John Doe 12 mutual friends Add friend'), 'person');
+  assert.equal(suggestedProfileType('Lagos Auto Hub Page · Car Dealership 12K followers Like'), 'page');
+  assert.equal(suggestedProfileType('Jane Doe Follow'), 'person');
+  assert.equal(suggestedProfileType('公共主页 公司 Like'), 'page');
+  assert.equal(suggestedProfileType(''), 'person');
 });
 
 test('classifyPerson: emits at most five evidence signals and ISO lastPostAt', () => {
@@ -377,6 +458,27 @@ test('buildAnalysisResult: empty input keeps the documented shape', () => {
     blacklist: [],
     tookMs: 0,
   });
+});
+
+test('buildAnalysisResult: keeps source=suggested and profileType=page', () => {
+  const result = buildAnalysisResult({
+    source: 'suggested',
+    people: [{
+      uid: 'sug-1',
+      name: 'Suggested Page',
+      profileUrl: 'https://www.facebook.com/sugpage',
+      profileType: 'page',
+      source: 'suggested',
+      leadType: 'procurement',
+      confidence: 0.7,
+      signals: [{ type: 'mutual_friends', text: '9 mutual friends' }],
+    }],
+  });
+  assert.equal(result.source, 'suggested');
+  assert.equal(result.people[0].source, 'suggested');
+  assert.equal(result.people[0].profileType, 'page');
+  assert.equal(result.people[0].leadType, 'procurement');
+  assert.equal(result.people[0].signals[0].type, 'mutual_friends');
 });
 
 test('buildAnalysisResult: blacklist entries are deduped and capped', () => {

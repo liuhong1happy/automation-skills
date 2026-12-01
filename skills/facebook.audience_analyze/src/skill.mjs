@@ -14,6 +14,7 @@ import { createHash } from 'node:crypto';
 import { loadBlacklistCache, mergeBlacklistCache } from './local-cache.mjs';
 
 import {
+  EXISTING_AUDIENCE_LIMIT,
   InputError,
   actionHintsFor,
   buildAnalysisResult,
@@ -25,15 +26,18 @@ import {
   filterProfileLinks,
   isWithinWindow,
   looksLikeChinaExporter,
+  mutualFriendsSignal,
   normalizeParams,
   parseFacebookTime,
+  parseMutualFriends,
   parsePostPermalink,
   parseProfileLink,
+  suggestedProfileType,
 } from './params.mjs';
 import { inferCountry } from './country.mjs';
 
 export const id = 'facebook.audience_analyze';
-export const version = '0.2.8';
+export const version = '0.2.9';
 
 const NAV_TIMEOUT_MAX = 45000;
 const WAIT_FIRST_ARTICLE_MS = 15000;
@@ -152,6 +156,83 @@ function extractListCandidates() {
 
     out.push({ href, text: text.slice(0, 120) });
     if (out.length >= 1500) break;
+  }
+
+  return out;
+}
+
+/**
+ * 推荐人员卡片（source=suggested）：
+ *   - facebook.com/friends/ 的「People you may know」
+ *   - 首页的「Suggested for you」人员/主页卡
+ *
+ * 只返回锚点 + 卡片文本；共同好友数、个人/主页判断在 Node 侧做（可单测）。
+ * 为了加载更多推荐，只对「see more / 查看更多」这类纯展开按钮派发合成事件；
+ * 绝不触碰 follow / add friend / like / message 等社交写操作按钮。
+ */
+function extractSuggestedCandidates() {
+  const clean = (value) => String(value || '').replace(/\s+/g, ' ').trim();
+
+  // 1) 「查看更多」只做展开，不点任何社交按钮。
+  const SEE_MORE = /^(?:see more|show more|see more suggestions?|查看更多|显示更多|加载更多)$/i;
+  const SOCIAL_WRITE = /(?:follow|following|unfollow|add friend|like|message|关注|已关注|加好友|点赞|发消息)/i;
+  const scope = document.querySelector('div[role="main"]') || document.body;
+  let nudged = 0;
+  for (const node of scope.querySelectorAll('[role="button"], button, a[role="button"]')) {
+    if (nudged >= 2) break;
+    const label = clean(node.getAttribute('aria-label') || node.innerText || '');
+    if (!SEE_MORE.test(label) || SOCIAL_WRITE.test(label)) continue;
+    try {
+      node.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      nudged += 1;
+    } catch {
+      // 派发失败不影响抽取。
+    }
+  }
+
+  // 2) 主页/个人锚点；卡片上下文里必须有推荐语义（共同好友 / 加好友 / 主页类别）。
+  // 只认推荐语义，不认「followers」这类会出现在普通帖子里的词，避免把首页
+  // 正常信息流的作者当成推荐人员/主页。
+  const SUGGESTION_CUE = /mutual\s+friends?|共同好友|friends?\s+in\s+common|amis?\s+en\s+commun|amigos?\s+en\s+com[uú]n|add\s+friend|加好友|people\s+you\s+may\s+know|你可能认识|suggested\s+for\s+you|为你推荐|(?:^|\n)\s*page\s*[·•]|公共主页/i;
+
+  const looksLikeProfileHref = (href) => {
+    if (!href) return false;
+    const pathOnly = href.replace(/^https?:\/\/(?:www\.|m\.)?facebook\.com/i, '');
+    if (/^\/profile\.php\?id=\d+/.test(pathOnly)) return !/[?&]sk=/.test(pathOnly);
+    if (!/^\/[A-Za-z0-9._-]{2,120}\/?$/.test(pathOnly)) return false;
+    return !/^\/(?:groups|pages|photo|reel|reels|watch|story|stories|share|marketplace|hashtag|events|home|comet|me|friends|followers|following|search|notifications|messages|bookmarks|saved|settings|help|live|gaming|fundraisers|memories|photos|albums|about|reviews|services|shop|ads|business|developer|notes|places|weather|offers|jobs|public|watchparty|music|podcast|meta|terms|cookie|legal|payments|feed|email|pokes|lists|media|community)\/?$/i.test(pathOnly);
+  };
+
+  const out = [];
+  const seen = new Set();
+  for (const anchor of scope.querySelectorAll('a[href]')) {
+    if (out.length >= 1500) break;
+    if (anchor.closest('nav, [role="navigation"], [role="banner"], [role="contentinfo"], [role="complementary"]')) {
+      continue;
+    }
+    const href = anchor.getAttribute('href');
+    if (!looksLikeProfileHref(href) || seen.has(href)) continue;
+
+    let cardText = '';
+    let matched = false;
+    let node = anchor.parentElement;
+    for (let depth = 0; depth < 8 && node; depth += 1, node = node.parentElement) {
+      const text = clean(node.innerText || '');
+      if (!text) continue;
+      cardText = text.slice(0, 800);
+      if (SUGGESTION_CUE.test(text)) {
+        matched = true;
+        break;
+      }
+      if (text.length > 500) break;
+    }
+    if (!matched) continue;
+
+    seen.add(href);
+    const text = clean(anchor.innerText || anchor.textContent)
+      || clean(anchor.getAttribute('aria-label'))
+      || clean(anchor.querySelector('img')?.getAttribute('alt'));
+    out.push({ href, text: text.slice(0, 120), cardText });
   }
 
   return out;
@@ -499,6 +580,160 @@ async function collectList(page, ctx, deadline, {
 }
 
 /* ------------------------------------------------------------------ */
+/* 推荐人员采集（source=suggested）                                     */
+/* ------------------------------------------------------------------ */
+
+/**
+ * excludeExisting=true 时先把关注/好友名单读成 uid 集合（只读，不打开主页）。
+ * 名单不可见/读取失败只记 warn，不阻断推荐采集；检查点/登录墙仍抛 need_human。
+ */
+async function collectExistingAudience(page, ctx, deadline, { accountRef, headless }) {
+  const existing = new Set();
+  for (const kind of ['following', 'friends']) {
+    if (Date.now() >= deadline) break;
+    try {
+      await navigate(page, defaultListUrl(kind), ctx, deadline, `${kind} list`);
+      const state = await assertSession(page, ctx, accountRef, headless, `${kind} list`);
+      if (state.unavailable) continue;
+      await scrollCollect(page, ctx, deadline, {
+        extract: extractListCandidates,
+        args: undefined,
+        merge: (candidates) => {
+          let added = 0;
+          for (const user of filterProfileLinks(candidates)) {
+            if (!existing.has(user.profileUrl)) {
+              existing.add(user.profileUrl);
+              added += 1;
+            }
+            if (user.userId) existing.add(user.userId);
+            if (existing.size >= EXISTING_AUDIENCE_LIMIT) break;
+          }
+          return added;
+        },
+        done: () => existing.size >= EXISTING_AUDIENCE_LIMIT,
+      });
+    } catch (error) {
+      if (isAbort(error, ctx.sdk)) throw error;
+      if (error instanceof ctx.sdk.SkillError && error.code === 'need_human') throw error;
+      log(ctx, 'warn', `could not read ${kind} list for exclusion: ${scrubMessage(error)}`);
+    }
+  }
+  return existing;
+}
+
+/**
+ * 只读采集「你可能认识 / Suggested for you」人员卡：
+ *   - 同时打开 facebook.com/friends/ 与首页，滚动并展开「查看更多」；
+ *   - 同一 uid / profileUrl 去重；
+ *   - 按 minMutualFriends / includeSuggestedPages / excludeExisting 过滤；
+ *   - 绝不点关注、加好友、点赞（见 extractSuggestedCandidates）。
+ */
+async function collectSuggested(page, ctx, deadline, {
+  accountRef, headless, maxPeople, minMutualFriends, includeSuggestedPages,
+  excludeExisting, selfProfileUrl, blacklist, existing,
+}) {
+  const users = [];
+  const skipped = [];
+  const blacklisted = [];
+  const seenProfiles = new Set();
+  const seenUids = new Set();
+  const seenBlacklisted = new Set();
+  let candidateCount = 0;
+  let anyAvailable = false;
+  let lastState = null;
+
+  const mergeCandidates = (candidates) => {
+    let added = 0;
+    for (const raw of Array.isArray(candidates) ? candidates : []) {
+      const [user] = filterProfileLinks(
+        [{ href: raw?.href ?? raw?.url, text: raw?.text ?? raw?.name ?? '' }],
+        undefined,
+        { excludeProfileUrls: selfProfileUrl ? [selfProfileUrl] : [] },
+      );
+      if (!user) continue;
+      if (seenProfiles.has(user.profileUrl) || (user.userId && seenUids.has(user.userId))) continue;
+      seenProfiles.add(user.profileUrl);
+      candidateCount += 1;
+
+      if (blacklist?.has(user.profileUrl)) {
+        if (!seenBlacklisted.has(user.profileUrl)) {
+          seenBlacklisted.add(user.profileUrl);
+          blacklisted.push(user.profileUrl);
+        }
+        continue;
+      }
+
+      const cardText = raw?.cardText ?? raw?.text ?? '';
+      const profileTypeHint = suggestedProfileType(cardText);
+      if (profileTypeHint === 'page' && !includeSuggestedPages) {
+        skipped.push({ stage: 'person', target: user.profileUrl, reason: 'page_excluded' });
+        continue;
+      }
+      // 公共主页没有「共同好友」；includeSuggestedPages=true 时不应被该过滤误伤。
+      const mutualFriends = profileTypeHint === 'page' ? 0 : parseMutualFriends(cardText);
+      if (profileTypeHint !== 'page' && minMutualFriends > 0 && mutualFriends < minMutualFriends) {
+        skipped.push({ stage: 'person', target: user.profileUrl, reason: 'below_min_mutual_friends' });
+        continue;
+      }
+      if (excludeExisting
+        && (existing?.has(user.profileUrl) || (user.userId && existing?.has(user.userId)))) {
+        skipped.push({ stage: 'person', target: user.profileUrl, reason: 'existing' });
+        continue;
+      }
+
+      if (user.userId) seenUids.add(user.userId);
+      users.push({
+        name: user.name,
+        profileUrl: user.profileUrl,
+        userId: user.userId,
+        source: 'suggested',
+        mutualFriends,
+        profileTypeHint,
+      });
+      added += 1;
+      if (users.length >= maxPeople) break;
+    }
+    return added;
+  };
+
+  const attempts = [
+    ['friends suggestions', 'https://www.facebook.com/friends/'],
+    ['home suggestions', 'https://www.facebook.com/'],
+  ];
+  for (const [label, url] of attempts) {
+    if (users.length >= maxPeople || Date.now() >= deadline) break;
+    try {
+      await navigate(page, url, ctx, deadline, label);
+      const state = await assertSession(page, ctx, accountRef, headless, label);
+      lastState = state ?? lastState;
+      if (state.unavailable) continue;
+      anyAvailable = true;
+      const outcome = await scrollCollect(page, ctx, deadline, {
+        extract: extractSuggestedCandidates,
+        args: undefined,
+        merge: mergeCandidates,
+        done: () => users.length >= maxPeople,
+      });
+      if (outcome.deadlineReached) log(ctx, 'warn', `scroll stopped by deadline while reading ${label}`);
+      log(ctx, 'info', `${label}: ${candidateCount} candidate(s) seen, ${users.length} kept`);
+    } catch (error) {
+      if (isAbort(error, ctx.sdk)) throw error;
+      if (error instanceof ctx.sdk.SkillError && error.code === 'need_human') throw error;
+      log(ctx, 'warn', `could not read ${label}: ${scrubMessage(error)}`);
+    }
+  }
+
+  return {
+    users,
+    skipped,
+    blacklisted,
+    candidateCount,
+    unavailable: !anyAvailable,
+    state: lastState,
+  };
+}
+
+/* ------------------------------------------------------------------ */
 /* 单人主页分析                                                         */
 /* ------------------------------------------------------------------ */
 
@@ -623,6 +858,11 @@ async function analyzeProfile(page, ctx, deadline, person, options) {
     && String(country.countryCode || '').toUpperCase() === 'CN') {
     classification.leadType = 'exporter';
   }
+  // 推荐人员额外证据：共同好友数。放在最前面，避免被 5 条上限挤掉。
+  const mutualSignal = person.source === 'suggested'
+    ? mutualFriendsSignal(person.mutualFriends)
+    : null;
+  if (mutualSignal) classification.signals = [mutualSignal, ...classification.signals];
   if (!classification.leadType) {
     skipped.push({ stage: 'person', target: person.profileUrl, reason: 'no_signal' });
     // 窗口内至少 3 条有正文的帖子仍然读不到任何车商/买家信号，才建议拉黑；
@@ -633,7 +873,10 @@ async function analyzeProfile(page, ctx, deadline, person, options) {
       countryCode: country.countryCode,
       texts: [name, headline, ...posts.map((post) => post.text)],
     });
-    const blacklistEntry = irrelevantCount >= 3 && !chinaExporter
+    // 推荐主页（Page）是后续挖客户/评论的入口，不因本轮无信号而拉黑。
+    const blacklistEntry = irrelevantCount >= 3
+      && !chinaExporter
+      && person.profileTypeHint !== 'page'
       ? { entryType: 'profile', entryUrl: person.profileUrl, entryName: name, count: irrelevantCount }
       : null;
     // 词典判不出来不等于不是车商：正文与简介交给服务端模型复核。
@@ -668,7 +911,9 @@ async function analyzeProfile(page, ctx, deadline, person, options) {
     name,
     profileUrl: person.profileUrl,
     pageUrl,
-    profileType: 'person',
+    // 仅 source=suggested 且 includeSuggestedPages=true 时会出现 page；
+    // following/friends 仍按个人主页处理（URL 无法可靠区分）。
+    profileType: person.profileTypeHint === 'page' ? 'page' : 'person',
     headline: headline || null,
     source: person.source,
     leadType: classification.leadType,
@@ -717,9 +962,12 @@ export async function execute({ params, ctx }) {
     xDays,
     maxPeople,
     minConfidence,
+    minMutualFriends,
     blacklistUrls,
     dryRun,
     headless,
+    includeSuggestedPages,
+    excludeExisting,
     timeoutMs,
   } = options;
   const blacklist = new Set(blacklistUrls ?? []);
@@ -773,83 +1021,142 @@ export async function execute({ params, ctx }) {
 
     const people = [];
     const seenProfiles = new Set();
-    const kinds = source === 'both' ? ['following', 'friends'] : [source];
     let listState = null;
     let listFailure = null;
 
-    for (const kind of kinds) {
-      if (Date.now() >= deadline) {
-        skipped.push({ stage: 'list', target: kind, reason: 'deadline_reached' });
-        break;
+    if (source === 'suggested') {
+      progress(ctx, 6, 'reading suggested people');
+      let existing = new Set();
+      if (excludeExisting) {
+        existing = await collectExistingAudience(page, ctx, deadline, { accountRef, headless });
+        log(ctx, 'info', `collected ${existing.size} following/friends key(s) for exclusion`);
       }
-      progress(ctx, 8, `opening ${kind} list`);
-      let collected;
-      try {
-        collected = await collectList(page, ctx, deadline, {
-          kind,
-          accountRef,
-          headless,
-          maxPeople: maxPeople - people.length,
-          selfProfileUrl,
-          blacklist,
-        });
-      } catch (error) {
-        if (isAbort(error, sdk)) throw error;
-        if (error instanceof sdk.SkillError && error.code === 'need_human') {
-          // source=both: one list requiring a human must not be masked by a
-          // successful sibling list. Record the failed list and continue so
-          // the other list can still contribute skipped/invalid data.
-          skipped.push({ stage: 'list', target: kind, reason: 'need_human' });
-          listFailure = listFailure ?? { kind, reason: 'need_human', message: error.message };
-          log(ctx, 'warn', `${kind} list requires human intervention`);
-          continue;
-        }
-        throw error;
-      }
+
+      const collected = await collectSuggested(page, ctx, deadline, {
+        accountRef,
+        headless,
+        maxPeople,
+        minMutualFriends,
+        includeSuggestedPages,
+        excludeExisting,
+        selfProfileUrl,
+        blacklist,
+        existing,
+      });
       listState = collected.state ?? listState;
+      skipped.push(...collected.skipped);
       for (const url of collected.blacklisted ?? []) {
         skipped.push({ stage: 'person', target: url, reason: 'blacklisted' });
       }
-      if (collected.users.length === 0 && collected.state?.unavailable) {
-        skipped.push({ stage: 'list', target: kind, reason: 'unavailable' });
-        listFailure = listFailure ?? { kind, reason: 'unavailable' };
-        log(ctx, 'warn', `${kind} list is unavailable (permission/visibility)`);
-        continue;
-      }
       for (const person of collected.users) {
-        if (seenProfiles.has(person.profileUrl)) continue;
+        const uidKey = person.userId ? `uid:${person.userId}` : null;
+        if (seenProfiles.has(person.profileUrl) || (uidKey && seenProfiles.has(uidKey))) continue;
         seenProfiles.add(person.profileUrl);
+        if (uidKey) seenProfiles.add(uidKey);
         people.push(person);
         if (people.length >= maxPeople) break;
       }
-      log(ctx, 'info', `${kind} list: ${collected.users.length} user(s)`);
-      if (people.length >= maxPeople) break;
-    }
+      log(ctx, 'info', `suggested: ${collected.candidateCount} candidate(s), ${people.length} to analyze`);
 
-    // Any unavailable list wins over a successful sibling list: the report
-    // would silently understate coverage otherwise.
-    if (listFailure) {
-      throw new sdk.SkillError(
-        'need_human',
-        `the ${listFailure.kind} audience list of account ${accountRef} is not accessible `
-          + `(${listFailure.reason}); check the login state and list privacy. `
-          + (listFailure.message ? `${listFailure.message} ` : '')
-          + `The other list(s) were still scanned: ${people.length} profile(s) read before aborting.`,
-      );
-    }
-
-    // 名单里所有人都在黑名单内是正常的“本轮无需再分析”，不是空名单错误。
-    if (people.length === 0 && !skipped.some((entry) => entry.reason === 'blacklisted')) {
-      if (Date.now() >= deadline) {
-        throw new sdk.SkillError('page_load_timeout', 'run timed out while reading the audience list');
+      // 有候选但全被 existing / 共同好友数 / 主页开关过滤掉，是正常的空结果；
+      // 完全没看到推荐卡才是 no_data_found / need_human。
+      const onlyBlacklisted = skipped.some((entry) => entry.reason === 'blacklisted');
+      if (people.length === 0 && collected.candidateCount === 0 && !onlyBlacklisted) {
+        if (Date.now() >= deadline) {
+          throw new sdk.SkillError('page_load_timeout', 'run timed out while reading suggested people');
+        }
+        if (collected.unavailable) {
+          throw new sdk.SkillError(
+            'need_human',
+            `the suggested-people sections of account ${accountRef} are not accessible; `
+              + 'check the login state and suggestions visibility in the persistent profile',
+          );
+        }
+        throw new sdk.SkillError(
+          'no_data_found',
+          `no suggested people could be read for account ${accountRef}; `
+            + (listState?.emptyList
+              ? 'the account has no suggestions right now'
+              : 'the page layout may have changed'),
+        );
       }
-      throw new sdk.SkillError(
-        'no_data_found',
-        `no people could be read from the ${source} list of account ${accountRef}; `
-          + (listState?.emptyList
-            ? 'the account has no following/friends yet'
-            : 'the page layout may have changed'),
-      );
+    } else {
+      const kinds = source === 'both' ? ['following', 'friends'] : [source];
+
+      for (const kind of kinds) {
+        if (Date.now() >= deadline) {
+          skipped.push({ stage: 'list', target: kind, reason: 'deadline_reached' });
+          break;
+        }
+        progress(ctx, 8, `opening ${kind} list`);
+        let collected;
+        try {
+          collected = await collectList(page, ctx, deadline, {
+            kind,
+            accountRef,
+            headless,
+            maxPeople: maxPeople - people.length,
+            selfProfileUrl,
+            blacklist,
+          });
+        } catch (error) {
+          if (isAbort(error, sdk)) throw error;
+          if (error instanceof sdk.SkillError && error.code === 'need_human') {
+            // source=both: one list requiring a human must not be masked by a
+            // successful sibling list. Record the failed list and continue so
+            // the other list can still contribute skipped/invalid data.
+            skipped.push({ stage: 'list', target: kind, reason: 'need_human' });
+            listFailure = listFailure ?? { kind, reason: 'need_human', message: error.message };
+            log(ctx, 'warn', `${kind} list requires human intervention`);
+            continue;
+          }
+          throw error;
+        }
+        listState = collected.state ?? listState;
+        for (const url of collected.blacklisted ?? []) {
+          skipped.push({ stage: 'person', target: url, reason: 'blacklisted' });
+        }
+        if (collected.users.length === 0 && collected.state?.unavailable) {
+          skipped.push({ stage: 'list', target: kind, reason: 'unavailable' });
+          listFailure = listFailure ?? { kind, reason: 'unavailable' };
+          log(ctx, 'warn', `${kind} list is unavailable (permission/visibility)`);
+          continue;
+        }
+        for (const person of collected.users) {
+          if (seenProfiles.has(person.profileUrl)) continue;
+          seenProfiles.add(person.profileUrl);
+          people.push(person);
+          if (people.length >= maxPeople) break;
+        }
+        log(ctx, 'info', `${kind} list: ${collected.users.length} user(s)`);
+        if (people.length >= maxPeople) break;
+      }
+
+      // Any unavailable list wins over a successful sibling list: the report
+      // would silently understate coverage otherwise.
+      if (listFailure) {
+        throw new sdk.SkillError(
+          'need_human',
+          `the ${listFailure.kind} audience list of account ${accountRef} is not accessible `
+            + `(${listFailure.reason}); check the login state and list privacy. `
+            + (listFailure.message ? `${listFailure.message} ` : '')
+            + `The other list(s) were still scanned: ${people.length} profile(s) read before aborting.`,
+        );
+      }
+
+      // 名单里所有人都在黑名单内是正常的“本轮无需再分析”，不是空名单错误。
+      if (people.length === 0 && !skipped.some((entry) => entry.reason === 'blacklisted')) {
+        if (Date.now() >= deadline) {
+          throw new sdk.SkillError('page_load_timeout', 'run timed out while reading the audience list');
+        }
+        throw new sdk.SkillError(
+          'no_data_found',
+          `no people could be read from the ${source} list of account ${accountRef}; `
+            + (listState?.emptyList
+              ? 'the account has no following/friends yet'
+              : 'the page layout may have changed'),
+        );
+      }
     }
 
     /* -------------------- 2) 逐人分析 -------------------- */

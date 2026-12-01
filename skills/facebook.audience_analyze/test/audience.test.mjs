@@ -95,6 +95,7 @@ function makeHarness(opts = {}) {
   let currentUrl = 'about:blank';
   let listKind = null;
   const postRounds = new Map();
+  const suggestedRounds = new Map();
 
   const sessionFor = (url) => {
     if (typeof opts.session === 'function') return opts.session(url);
@@ -130,6 +131,11 @@ function makeHarness(opts = {}) {
       calls.push({ kind: 'evaluate', name });
       if (name === 'extractListCandidates') {
         return opts.listCandidates ? opts.listCandidates(listKind) : [];
+      }
+      if (name === 'extractSuggestedCandidates') {
+        const round = suggestedRounds.get(currentUrl) ?? 0;
+        suggestedRounds.set(currentUrl, round + 1);
+        return opts.suggestedCandidates ? opts.suggestedCandidates(currentUrl, round) : [];
       }
       if (name === 'extractProfileHeader') {
         return opts.headerFor
@@ -494,6 +500,155 @@ test('execute: maxPeople caps both the list read and the profiles opened', async
       && /\/alpha|\/bravo|\/charlie/.test(call.url),
   );
   assert.equal(profileGotos.length, 2);
+});
+
+/* ------------------------------------------------------------------ */
+/* source=suggested                                                    */
+/* ------------------------------------------------------------------ */
+
+function suggestedCard(slug, name, mutual) {
+  return {
+    href: `/${slug}`,
+    text: name,
+    cardText: `${name} ${mutual} mutual friends Add friend`,
+  };
+}
+
+test('execute: source=suggested reads /friends/ + home, dedupes uid and adds mutual_friends', async () => {
+  const profiles = {
+    sugalpha: { ...dealerProfile('sugalpha'), name: 'Alpha Dealer' },
+    sugbravo: { ...dealerProfile('sugbravo'), name: 'Bravo Dealer' },
+    sugcharlie: { ...dealerProfile('sugcharlie'), name: 'Charlie Dealer' },
+  };
+  const harness = profileHarness(profiles, () => [], {
+    suggestedCandidates: (url) => {
+      const alpha = suggestedCard('sugalpha', 'Alpha Dealer', 12);
+      if (url.endsWith('/friends/')) {
+        return [alpha, suggestedCard('sugbravo', 'Bravo Dealer', 3)];
+      }
+      return [alpha, suggestedCard('sugcharlie', 'Charlie Dealer', 4)];
+    },
+  });
+
+  const result = await execute({ params: { source: 'suggested', maxPeople: 10 }, ctx: harness.ctx });
+  assert.equal(result.source, 'suggested');
+  assert.deepEqual(result.people.map((p) => p.uid).sort(), ['sugalpha', 'sugbravo', 'sugcharlie']);
+  assert.ok(result.people.every((person) => person.source === 'suggested'));
+
+  const alpha = result.people.find((person) => person.uid === 'sugalpha');
+  assert.equal(alpha.signals[0].type, 'mutual_friends');
+  assert.equal(alpha.signals[0].text, '12 mutual friends');
+
+  // Shared by both entry points: opened exactly once.
+  const alphaGotos = harness.calls.filter(
+    (call) => call.kind === 'goto' && call.url.includes('/sugalpha'),
+  );
+  assert.equal(alphaGotos.length, 1);
+
+  const visited = harness.calls.filter((call) => call.kind === 'goto').map((call) => call.url);
+  assert.ok(visited.includes('https://www.facebook.com/friends/'));
+  assert.ok(visited.includes('https://www.facebook.com/'));
+  assert.deepEqual(harness.writes, []);
+});
+
+test('execute: source=suggested honours minMutualFriends', async () => {
+  const profiles = {
+    sugalpha: { ...dealerProfile('sugalpha'), name: 'Alpha Dealer' },
+    sugbravo: { ...dealerProfile('sugbravo'), name: 'Bravo Dealer' },
+  };
+  const harness = profileHarness(profiles, () => [], {
+    suggestedCandidates: () => [
+      suggestedCard('sugalpha', 'Alpha Dealer', 12),
+      suggestedCard('sugbravo', 'Bravo Dealer', 3),
+    ],
+  });
+  const result = await execute({
+    params: { source: 'suggested', minMutualFriends: 5, maxPeople: 10 },
+    ctx: harness.ctx,
+  });
+  assert.deepEqual(result.people.map((p) => p.uid), ['sugalpha']);
+  assert.ok(result.skipped.some(
+    (entry) => entry.target === 'https://www.facebook.com/sugbravo'
+      && entry.reason === 'below_min_mutual_friends',
+  ));
+});
+
+test('execute: source=suggested skips pages unless includeSuggestedPages=true', async () => {
+  const profiles = {
+    sugalpha: { ...dealerProfile('sugalpha'), name: 'Alpha Dealer' },
+    sugpage: {
+      name: 'Lagos Auto Hub',
+      headline: 'Car dealership | cars for sale',
+      posts: [{ url: 'https://www.facebook.com/sugpage/posts/1', text: 'Cars available, ask for price', postedAt: recentIso() }],
+    },
+  };
+  const pageCard = {
+    href: '/sugpage',
+    text: 'Lagos Auto Hub',
+    cardText: 'Lagos Auto Hub Page · Car Dealership 12K followers Like',
+  };
+  const make = (extra = {}) => profileHarness(profiles, () => [], {
+    suggestedCandidates: () => [suggestedCard('sugalpha', 'Alpha Dealer', 8), pageCard],
+    ...extra,
+  });
+
+  const withoutPages = await execute({
+    params: { source: 'suggested', maxPeople: 10 },
+    ctx: make().ctx,
+  });
+  assert.deepEqual(withoutPages.people.map((p) => p.uid), ['sugalpha']);
+  assert.ok(withoutPages.skipped.some(
+    (entry) => entry.target === 'https://www.facebook.com/sugpage' && entry.reason === 'page_excluded',
+  ));
+
+  const withPages = await execute({
+    // Pages have no mutual friends; minMutualFriends must not filter them out.
+    params: {
+      source: 'suggested', includeSuggestedPages: true, minMutualFriends: 5, maxPeople: 10,
+    },
+    ctx: make().ctx,
+  });
+  const page = withPages.people.find((person) => person.uid === 'sugpage');
+  assert.ok(page, `expected suggested page, got ${JSON.stringify(withPages.people.map((p) => p.uid))}`);
+  assert.equal(page.profileType, 'page');
+  assert.equal(page.source, 'suggested');
+});
+
+test('execute: source=suggested skips already-followed uids when excludeExisting=true', async () => {
+  const profiles = {
+    sugalpha: { ...dealerProfile('sugalpha'), name: 'Alpha Dealer' },
+    sugbravo: { ...dealerProfile('sugbravo'), name: 'Bravo Dealer' },
+  };
+  const make = (extra = {}) => profileHarness(
+    profiles,
+    (kind) => (kind === 'following' ? [{ href: '/sugalpha', text: 'Alpha Dealer' }] : []),
+    {
+      suggestedCandidates: () => [
+        suggestedCard('sugalpha', 'Alpha Dealer', 12),
+        suggestedCard('sugbravo', 'Bravo Dealer', 12),
+      ],
+      ...extra,
+    },
+  );
+
+  const harness = make();
+  const result = await execute({ params: { source: 'suggested', maxPeople: 10 }, ctx: harness.ctx });
+  assert.deepEqual(result.people.map((p) => p.uid), ['sugbravo']);
+  assert.ok(result.skipped.some(
+    (entry) => entry.target === 'https://www.facebook.com/sugalpha' && entry.reason === 'existing',
+  ));
+
+  const keepExisting = make();
+  const all = await execute({
+    params: { source: 'suggested', excludeExisting: false, maxPeople: 10 },
+    ctx: keepExisting.ctx,
+  });
+  assert.deepEqual(all.people.map((p) => p.uid).sort(), ['sugalpha', 'sugbravo']);
+  // excludeExisting=false never reads the following/friends lists.
+  assert.equal(
+    keepExisting.calls.some((call) => call.kind === 'goto' && /\/me\/(?:following|friends)/.test(call.url)),
+    false,
+  );
 });
 
 /* ------------------------------------------------------------------ */

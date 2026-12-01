@@ -80,6 +80,24 @@
       }
     },
     {
+      "uid": "1006",
+      "name": "Sourcing Desk",
+      "profileUrl": "https://www.facebook.com/sourcingdesk",
+      "source": "suggested",
+      "headline": "Procurement manager | sourcing used vehicles for import",
+      "posts": [
+        {
+          "url": "https://www.facebook.com/sourcingdesk/posts/600",
+          "text": "We are purchasing 40 units of used cars this month",
+          "postedAt": "2026-11-18T10:00:00.000Z"
+        }
+      ],
+      "expected": {
+        "leadType": "procurement",
+        "minConfidence": 0.6
+      }
+    },
+    {
       "uid": "1005",
       "name": "Old Buyer",
       "profileUrl": "https://www.facebook.com/old.buyer",

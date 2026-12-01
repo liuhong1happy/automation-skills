@@ -94,6 +94,28 @@ test('normalizeParams: enums, ISO countries, region canonicalization and string 
   assert.equal(group.skipLists, true);
 });
 
+test('normalizeParams: source=feed enables recommendation feed params', () => {
+  const feed = normalizeParams({ source: ' FEED ' });
+  assert.equal(feed.source, 'feed');
+  // feed 只读推荐流，不展开关注/好友名单。
+  assert.equal(feed.skipLists, true);
+  assert.equal(feed.maxPosts, 50);
+  assert.equal(feed.feedKind, 'home');
+  // 信息流噪音大：feed 下 minComments 默认 3，显式传值仍以入参为准。
+  assert.equal(feed.minComments, 3);
+  assert.equal(normalizeParams({ source: 'feed', minComments: 0 }).minComments, 0);
+  assert.equal(normalizeParams({ source: 'following' }).minComments, 0);
+  assert.equal(normalizeParams({ source: 'feed', maxPosts: 200, feedKind: ' RELATED ' }).maxPosts, 200);
+  assert.equal(normalizeParams({ source: 'feed', feedKind: 'related' }).feedKind, 'related');
+});
+
+test('normalizeParams: maxPosts/feedKind bounds', () => {
+  for (const maxPosts of [0, 201, -1, 1.5]) expectInputError(() => normalizeParams({ maxPosts }));
+  for (const feedKind of ['reels', 'suggested', 1]) {
+    expectInputError(() => normalizeParams({ feedKind }));
+  }
+});
+
 test('normalizeParams: source=search scans explicit pages only', () => {
   const page = normalizeParams({
     source: ' SEARCH ',

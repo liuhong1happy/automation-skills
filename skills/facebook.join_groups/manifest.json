@@ -1,0 +1,243 @@
+{
+  "schemaVersion": 1,
+  "id": "facebook.join_groups",
+  "version": "0.1.0",
+  "name": "Facebook 自动加群",
+  "summary": "按关键词发现 Facebook 车商群并按规则自动加入：配额 3/小时、10/天，间隔 30–90 秒，dryRun 默认只出计划；只加关键词命中且公开的群，不回答问题、不勾选条款，命中风控立即 need_human。",
+  "description": "车商群拓展的写操作 skill（需求 §2.10.3 / §2.10.4）。入参 groupUrls[] 或 keywords[]（至少一个）：显式 groupUrls 直接进入加入流程；keywords 会先在 https://www.facebook.com/search/groups/?q= 中发现群候选，再按规则筛选。sideEffects=true，dryRun 默认 true：只输出「将加入哪些群」的计划与配额预演，不点任何加入按钮；只有显式 dryRun=false 才执行写操作。\n\n自动加入规则（任一不满足即不加入，并记录原因）：① keywords 发现的群必须命中本轮关键词（matchedKeywords 非空，按整句或关键词 token ≥60% 覆盖匹配，不做翻译/扩展）；显式 groupUrls 视为运营已选定，不做关键词门槛；② 卡片/页面显示真正私密群（Private group）直接记 private/rejected，不点加入；公开群但需管理员批准的，提交申请后记 pending_approval；③ 不在 blacklist（群 URL 或 groupId）中；④ 近 lookbackDays 天（默认 30）已有 done/unknown 的 join_group 台账不重复；⑤ 本轮不超过 maxJoins（默认 10）；⑥ autoJoin=true。autoJoin=false 时所有候选一律记 not_joined + auto_join_disabled，且不点任何按钮。\n\n配额与节奏：加入群组 3/小时、10/天（dailyQuota/hourlyQuota 只能调低，可调到 0 停用；超过上限按上限截断）。配额状态持久化在 runner 注入 artifactDir 派生的可信目录（文件锁 + O_NOFOLLOW），quotaUsed 只能作为下界，不能重置。每次点击加入后随机等待 30–90 秒；到 timeoutMs 预算时剩余目标记 not_joined + deadline_reached。\n\n不自动做的事：不回答入群问题（成员问题/answer the questions）直接记 requires_questions 并跳过；不勾选同意群规/条款，记 requires_questions + terms_required；不绕过验证码、检查点或风控。命中登录墙、checkpoint、限流或风控提示立即抛 need_human 并停止后续所有写操作，不重试；点击已派发但结果无法读取时记 join_unconfirmed 并抛 need_human，不重复点击。\n\n结果枚举：joined（已加入）/ pending_approval（公开群已提交申请，待管理员批准）/ requires_questions（需人工回答问题或同意条款）/ private（真正私密群，不加入）/ already_member（发现时已在群内）/ blocked（被拒绝或风控拦截）/ not_joined（未加入，附 statusReason：auto_join_disabled / keyword_miss / quota_exceeded / max_joins_reached / blacklisted / recent_ledger_action / private_group / join_button_not_found / join_unconfirmed / page_load_timeout / deadline_reached / dry_run）。每个被发现或显式给出的群都会输出一条 groups 记录（发现即记录），供服务端 upsert ops.facebook_group。\n\n台账：actions[] 对应 ops.social_action，action=join_group、scope=group，ledger 固定写 {targetType:\"group\", targetUrl, groupId, groupName, result}；status 映射到服务端允许值 observed/planned/done/failed/skipped（joined/pending_approval→done，requires_questions/private/already_member/not_joined→skipped，blocked→failed）。dryRun 时 actions 为 status=planned 的计划，不代表已执行。\n\n错误码：除契约内置的 need_human / page_load_timeout / browser_launch_failed 外，还使用 invalid_params（参数校验失败）、url_not_allowed（群地址不合规）、artifact_write_failed（可信配额状态落盘失败）。",
+  "icon": "icon.svg",
+  "category": "publish",
+  "tags": [
+    "facebook",
+    "加群",
+    "群组拓展",
+    "自动加入",
+    "配额",
+    "有副作用",
+    "dryRun",
+    "风控"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://www.facebook.com/search/groups/",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": true,
+  "accountRef": "facebook-main",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 900000,
+    "maxMs": 1800000
+  },
+  "params": [
+    {
+      "name": "groupUrls",
+      "type": "array<uri>",
+      "required": false,
+      "default": [],
+      "description": "显式群地址（https://www.facebook.com/groups/<id>），最多 50 个；与 keywords 至少给一个。显式群视为运营已选定，不做关键词门槛"
+    },
+    {
+      "name": "keywords",
+      "type": "array<string>",
+      "required": false,
+      "default": [],
+      "description": "搜索关键词（如 Used Car Nigeria、car dealers Lagos），最多 20 个；先发现再加，只有命中关键词的群才自动加入"
+    },
+    {
+      "name": "maxJoins",
+      "type": "integer",
+      "required": false,
+      "default": 10,
+      "description": "本轮最多尝试加入多少个群，默认 10，范围 1–10；配额仍是 3/小时、10/天"
+    },
+    {
+      "name": "autoJoin",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "全局开关；false 时所有候选记 not_joined + auto_join_disabled，不点任何按钮"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "默认 true：只做发现/筛选/配额预演并输出 planned，不点加入按钮；显式 false 才执行写操作"
+    },
+    {
+      "name": "accountRef",
+      "type": "string",
+      "required": false,
+      "default": "facebook-main",
+      "description": "已登录 Facebook 的持久 Chrome profile 名称"
+    },
+    {
+      "name": "maxGroups",
+      "type": "integer",
+      "required": false,
+      "default": 50,
+      "description": "关键词发现时最多保留多少个群候选，默认 50，范围 1–100"
+    },
+    {
+      "name": "blacklist",
+      "type": "array<string>",
+      "required": false,
+      "default": [],
+      "description": "运营黑名单（群 URL 或 groupId），命中不加入，记 not_joined + blacklisted"
+    },
+    {
+      "name": "ledger",
+      "type": "array<{action,status,target,url,at,ledger?}>",
+      "required": false,
+      "default": [],
+      "description": "近期 social_action 台账，用于 lookbackDays 内 join_group 去重；done/unknown/failed 会阻止重复加入"
+    },
+    {
+      "name": "lookbackDays",
+      "type": "integer",
+      "required": false,
+      "default": 30,
+      "description": "台账去重回看天数，默认 30，范围 1–180"
+    },
+    {
+      "name": "dailyQuota",
+      "type": "object<{joinGroup}>",
+      "required": false,
+      "default": {
+        "joinGroup": 10
+      },
+      "description": "每日加群上限，默认 10；只能调低（0 表示停用）"
+    },
+    {
+      "name": "hourlyQuota",
+      "type": "object<{joinGroup}>",
+      "required": false,
+      "default": {
+        "joinGroup": 3
+      },
+      "description": "每小时加群上限，默认 3；只能调低（0 表示停用）"
+    },
+    {
+      "name": "quotaUsed",
+      "type": "object<{joinGroupDaily,joinGroupHourly}>",
+      "required": false,
+      "description": "调用方带入的本次运行前已用次数；只能作为下界，不能重置 runner 注入 artifactDir 下持久化的可信配额"
+    },
+    {
+      "name": "headless",
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "写操作默认 false（有头，便于人工接管）"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 900000,
+      "description": "执行预算，默认 900000，范围 60000–1800000（sidecar 外层上限）"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "site",
+      "type": "string",
+      "description": "固定 facebook.com"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "description": "本次是否只做计划"
+    },
+    {
+      "name": "autoJoin",
+      "type": "boolean",
+      "description": "本次全局加群开关"
+    },
+    {
+      "name": "accountRef",
+      "type": "string",
+      "description": "持久 profile 名称"
+    },
+    {
+      "name": "quota",
+      "type": "object<{joinGroup}>",
+      "description": "加群配额计数：dailyUsed/dailyLimit/hourlyUsed/hourlyLimit/remaining"
+    },
+    {
+      "name": "counts",
+      "type": "object<{joined,pending_approval,requires_questions,private,already_member,blocked,not_joined,planned}>",
+      "description": "各结果计数"
+    },
+    {
+      "name": "planned",
+      "type": "array<{groupId,groupUrl,name,memberCount,matchedKeywords,privacy}>",
+      "description": "计划尝试加入的群；dryRun 时即最终建议清单"
+    },
+    {
+      "name": "groups",
+      "type": "array<{targetType,groupId,groupUrl,name,countryCode,memberCount,privacy,matchedKeywords,result,statusReason,joinedAt}>",
+      "description": "所有被发现/显式给出的群记录（发现即记录）；result 为 joined/pending_approval/requires_questions/private/already_member/blocked/not_joined，供服务端 upsert ops.facebook_group"
+    },
+    {
+      "name": "actions",
+      "type": "array<{action,scope,status,target,url,at,ledger}>",
+      "description": "social_action 台账：action=join_group，scope=group，ledger={targetType:\"group\",targetUrl,groupId,groupName,result}；status 映射到 observed/planned/done/failed/skipped"
+    },
+    {
+      "name": "state",
+      "type": "object",
+      "description": "更新后的可信配额状态（按 UTC 日/小时），持久化在 runner 注入 artifactDir 派生目录下"
+    },
+    {
+      "name": "quotaScope",
+      "type": "string",
+      "description": "server = 使用 artifactDir 派生的跨运行可信状态；per_run = 没有可信状态目录，仅本次运行内限额"
+    },
+    {
+      "name": "warnings",
+      "type": "array<string>",
+      "description": "降级提示，例如 quotaScope=per_run"
+    },
+    {
+      "name": "stateSaveError",
+      "type": "string",
+      "description": "可信状态落盘失败时的错误信息（正常情况下为 null）"
+    },
+    {
+      "name": "tookMs",
+      "type": "integer",
+      "description": "总耗时（毫秒）"
+    }
+  ],
+  "permissions": [
+    "network:facebook.com",
+    "account:facebook-main",
+    "disk:artifact"
+  ],
+  "sites": [
+    "facebook.com"
+  ],
+  "install": {
+    "source": "market",
+    "verified": false,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  },
+  "files": [
+    "icon.svg",
+    "src/params.mjs",
+    "src/skill.mjs",
+    "src/state.mjs"
+  ]
+}

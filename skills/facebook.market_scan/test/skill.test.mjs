@@ -206,6 +206,7 @@ function profileHarness(profiles, listCandidates, extra = {}) {
         links: [{ href: post.url, text: '' }, { href: `/${slug}`, text: profile.name }],
         text: post.text,
         postedAt: post.postedAt,
+        commentCount: post.commentCount,
       }));
     },
     ...extra,
@@ -279,11 +280,13 @@ test('execute: dealer + comment inquiry produces contract-shaped report', async 
   assert.equal(sell.sourcePostUrl, 'https://www.facebook.com/alphamotors/posts/1');
   assert.match(sell.evidence, /\[hit: /);
   assert.deepEqual(Object.keys(dealer), [
-    'uid', 'name', 'profileUrl', 'pageUrl', 'customerType', 'segment',
+    'uid', 'name', 'profileUrl', 'pageUrl', 'postUrl', 'customerType', 'segment',
     'countryCode', 'countryName', 'region', 'city', 'countrySource', 'countryConfidence',
     'groupId', 'groupUrl', 'groupName',
     'language', 'confidence', 'score', 'grade', 'source', 'isNew', 'socialAccounts',
-    'contact', 'notes', 'tags', 'evidence', 'recentPosts', 'lastPostAt', 'vehicles',
+    'contact', 'notes', 'tags', 'evidence', 'recentPosts',
+    'postCount', 'totalComments', 'avgComments', 'maxComments',
+    'lastPostAt', 'vehicles',
   ]);
 
   const buyer = report.customers.find((entry) => entry.customerType === 'buyer');
@@ -296,6 +299,43 @@ test('execute: dealer + comment inquiry produces contract-shaped report', async 
   assert.equal(buyer.vehicles[0].brand, 'Toyota');
   assert.equal(buyer.vehicles[0].model, 'Camry');
   assert.match(buyer.vehicles[0].evidence, /how much/);
+});
+
+test('execute: dealer post comment counts aggregate to customer-level stats', async () => {
+  const posts = [
+    {
+      url: 'https://www.facebook.com/rateautos/posts/1',
+      text: '2019 Toyota Camry for sale, price N8,500,000, 45,000km',
+      postedAt: recentIso(2),
+      commentCount: 9,
+    },
+    {
+      url: 'https://www.facebook.com/rateautos/posts/2',
+      text: '2017 Honda Accord for sale, price N6,000,000, 80,000km',
+      postedAt: recentIso(3),
+      commentCount: null,
+    },
+    {
+      url: 'https://www.facebook.com/rateautos/posts/3',
+      text: '2020 Toyota RAV4 for sale, price N12,000,000, 30,000km',
+      postedAt: recentIso(4),
+      commentCount: 4,
+    },
+  ];
+  const harness = profileHarness(
+    { rateautos: { name: 'Rate Autos', headline: 'Car dealer in Lagos, Nigeria | Tokunbo cars', posts } },
+    () => [{ href: '/rateautos', text: 'Rate Autos' }],
+  );
+  const report = await execute({
+    params: { source: 'following', maxPeople: 5, includeComments: false },
+    ctx: harness.ctx,
+  });
+  const dealer = report.customers.find((entry) => entry.customerType === 'dealer');
+  assert.ok(dealer);
+  assert.equal(dealer.postCount, 3);
+  assert.equal(dealer.totalComments, 13);
+  assert.equal(dealer.avgComments, 4.3);
+  assert.equal(dealer.maxComments, 9);
 });
 
 test('execute: pure photo / repair ad is ignored, not skipped, no customer', async () => {
@@ -409,6 +449,7 @@ test('execute: group sell post comments produce a buyer; pure photo post is neve
           authorHref: '/alphamotors',
           authorName: 'Alpha Motors',
           postedAt: recentIso(),
+          commentCount: 4,
         },
         {
           text: 'Just washed my car today, so clean',
@@ -444,9 +485,152 @@ test('execute: group sell post comments produce a buyer; pure photo post is neve
   assert.equal(buyer.vehicles[0].targetPostUrl, sellUrl);
   assert.equal(buyer.vehicles[0].brand, 'Toyota');
   assert.equal(buyer.vehicles[0].model, 'Camry');
+  // 群组/信息流路径同样输出客户级评论聚合（W1-06）：只统计判定入客户的帖子。
+  const feedDealer = report.customers.find((entry) => entry.customerType === 'dealer');
+  assert.ok(feedDealer);
+  assert.equal(feedDealer.postCount, 1);
+  assert.equal(feedDealer.totalComments, 4);
+  assert.equal(feedDealer.avgComments, 4);
+  assert.equal(feedDealer.maxComments, 4);
   // 只有 sell 帖被打开读评论；纯晒车帖不读。
   assert.deepEqual(commentReads, [sellUrl]);
   assert.equal(harness.calls.some((call) => call.kind === 'goto' && call.url === photoUrl), false);
+});
+
+test('execute: source=feed keeps only vehicle posts and carries postUrl/profileUrl', async () => {
+  const homeUrl = 'https://www.facebook.com/';
+  const sellUrl = 'https://www.facebook.com/alphamotors/posts/5001';
+  const noiseUrl = 'https://www.facebook.com/carfan/posts/5002';
+  const harness = makeHarness({
+    listCandidates: () => [],
+    feedPostsFor: (url) => (url === homeUrl
+      ? [
+        {
+          text: '2019 Toyota Camry for sale, price N8,500,000',
+          hrefs: [sellUrl],
+          authorHref: '/alphamotors',
+          authorName: 'Alpha Motors',
+          postedAt: recentIso(),
+          commentCount: 4,
+        },
+        {
+          text: 'We are hiring a cashier for our restaurant',
+          hrefs: [noiseUrl],
+          authorHref: '/carfan',
+          authorName: 'Car Fan',
+          postedAt: recentIso(),
+        },
+      ]
+      : []),
+  });
+
+  const report = await execute({
+    params: { source: 'feed', includeComments: false },
+    ctx: harness.ctx,
+  });
+
+  assert.equal(report.sourceMode, 'feed');
+  const dealer = report.customers.find((entry) => entry.customerType === 'dealer');
+  assert.ok(dealer);
+  assert.equal(dealer.source, 'feed');
+  assert.equal(dealer.profileUrl, 'https://www.facebook.com/alphamotors');
+  assert.equal(dealer.postUrl, sellUrl);
+  assert.equal(dealer.vehicles[0].sourcePostUrl, sellUrl);
+  assert.ok(report.ignoredCount >= 1);
+  // 非车辆帖只累计 ignoredCount，不打开永久链接、不进 skipped。
+  assert.equal(harness.calls.some((call) => call.kind === 'goto' && call.url === noiseUrl), false);
+  assert.equal(report.skipped.some((entry) => entry.reason === 'no_permalink'), false);
+  // feed 不读关注/好友名单，也不做任何写操作。
+  assert.equal(harness.calls.some((call) => (
+    call.kind === 'goto' && /\/(?:me\/)?(?:following|friends)(?:[?#/]|$)/.test(call.url)
+  )), false);
+  assert.deepEqual(harness.writes, []);
+});
+
+test('execute: feed with only non-vehicle posts returns an empty report instead of no_data_found', async () => {
+  const homeUrl = 'https://www.facebook.com/';
+  const harness = makeHarness({
+    listCandidates: () => [],
+    feedPostsFor: (url) => (url === homeUrl
+      ? [{
+        text: 'We are hiring a cashier for our restaurant',
+        hrefs: ['https://www.facebook.com/market/posts/6001'],
+        authorHref: '/market',
+        authorName: 'Market',
+        postedAt: recentIso(),
+      }]
+      : []),
+  });
+
+  const report = await execute({ params: { source: 'feed' }, ctx: harness.ctx });
+  assert.equal(report.sourceMode, 'feed');
+  assert.equal(report.customers.length, 0);
+  assert.ok(report.ignoredCount >= 1);
+});
+
+test('execute: feedKind=related follows related post cards from a post page', async () => {
+  const homeUrl = 'https://www.facebook.com/';
+  const seedUrl = 'https://www.facebook.com/alphamotors/posts/5101';
+  const relatedUrl = 'https://www.facebook.com/bravoautos/posts/5102';
+  const seedCard = {
+    text: '2019 Toyota Camry for sale, price N8,500,000',
+    hrefs: [seedUrl],
+    authorHref: '/alphamotors',
+    authorName: 'Alpha Motors',
+    postedAt: recentIso(),
+  };
+  const relatedCard = {
+    text: '2018 Honda Accord for sale, price N9,000,000',
+    hrefs: [relatedUrl],
+    authorHref: '/bravoautos',
+    authorName: 'Bravo Autos',
+    postedAt: recentIso(),
+  };
+  const harness = makeHarness({
+    listCandidates: () => [],
+    feedPostsFor: (url) => {
+      if (url === homeUrl) return [seedCard];
+      if (url === seedUrl) return [seedCard, relatedCard];
+      return [];
+    },
+  });
+
+  const report = await execute({
+    params: { source: 'feed', feedKind: 'related', includeComments: false },
+    ctx: harness.ctx,
+  });
+
+  const profiles = report.customers.map((entry) => entry.profileUrl).sort();
+  assert.deepEqual(profiles, [
+    'https://www.facebook.com/alphamotors',
+    'https://www.facebook.com/bravoautos',
+  ]);
+  assert.ok(harness.calls.some((call) => call.kind === 'goto' && call.url === relatedUrl));
+  assert.deepEqual(harness.writes, []);
+});
+
+test('execute: maxPosts caps the number of opened feed posts', async () => {
+  const homeUrl = 'https://www.facebook.com/';
+  const cards = Array.from({ length: 3 }, (_, index) => ({
+    text: `201${index + 5} Toyota Camry for sale, price N8,500,000`,
+    hrefs: [`https://www.facebook.com/dealer${index}/posts/520${index}`],
+    authorHref: `/dealer${index}`,
+    authorName: `Dealer ${index}`,
+    postedAt: recentIso(),
+  }));
+  const harness = makeHarness({
+    listCandidates: () => [],
+    feedPostsFor: (url) => (url === homeUrl ? cards : []),
+  });
+
+  const report = await execute({
+    params: { source: 'feed', maxPosts: 2, includeComments: false },
+    ctx: harness.ctx,
+  });
+
+  const opened = harness.calls.filter((call) => call.kind === 'goto' && /\/posts\/520\d$/.test(call.url));
+  assert.equal(opened.length, 2);
+  assert.equal(report.scanned, 2);
 });
 
 test('execute: login wall raises need_human and performs no write action', async () => {

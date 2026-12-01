@@ -84,6 +84,15 @@ export const X_DAYS_MAX = 30;
 /** 单次扫描最多读取的帖子数（所有主页/群组合计）。 */
 export const MAX_POSTS_PER_SCAN = 30;
 
+/** source=feed：单次最多分析的推荐帖数。 */
+export const MAX_POSTS_DEFAULT = 50;
+export const MAX_POSTS_MIN = 1;
+export const MAX_POSTS_MAX = 200;
+
+export const FEED_KINDS = Object.freeze(['home', 'related']);
+/** 信息流噪音大，评论数不足的推荐帖不展开；feed 模式下 minComments 的默认值。 */
+export const FEED_MIN_COMMENTS_DEFAULT = 3;
+
 export const MAX_PEOPLE_DEFAULT = 200;
 export const MAX_PEOPLE_MIN = 1;
 export const MAX_PEOPLE_MAX = 500;
@@ -186,11 +195,12 @@ export const COMMENT_TEXT_MAX = 1000;
 // group 只遍历 groupUrls，不再展开关注/好友名单；仍与 following/friends/both
 // 并列，方便运营直接按入口类型创建任务并在报告里区分 sourceMode。
 // search = 指定主页直扫（pageUrls / profileUrls），不读关注/好友名单。
-export const SOURCE_MODES = Object.freeze(['following', 'friends', 'both', 'group', 'search']);
+// feed = 首页推荐信息流 / 相关帖子，只保留命中车辆术语的帖子，不读名单。
+export const SOURCE_MODES = Object.freeze(['following', 'friends', 'both', 'group', 'search', 'feed']);
 // dealer = 车商/经销商；exporter = 中国二手车出口商（供货方，单独筛选）。
 export const CUSTOMER_TYPES = Object.freeze(['dealer', 'exporter', 'importer', 'procurement', 'buyer']);
 export const RELATION_TYPES = Object.freeze(['sell', 'buy_intent', 'procure_intent']);
-export const CUSTOMER_SOURCES = Object.freeze(['following', 'friends', 'group', 'search', 'comment']);
+export const CUSTOMER_SOURCES = Object.freeze(['following', 'friends', 'group', 'search', 'comment', 'feed']);
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const FUTURE_TOLERANCE_MS = 60 * 60 * 1000;
@@ -755,8 +765,10 @@ export function convertPriceToUsd(price, currency, exchangeRates = DEFAULT_EXCHA
 /**
  * 参数默认值：
  *   source=both, xDays=30(1..90), maxPeople=200(1..500), maxDealers=50(1..100),
- *   maxPostsPerDealer=15(1..30), includeComments=true, maxCommentsPerPost=15(1..30),
- *   minComments=0(0..10000), includeOwnPages=false, pageUrls=[], groupUrls=[],
+ *   maxPostsPerDealer=15(1..30), maxPosts=50(1..200), feedKind=home(home/related),
+ *   includeComments=true, maxCommentsPerPost=15(1..30),
+ *   minComments=0(0..10000)，source=feed 时默认 3；
+ *   includeOwnPages=false, pageUrls=[], groupUrls=[],
  *   dryRun=true, headless=false,
  *   timeoutMs=1800000（60000..1800000）。
  * 节奏参数见 RHYTHM_DEFAULTS / RHYTHM_LIMITS。
@@ -778,7 +790,15 @@ export function normalizeParams(raw) {
   let source = 'both';
   if (input.source !== undefined && input.source !== null) {
     source = String(input.source).trim().toLowerCase();
-    if (!SOURCE_MODES.includes(source)) throw invalid('source must be following / friends / both / group / search');
+    if (!SOURCE_MODES.includes(source)) {
+      throw invalid('source must be following / friends / both / group / search / feed');
+    }
+  }
+
+  let feedKind = 'home';
+  if (input.feedKind !== undefined && input.feedKind !== null) {
+    feedKind = String(input.feedKind).trim().toLowerCase();
+    if (!FEED_KINDS.includes(feedKind)) throw invalid('feedKind must be home / related');
   }
 
   const regions = normalizeRegions(input.regions);
@@ -795,6 +815,13 @@ export function normalizeParams(raw) {
     MAX_POSTS_PER_DEALER_MAX,
     'maxPostsPerDealer',
   );
+  const maxPosts = asBoundedInteger(
+    input.maxPosts,
+    MAX_POSTS_DEFAULT,
+    MAX_POSTS_MIN,
+    MAX_POSTS_MAX,
+    'maxPosts',
+  );
   const maxCommentsPerPost = asBoundedInteger(
     input.maxCommentsPerPost,
     MAX_COMMENTS_PER_POST_DEFAULT,
@@ -804,7 +831,8 @@ export function normalizeParams(raw) {
   );
   const minComments = asBoundedInteger(
     input.minComments,
-    MIN_COMMENTS_DEFAULT,
+    // 首页推荐流噪音大：feed 默认只展开评论数 >= 3 的在售帖。
+    source === 'feed' ? FEED_MIN_COMMENTS_DEFAULT : MIN_COMMENTS_DEFAULT,
     MIN_COMMENTS_MIN,
     MIN_COMMENTS_MAX,
     'minComments',
@@ -868,6 +896,9 @@ export function normalizeParams(raw) {
     maxPeople,
     maxDealers,
     maxPostsPerDealer,
+    // source=feed 专用：单次最多分析的推荐帖数与入口类型（home/related）。
+    maxPosts,
+    feedKind,
     includeComments: asBoolean(input.includeComments, true, 'includeComments'),
     // 服务端配置了大模型时注入：评论不再用词典硬过滤，交给服务端 AI 读原帖+回复判定。
     aiClassify: asBoolean(input.aiClassify, false, 'aiClassify'),
@@ -875,8 +906,8 @@ export function normalizeParams(raw) {
     minComments,
     includeOwnPages: asBoolean(input.includeOwnPages, false, 'includeOwnPages'),
     // 只扫 groupUrls / pageUrls / profileUrls 时跳过关注/好友名单，避免新版 DOM
-    // 下空名单白等一整轮滚动。source=group/search 天然只看入口信息流。
-    skipLists: source === 'group' || source === 'search'
+    // 下空名单白等一整轮滚动。source=group/search/feed 天然只看入口信息流。
+    skipLists: source === 'group' || source === 'search' || source === 'feed'
       ? true
       : asBoolean(input.skipLists, false, 'skipLists'),
     pageUrls,
@@ -1840,6 +1871,34 @@ function normalizeReviewPost(raw) {
   };
 }
 
+/**
+ * 客户级评论聚合（W1-06 契约）：
+ *   postCount     窗口内采集到的该客户帖子数；
+ *   totalComments 这些帖子的评论数合计；
+ *   avgComments   平均每帖评论数，保留 1 位小数（0 帖为 0）；
+ *   maxComments   单帖最高评论数。
+ * commentCount 缺失/非法按 0 计，帖子本身仍计入 postCount。
+ */
+export function aggregateCommentStats(posts) {
+  const list = Array.isArray(posts) ? posts : [];
+  let postCount = 0;
+  let totalComments = 0;
+  let maxComments = 0;
+  for (const raw of list) {
+    postCount += 1;
+    const value = Number(raw?.commentCount);
+    const count = Number.isFinite(value) && value > 0 ? Math.round(value) : 0;
+    totalComments += count;
+    if (count > maxComments) maxComments = count;
+  }
+  const avgComments = postCount > 0
+    ? Math.round((totalComments / postCount) * 10) / 10
+    : 0;
+  return {
+    postCount, totalComments, avgComments, maxComments,
+  };
+}
+
 export function normalizeCustomer(raw) {
   const item = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const customerType = CUSTOMER_TYPES.includes(String(item.customerType))
@@ -1871,6 +1930,17 @@ export function normalizeCustomer(raw) {
 
   const contact = normalizeContact(item.contact);
   const recentPosts = toNullableNumber(item.recentPosts, { min: 0, max: 100000, integer: true }) ?? 0;
+  // 客户级评论聚合：postCount/totalComments/maxComments 由上游按窗口内帖子传入，
+  // avgComments 始终按当前合计重算，保证 totalComments >= maxComments 且自洽。
+  const postCount = toNullableNumber(item.postCount, { min: 0, max: 1000000, integer: true }) ?? 0;
+  const totalComments = toNullableNumber(item.totalComments, { min: 0, max: 1000000, integer: true }) ?? 0;
+  const maxComments = Math.min(
+    toNullableNumber(item.maxComments, { min: 0, max: 1000000, integer: true }) ?? 0,
+    totalComments,
+  );
+  const avgComments = postCount > 0
+    ? Math.round((totalComments / postCount) * 10) / 10
+    : 0;
   const derived = scoreCustomer({ customerType, vehicles: uniqueVehicles, recentPosts, contact });
   const confidence = roundConfidence(item.confidence ?? 0);
   const score = toNullableNumber(item.score, { min: 0, max: 1 }) ?? derived.score;
@@ -1927,6 +1997,9 @@ export function normalizeCustomer(raw) {
     name: stringOrNull(item.name),
     profileUrl,
     pageUrl,
+    // 帖子级去重键（source=feed）：服务端按 profileUrl + postUrl 判断
+    // 该帖是否已在最近批次出现过；其他来源可能为 null。
+    postUrl: sanitizeFacebookUrl(item.postUrl),
     customerType,
     segment: customerType === 'buyer' ? 'b2c' : 'b2b',
     countryCode: country.countryCode,
@@ -1952,6 +2025,10 @@ export function normalizeCustomer(raw) {
     tags,
     evidence,
     recentPosts,
+    postCount,
+    totalComments,
+    avgComments,
+    maxComments,
     lastPostAt: isoOrNull(item.lastPostAt),
     vehicles: uniqueVehicles,
   };
@@ -1983,9 +2060,27 @@ export function mergeCustomerRecords(customers) {
     }
     existing.confidence = Math.max(existing.confidence, customer.confidence);
     existing.recentPosts = Math.max(existing.recentPosts, customer.recentPosts);
+    // 同一人可能由主页帖与信息流作者两条记录合并：帖数与评论合计累加，
+    // 单帖最高取较大者，平均按合并后的合计重算。
+    existing.postCount += customer.postCount;
+    existing.totalComments += customer.totalComments;
+    existing.maxComments = Math.min(
+      Math.max(existing.maxComments, customer.maxComments),
+      existing.totalComments,
+    );
+    existing.avgComments = existing.postCount > 0
+      ? Math.round((existing.totalComments / existing.postCount) * 10) / 10
+      : 0;
     if (!existing.name && customer.name) existing.name = customer.name;
     if (!existing.profileUrl && customer.profileUrl) existing.profileUrl = customer.profileUrl;
     if (!existing.pageUrl && customer.pageUrl) existing.pageUrl = customer.pageUrl;
+    // 同一人可能有多条帖子记录：postUrl 取最新一帖，供服务端跨批次去重。
+    if (customer.postUrl && (
+      !existing.postUrl
+      || (customer.lastPostAt && (!existing.lastPostAt || customer.lastPostAt > existing.lastPostAt))
+    )) {
+      existing.postUrl = customer.postUrl;
+    }
     if ((SOURCE_RANK[customer.source] ?? 9) < (SOURCE_RANK[existing.source] ?? 9)) {
       existing.source = customer.source;
     }

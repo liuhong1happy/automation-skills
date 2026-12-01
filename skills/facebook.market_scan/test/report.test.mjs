@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import {
   MAX_REPORT_BYTES,
+  aggregateCommentStats,
   buildMarketReport,
   mergeCustomerRecords,
   normalizeCustomer,
@@ -62,11 +63,13 @@ test('normalizeCustomer: fixed shape, country fields and vehicle caps', () => {
   }));
   assert.ok(normalized);
   assert.deepEqual(Object.keys(normalized), [
-    'uid', 'name', 'profileUrl', 'pageUrl', 'customerType', 'segment',
+    'uid', 'name', 'profileUrl', 'pageUrl', 'postUrl', 'customerType', 'segment',
     'countryCode', 'countryName', 'region', 'city', 'countrySource', 'countryConfidence',
     'groupId', 'groupUrl', 'groupName',
     'language', 'confidence', 'score', 'grade', 'source', 'isNew', 'socialAccounts',
-    'contact', 'notes', 'tags', 'evidence', 'recentPosts', 'lastPostAt', 'vehicles',
+    'contact', 'notes', 'tags', 'evidence', 'recentPosts',
+    'postCount', 'totalComments', 'avgComments', 'maxComments',
+    'lastPostAt', 'vehicles',
   ]);
   assert.equal(normalized.vehicles.length, 30);
   assert.equal(normalized.segment, 'b2b');
@@ -229,4 +232,181 @@ test('scoreCustomer: deterministic score and grade', () => {
   assert.deepEqual(scoreCustomer({
     customerType: 'dealer', vehicles: [], recentPosts: 0, contact: null,
   }), { score: 0.37, grade: 'C' });
+});
+
+test('aggregateCommentStats: aggregates multiple posts with 1-decimal average', () => {
+  const stats = aggregateCommentStats([
+    { commentCount: 3 },
+    { commentCount: 0 },
+    { commentCount: 7 },
+  ]);
+  assert.deepEqual(stats, {
+    postCount: 3,
+    totalComments: 10,
+    avgComments: 3.3,
+    maxComments: 7,
+  });
+});
+
+test('aggregateCommentStats: 0 posts yields all zeros and no NaN average', () => {
+  const expected = {
+    postCount: 0, totalComments: 0, avgComments: 0, maxComments: 0,
+  };
+  assert.deepEqual(aggregateCommentStats([]), expected);
+  assert.deepEqual(aggregateCommentStats(undefined), expected);
+});
+
+test('aggregateCommentStats: missing commentCount counts post but adds 0 comments', () => {
+  const stats = aggregateCommentStats([
+    { commentCount: null },
+    {},
+    { commentCount: 5 },
+  ]);
+  assert.deepEqual(stats, {
+    postCount: 3,
+    totalComments: 5,
+    avgComments: 1.7,
+    maxComments: 5,
+  });
+});
+
+test('normalizeCustomer: preserves customer-level comment aggregates', () => {
+  const normalized = normalizeCustomer(customer('rates', {
+    postCount: 3,
+    totalComments: 9,
+    avgComments: 1.5,
+    maxComments: 6,
+  }));
+  assert.equal(normalized.postCount, 3);
+  assert.equal(normalized.totalComments, 9);
+  // avgComments 以合计重算，覆盖上游可能不一致的值。
+  assert.equal(normalized.avgComments, 3);
+  assert.equal(normalized.maxComments, 6);
+});
+
+test('mergeCustomerRecords: sums aggregates across records for the same person', () => {
+  const merged = mergeCustomerRecords([
+    customer('agg', { profileUrl: 'https://www.facebook.com/agg.autos', postCount: 2, totalComments: 4, maxComments: 3 }),
+    customer('agg', { profileUrl: 'https://www.facebook.com/agg.autos', postCount: 1, totalComments: 5, maxComments: 5 }),
+  ]);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].postCount, 3);
+  assert.equal(merged[0].totalComments, 9);
+  assert.equal(merged[0].avgComments, 3);
+  assert.equal(merged[0].maxComments, 5);
+});
+
+test('mergeCustomerRecords: recentPosts is max while postCount is summed (not interchangeable)', () => {
+  // 主页记录 10 帖 + 信息流同人 2 帖：postCount 累加为 12，recentPosts 只取最大值 10。
+  // manifest 已按此语义分别描述两个字段，避免下游把二者当等价。
+  const merged = mergeCustomerRecords([
+    customer('multi', {
+      profileUrl: 'https://www.facebook.com/multi.autos',
+      recentPosts: 10,
+      postCount: 10,
+      totalComments: 20,
+      maxComments: 6,
+    }),
+    customer('multi', {
+      profileUrl: 'https://www.facebook.com/multi.autos',
+      recentPosts: 2,
+      postCount: 2,
+      totalComments: 4,
+      maxComments: 3,
+    }),
+  ]);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].recentPosts, 10);
+  assert.equal(merged[0].postCount, 12);
+  assert.equal(merged[0].totalComments, 24);
+  // avgComments 按合并后的合计重算：24 / 12 = 2。
+  assert.equal(merged[0].avgComments, 2);
+  assert.equal(merged[0].maxComments, 6);
+});
+
+test('comment aggregates: profile path counts all window posts while feed path counts judged posts', () => {
+  // 个人主页路径：窗口内全部已采集帖子进入聚合（含 1 条判为 ignore 的帖子）→ 分母 3。
+  const profileStats = aggregateCommentStats([
+    { commentCount: 2 },
+    { commentCount: 0 },
+    { commentCount: null },
+  ]);
+  assert.equal(profileStats.postCount, 3);
+  assert.equal(profileStats.totalComments, 2);
+  assert.equal(profileStats.avgComments, 0.7);
+
+  // 群组/自有主页信息流路径：只有判定入客户的帖子各生成一条记录，合并后分母 2。
+  const feed = mergeCustomerRecords([
+    customer('feed', { profileUrl: 'https://www.facebook.com/feed.autos', recentPosts: 1, postCount: 1, totalComments: 1, maxComments: 1 }),
+    customer('feed', { profileUrl: 'https://www.facebook.com/feed.autos', recentPosts: 1, postCount: 1, totalComments: 1, maxComments: 1 }),
+  ]);
+  assert.equal(feed.length, 1);
+  assert.equal(feed[0].postCount, 2);
+  assert.equal(feed[0].totalComments, 2);
+  assert.equal(feed[0].avgComments, 1);
+  // 两种来源的 avgComments 不可直接比较（分母口径不同），manifest 已分别说明。
+  assert.notEqual(profileStats.avgComments, feed[0].avgComments);
+});
+
+test('normalizeCustomer: carries postUrl for cross-batch dedupe', () => {
+  const normalized = normalizeCustomer(customer('feed', {
+    source: 'feed',
+    postUrl: 'https://www.facebook.com/feed.autos/posts/42',
+  }));
+  assert.equal(normalized.source, 'feed');
+  assert.equal(normalized.profileUrl, 'https://www.facebook.com/feedautos');
+  assert.equal(normalized.postUrl, 'https://www.facebook.com/feed.autos/posts/42');
+
+  // 非 facebook / 非法地址一律置空，不能把站外链接带进报告。
+  assert.equal(normalizeCustomer(customer('bad', { postUrl: 'https://evil.example/x' })).postUrl, null);
+});
+
+test('mergeCustomerRecords: keeps the newest postUrl for the same person', () => {
+  const merged = mergeCustomerRecords([
+    customer('dedupe', {
+      profileUrl: 'https://www.facebook.com/dedupe.autos',
+      source: 'feed',
+      postUrl: 'https://www.facebook.com/dedupe.autos/posts/1',
+      lastPostAt: '2026-11-20T10:00:00.000Z',
+    }),
+    customer('dedupe', {
+      profileUrl: 'https://www.facebook.com/dedupe.autos',
+      source: 'feed',
+      postUrl: 'https://www.facebook.com/dedupe.autos/posts/2',
+      lastPostAt: '2026-11-21T10:00:00.000Z',
+    }),
+  ]);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].postUrl, 'https://www.facebook.com/dedupe.autos/posts/2');
+});
+
+test('buildMarketReport: source=feed is written into the report', () => {
+  const report = buildMarketReport({
+    sourceMode: 'feed',
+    scanned: 1,
+    customers: [customer('feed', {
+      source: 'feed',
+      postUrl: 'https://www.facebook.com/feedautos/posts/9',
+    })],
+    skipped: [{ stage: 'feed', target: 'https://www.facebook.com/', reason: 'post_limit_reached' }],
+  });
+  assert.equal(report.sourceMode, 'feed');
+  assert.equal(report.customers[0].source, 'feed');
+  assert.equal(report.customers[0].profileUrl, 'https://www.facebook.com/feedautos');
+  assert.equal(report.customers[0].postUrl, 'https://www.facebook.com/feedautos/posts/9');
+  assert.ok(report.skipped.some((entry) => entry.reason === 'post_limit_reached'));
+});
+
+test('buildMarketReport: report keeps aggregates and stays self-consistent', () => {
+  const report = buildMarketReport({
+    scanned: 1,
+    customers: [customer('keep', { postCount: 2, totalComments: 8, maxComments: 6 })],
+  });
+  assert.equal(report.customers.length, 1);
+  const [entry] = report.customers;
+  assert.equal(entry.postCount, 2);
+  assert.equal(entry.totalComments, 8);
+  assert.equal(entry.avgComments, 4);
+  assert.equal(entry.maxComments, 6);
+  assert.ok(entry.totalComments >= entry.maxComments);
 });

@@ -1,7 +1,7 @@
 // facebook.audience_analyze 的纯函数层：
 //   - normalizeParams                 参数默认值与边界
 //   - parseFacebookTime / isWithinWindow  时间窗过滤
-//   - classifyPerson                  词典加权画像（dealer / importer / buyer_intent）
+//   - classifyPerson                  词典加权画像（dealer / importer / procurement / buyer_intent）
 //   - parseProfileLink / parsePostPermalink / filterProfileLinks  链接归一
 //   - buildListUrl                    关注/好友列表地址
 //   - buildAnalysisResult             输出形状固定化（确定性、限量）
@@ -20,6 +20,9 @@ export const X_DAYS_MIN = 1;
 export const X_DAYS_MAX = 180;
 
 export const MAX_PEOPLE_DEFAULT = 200;
+// §2.9.3: the suggested list is algorithmically generated and usually short, so
+// its default cap is smaller than following/friends.
+export const MAX_PEOPLE_SUGGESTED_DEFAULT = 100;
 export const MAX_PEOPLE_MIN = 1;
 export const MAX_PEOPLE_MAX = 500;
 
@@ -44,9 +47,17 @@ export const REVIEW_LIMIT = 50;
 /** 任务下发的黑名单入口上限；服务端按公司维护，单次注入不会超过这个量级。 */
 export const BLACKLIST_LIMIT = 500;
 
-export const SOURCES = Object.freeze(['following', 'friends', 'both']);
-// dealer = 车商/经销商；exporter = 中国二手车出口商（供货方）
-export const LEAD_TYPES = Object.freeze(['dealer', 'exporter', 'importer', 'buyer_intent']);
+export const SOURCES = Object.freeze(['following', 'friends', 'both', 'suggested']);
+// dealer = 车商/经销商；exporter = 中国二手车出口商（供货方）；
+// procurement = 明确以采购/寻源身份出现的 B 端（sourcing / procurement / buyer for…）。
+export const LEAD_TYPES = Object.freeze(['dealer', 'exporter', 'importer', 'procurement', 'buyer_intent']);
+
+/** 推荐人员：共同好友数阈值，0 表示不过滤。 */
+export const MIN_MUTUAL_FRIENDS_DEFAULT = 0;
+export const MIN_MUTUAL_FRIENDS_MIN = 0;
+export const MIN_MUTUAL_FRIENDS_MAX = 100;
+/** excludeExisting 收集关注/好友名单时的上限，避免为去重把全量名单滚完。 */
+export const EXISTING_AUDIENCE_LIMIT = 2000;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** 允许少量时钟偏差 / 时区误差的未来时间。 */
@@ -86,6 +97,60 @@ export function looksLikeChinaExporter({ countryCode = '', texts = [] } = {}) {
   if (!body) return false;
   if (CHINESE_SCRIPT.test(body)) return true;
   return CHINA_MARKERS.test(body) && EXPORT_MARKERS.test(body);
+}
+
+/* ------------------------------------------------------------------ */
+/* 推荐人员卡片（source=suggested）                                     */
+/* ------------------------------------------------------------------ */
+
+// 「People you may know」/「Suggested for you」卡片上的共同好友文案。
+// 多语言都要认，且只取卡片里明确写出的数字；没有数字就当 0（不猜）。
+const MUTUAL_FRIENDS_PATTERNS = Object.freeze([
+  /\b(\d{1,4})\s+(?:other\s+)?mutual\s+friends?\b/i,
+  /\b(\d{1,4})\s+friends?\s+in\s+common\b/i,
+  /\b(\d{1,4})\s+(?:amis?|amies?)\s+en\s+commun\b/i,
+  /\b(\d{1,4})\s+amigos?\s+en\s+com[uú]n\b/i,
+  /\b(\d{1,4})\s+общих\s+друзей\b/i,
+  /(\d{1,4})\s*(?:个|位|名)?\s*共同好友/,
+  /(?:共同好友|好友推荐)\s*(\d{1,4})/,
+]);
+
+/** 从推荐卡片文本解析共同好友数；解析不到返回 0。 */
+export function parseMutualFriends(rawText) {
+  const text = cleanInline(rawText);
+  if (!text) return 0;
+  for (const pattern of MUTUAL_FRIENDS_PATTERNS) {
+    const match = pattern.exec(text);
+    if (!match) continue;
+    const count = Number(match[1]);
+    if (Number.isFinite(count) && count >= 0) return Math.min(9999, Math.round(count));
+  }
+  return 0;
+}
+
+/** signals[] 里的共同好友证据（需求 §2.9.3）。 */
+export function mutualFriendsSignal(count) {
+  const n = Number(count);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return { type: 'mutual_friends', text: `${Math.round(n)} mutual friends`, url: null, postedAt: null };
+}
+
+const SUGGESTED_PAGE_MARKERS = /\b(?:public\s+page|page|business|company|dealership|showroom|car\s+lot|auto\s+yard|agency|store|shop)\b|公共主页|主页|公司|商家|门店|车行/i;
+const SUGGESTED_PAGE_ACTION = /(?:^|[\s|·])(?:like|follow)(?:$|[\s|·])/i;
+const SUGGESTED_PERSON_ACTION = /\b(?:add friend|add friends)\b|加好友/i;
+
+/**
+ * 推荐卡片是个人还是公共主页：有「加好友」按钮一律按个人；
+ * 有 Like/Follow 按钮且带 Page/公司/车行等类别词时按主页。
+ * Facebook 的 URL 无法可靠区分两者，这里只做卡片文本的 best-effort 判断。
+ */
+export function suggestedProfileType(rawText) {
+  const text = cleanInline(rawText);
+  if (!text) return 'person';
+  if (SUGGESTED_PERSON_ACTION.test(text)) return 'person';
+  if (SUGGESTED_PAGE_MARKERS.test(text) && SUGGESTED_PAGE_ACTION.test(text)) return 'page';
+  if (/\bpublic\s+page\b|公共主页/i.test(text)) return 'page';
+  return 'person';
 }
 
 export function cleanText(value) {
@@ -144,14 +209,17 @@ function asOptionalAbsoluteDir(value, name) {
 
 /**
  * 参数归一：
- *   source          following / friends / both，默认 following
- *   xDays           默认 30，1..180
- *   maxPeople       默认 200，1..500
- *   minConfidence   默认 0.6，0..1（服务端还会再按 0.6 过滤入线索）
- *   dryRun          默认 true（P0 只出报告，不建线索）
- *   accountRef      默认 facebook-main
- *   headless        默认 false（Facebook 有头更稳定）
- *   timeoutMs       默认 900000，60000..1800000（sidecar 外层上限）
+ *   source                following / friends / both / suggested，默认 following
+ *   xDays                 默认 30，1..180
+ *   maxPeople             默认 200（source=suggested 时默认 100），1..500
+ *   minConfidence         默认 0.6，0..1（服务端还会再按 0.6 过滤入线索）
+ *   minMutualFriends      suggested 专用：共同好友数下限，默认 0，0..100
+ *   includeSuggestedPages suggested 专用：是否分析推荐主页，默认 false
+ *   excludeExisting       suggested 专用：跳过已在关注/好友名单中的 uid，默认 true
+ *   dryRun                默认 true（P0 只出报告，不建线索）
+ *   accountRef            默认 facebook-main
+ *   headless              默认 false（Facebook 有头更稳定）
+ *   timeoutMs             默认 900000，60000..1800000（sidecar 外层上限）
  */
 export function normalizeParams(raw) {
   const input = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
@@ -171,13 +239,14 @@ export function normalizeParams(raw) {
   if (input.source !== undefined && input.source !== null) {
     source = String(input.source).trim().toLowerCase();
     if (!SOURCES.includes(source)) {
-      throw invalid('source must be one of following / friends / both');
+      throw invalid('source must be one of following / friends / both / suggested');
     }
   }
 
   const xDays = asBoundedInteger(input.xDays, X_DAYS_DEFAULT, X_DAYS_MIN, X_DAYS_MAX, 'xDays');
+  const maxPeopleDefault = source === 'suggested' ? MAX_PEOPLE_SUGGESTED_DEFAULT : MAX_PEOPLE_DEFAULT;
   const maxPeople = asBoundedInteger(
-    input.maxPeople, MAX_PEOPLE_DEFAULT, MAX_PEOPLE_MIN, MAX_PEOPLE_MAX, 'maxPeople',
+    input.maxPeople, maxPeopleDefault, MAX_PEOPLE_MIN, MAX_PEOPLE_MAX, 'maxPeople',
   );
   const minConfidence = asBoundedNumber(
     input.minConfidence,
@@ -185,6 +254,13 @@ export function normalizeParams(raw) {
     MIN_CONFIDENCE_MIN,
     MIN_CONFIDENCE_MAX,
     'minConfidence',
+  );
+  const minMutualFriends = asBoundedInteger(
+    input.minMutualFriends,
+    MIN_MUTUAL_FRIENDS_DEFAULT,
+    MIN_MUTUAL_FRIENDS_MIN,
+    MIN_MUTUAL_FRIENDS_MAX,
+    'minMutualFriends',
   );
   const timeoutMs = Math.min(
     Math.max(asInteger(input.timeoutMs, TIMEOUT_DEFAULT, 'timeoutMs'), TIMEOUT_MIN),
@@ -198,10 +274,13 @@ export function normalizeParams(raw) {
     xDays,
     maxPeople,
     minConfidence,
+    minMutualFriends,
     blacklistUrls,
     dryRun: asBoolean(input.dryRun, true, 'dryRun'),
     resetLocalCache: asBoolean(input.resetLocalCache, false, 'resetLocalCache'),
     headless: asBoolean(input.headless, false, 'headless'),
+    includeSuggestedPages: asBoolean(input.includeSuggestedPages, false, 'includeSuggestedPages'),
+    excludeExisting: asBoolean(input.excludeExisting, true, 'excludeExisting'),
     timeoutMs,
     profileDir: asOptionalAbsoluteDir(input.profileDir, 'profileDir'),
   };
@@ -493,6 +572,18 @@ const IMPORTER_POST_TERMS = Object.freeze([
   '进口', '清关', '报关', '到港', '集装箱',
 ]);
 
+// procurement 只收「明确以采购/寻源身份出现」的强词。刻意不含 import /
+// importer：进口商有自己的类别，不能因为简介里有 import 就改判 procurement。
+const PROCUREMENT_BIO_TERMS = Object.freeze([
+  'sourcing', 'procurement', 'purchasing', 'buyer for', 'procurement manager',
+  'purchasing manager', 'sourcing manager', '采购', '采购经理', '进口采购',
+]);
+
+// 与简介同源，只认明确的采购/寻源强词；不把一般的「we buy」当成采购身份。
+const PROCUREMENT_POST_TERMS = Object.freeze([
+  'sourcing', 'procurement', 'purchasing', 'buyer for', '采购', '采购经理', '进口采购',
+]);
+
 const INTENT_TERMS = Object.freeze([
   'looking for', 'look for', 'want to buy', 'wanna buy', 'want a car', 'need a car',
   'need cars', 'searching for', 'seeking', 'anyone selling', 'who is selling',
@@ -566,10 +657,12 @@ function normalizeCountryCodeField(value) {
  *   leadType 为空字符串表示没有足够信号。
  *
  * 规则：
- *   - dealer / importer / buyer_intent 三套词典分别加权；
+ *   - dealer / importer / procurement / buyer_intent 四套词典分别加权；
  *   - 强简介词给基础分，近期帖子每命中一条加 0.12（最多 3 条）；
  *   - 否定词（job/mechanic/repair/出租…）扣分；
- *   - buyer_intent 只在没有更强的 dealer/importer 信号时生效，避免把车商
+ *   - procurement 只认 sourcing / procurement / purchasing / buyer for / 采购 等
+ *     明确强词，且分数不弱于 dealer/importer 才成立（不把 importer 一律改判）；
+ *   - buyer_intent 只在没有更强的 B 端信号时生效，避免把车商
  *     自己的售车帖误判成 C 端意向。
  */
 export function classifyPerson({ headline = '', posts = [], xDays = X_DAYS_DEFAULT, now = new Date() } = {}) {
@@ -602,18 +695,22 @@ export function classifyPerson({ headline = '', posts = [], xDays = X_DAYS_DEFAU
 
   const dealerBio = matchTerms(bioLower, DEALER_BIO_TERMS);
   const importerBio = matchTerms(bioLower, IMPORTER_BIO_TERMS);
+  const procurementBio = matchTerms(bioLower, PROCUREMENT_BIO_TERMS);
   const intentBio = isNegated(bioLower) ? [] : matchTerms(bioLower, INTENT_TERMS);
 
   const dealerPosts = [];
   const importerPosts = [];
+  const procurementPosts = [];
   const intentPosts = [];
   for (const post of recent) {
     const textLower = post.text.toLowerCase();
     const d = matchTerms(textLower, DEALER_POST_TERMS);
     const i = matchTerms(textLower, IMPORTER_POST_TERMS);
+    const p = matchTerms(textLower, PROCUREMENT_POST_TERMS);
     const n = isNegated(textLower) ? [] : matchTerms(textLower, INTENT_TERMS);
     if (d.length) dealerPosts.push({ post, terms: d });
     if (i.length) importerPosts.push({ post, terms: i });
+    if (p.length) procurementPosts.push({ post, terms: p });
     if (n.length) intentPosts.push({ post, terms: n });
   }
 
@@ -627,15 +724,33 @@ export function classifyPerson({ headline = '', posts = [], xDays = X_DAYS_DEFAU
     + Math.min(0.36, importerPosts.length * 0.12)
     - penalty,
   );
+  const procurementScore = clamp01(
+    (procurementBio.length ? 0.55 + Math.min(0.15, (procurementBio.length - 1) * 0.05) : 0)
+    + Math.min(0.36, procurementPosts.length * 0.12)
+    - penalty,
+  );
   const intentScore = clamp01(
     (intentBio.length ? 0.5 : 0)
     + (intentPosts.length ? 0.6 + Math.min(0.3, (intentPosts.length - 1) * 0.08) : 0)
     - penalty,
   );
 
-  const scores = { dealer: dealerScore, importer: importerScore, buyer_intent: intentScore };
+  const scores = {
+    dealer: dealerScore,
+    importer: importerScore,
+    procurement: procurementScore,
+    buyer_intent: intentScore,
+  };
   let leadType = '';
   let confidence = 0;
+  // procurement 只在有明确强词、且分数**不弱于** dealer/importer 时才成立。
+  // 这样普通 importer/dealer 不会被「import / car sales」顺带改判。
+  if (procurementScore >= 0.35
+    && procurementScore >= dealerScore - 1e-9
+    && procurementScore >= importerScore - 1e-9) {
+    leadType = 'procurement';
+    confidence = procurementScore;
+  }
   // dealer > importer > buyer_intent 的优先级用于同分；分数明显更高者胜出。
   for (const type of ['dealer', 'importer', 'buyer_intent']) {
     if (scores[type] > confidence + 1e-9) {
@@ -643,10 +758,17 @@ export function classifyPerson({ headline = '', posts = [], xDays = X_DAYS_DEFAU
       leadType = type;
     }
   }
-  // 车商/进口商的强信号存在时，不让 C 端意向抢走判定。
-  if ((dealerScore >= 0.55 || importerScore >= 0.55) && leadType === 'buyer_intent') {
-    leadType = importerScore > dealerScore ? 'importer' : 'dealer';
-    confidence = Math.max(dealerScore, importerScore);
+  // 车商/进口商/采购方的强信号存在时，不让 C 端意向抢走判定。
+  if (leadType === 'buyer_intent') {
+    const b2b = [
+      ['dealer', dealerScore],
+      ['importer', importerScore],
+      ['procurement', procurementScore],
+    ].filter(([, score]) => score >= 0.55).sort((a, b) => b[1] - a[1])[0];
+    if (b2b) {
+      leadType = b2b[0];
+      confidence = b2b[1];
+    }
   }
   if (confidence < 0.35) {
     return {
@@ -655,7 +777,12 @@ export function classifyPerson({ headline = '', posts = [], xDays = X_DAYS_DEFAU
       signals: [],
       lastPostAt: recent[0]?.at?.toISOString() ?? null,
       postCount: recent.length,
-      categoryScores: { dealer: round4(dealerScore), importer: round4(importerScore), buyer_intent: round4(intentScore) },
+      categoryScores: {
+        dealer: round4(dealerScore),
+        importer: round4(importerScore),
+        procurement: round4(procurementScore),
+        buyer_intent: round4(intentScore),
+      },
     };
   }
 
@@ -664,6 +791,8 @@ export function classifyPerson({ headline = '', posts = [], xDays = X_DAYS_DEFAU
     addSignal('bio', bio, null);
   } else if (leadType === 'importer' && importerBio.length) {
     addSignal('bio', bio, null);
+  } else if (leadType === 'procurement' && procurementBio.length) {
+    addSignal('bio', bio, null);
   } else if (leadType === 'buyer_intent' && intentBio.length) {
     addSignal('bio', bio, null);
   }
@@ -671,7 +800,9 @@ export function classifyPerson({ headline = '', posts = [], xDays = X_DAYS_DEFAU
     ? dealerPosts
     : leadType === 'importer'
       ? importerPosts
-      : intentPosts;
+      : leadType === 'procurement'
+        ? procurementPosts
+        : intentPosts;
   for (const { post } of evidencePosts) {
     addSignal('post', post.text, post.url, post.at);
     if (signals.length >= SIGNALS_PER_PERSON) break;
@@ -683,7 +814,12 @@ export function classifyPerson({ headline = '', posts = [], xDays = X_DAYS_DEFAU
     signals: signals.slice(0, SIGNALS_PER_PERSON),
     lastPostAt: recent[0]?.at?.toISOString() ?? null,
     postCount: recent.length,
-    categoryScores: { dealer: round4(dealerScore), importer: round4(importerScore), buyer_intent: round4(intentScore) },
+    categoryScores: {
+      dealer: round4(dealerScore),
+      importer: round4(importerScore),
+      procurement: round4(procurementScore),
+      buyer_intent: round4(intentScore),
+    },
   };
 }
 
@@ -904,7 +1040,7 @@ export function defaultListUrl(kind) {
 /* 结果整形                                                             */
 /* ------------------------------------------------------------------ */
 
-const VALID_SIGNAL_TYPES = new Set(['bio', 'post', 'page', 'page_category', 'headline']);
+const VALID_SIGNAL_TYPES = new Set(['bio', 'post', 'page', 'page_category', 'headline', 'mutual_friends']);
 
 function normalizeSignal(raw) {
   const item = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
@@ -968,7 +1104,9 @@ export function normalizePerson(raw) {
     pageUrl: stringOrNull(item.pageUrl),
     profileType: item.profileType === 'page' ? 'page' : 'person',
     headline: truncate(item.headline, 500) || null,
-    source: item.source === 'friends' ? 'friends' : 'following',
+    source: item.source === 'friends'
+      ? 'friends'
+      : (item.source === 'suggested' ? 'suggested' : 'following'),
     leadType,
     confidence,
     // 需求 21 §4：关注/好友名单的国家标签。旧报告缺这些字段时给
@@ -1123,6 +1261,8 @@ export function buildAnalysisResult({
 
 /** 由来源生成台账提示：只读观察，不代表执行过写操作。 */
 export function actionHintsFor(source) {
+  // 推荐人员只做「发现 + 画像」，既没关注也没加好友，不写任何台账提示。
+  if (source === 'suggested') return [];
   if (source === 'friends') {
     return [{
       action: 'add_friend',

@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
   "id": "facebook.audience_analyze",
-  "version": "0.2.8",
+  "version": "0.2.9",
   "name": "Facebook 人群画像",
-  "summary": "只读分析运营账号的关注/好友名单：逐人打开主页与近 X 天帖子，用可解释的词典加权判定 dealer / importer / buyer_intent，输出带证据链接与置信度的确定性报告。",
-  "description": "只读的人群分析 skill：用已登录的持久 Chrome profile 打开 https://www.facebook.com/me/following 与/或 /me/friends，滚动读取名单；再逐个打开人员主页，抽取姓名、简介/类别、公共主页链接与近 xDays 天帖子；用固定词典与权重给出 leadType（dealer / importer / buyer_intent）、confidence（0–1）与 signals[]（原句 + 证据链接）。dryRun 默认 true：本 skill 只产出报告，不创建用户/线索，也不做点赞、关注、加好友、私信、评论或发帖等任何写操作；入线索由服务端在 dryRun=false 且 confidence >= 0.6、近 30 天有帖子时完成。登录态必须由持久 profile 提供（accountRef=facebook-main）：遇到登录墙、检查点、风控/限流提示、名单不可见时抛 need_human，不自动登录、不绕过验证码；风控命中后建议停跑至少 24 小时并人工处理。\n\n行为约定：\n- source=following|friends|both，默认 following；both 时先关注后好友，按 profileUrl 去重（先出现者优先）。\n- 每个人的 leadType 由纯函数词典加权得出：简介强词给基础分，近期帖子命中每条 +0.12（最多 3 条），求职/维修/出租等否定词扣分；车商/进口商的强信号存在时，其售车帖不会被误判为 buyer_intent。\n- 只统计 xDays 窗口内、时间可解析的帖子；时间缺失的帖子不作为「近期」证据。\n- 输出是确定性的；每人在 confidence 之后输出 countryCode / countryName / region / city / countrySource / countryConfidence 国家标签（需求 21 §4）。：people 按 confidence 降序、uid 升序，最多 maxPeople 条；skipped 去重后按 stage/target/reason 排序，最多 200 条。\n- 无法归类的人记入 skipped(no_signal)，不进入 people；名单或主页不可访问、检查点、限流分别回 need_human / page_load_timeout，不重试副作用。\n- 每打开一个主页间隔 3–6 秒随机化；单人最多读取 60 条原始帖子。\n- 已知限制：Facebook URL 无法可靠区分个人主页与公共主页，单段 vanity 路径按个人处理（best-effort）；选择器依赖 role=article、data-ad-preview=message、<time> 等相对稳定的结构，改版后可能抽不到；价格/地区/意向为关键词启发式，抽不到时字段为 null，绝不臆造。\n\n错误码：除契约内置的 need_human / page_load_timeout / browser_launch_failed 外，还使用 invalid_params（参数校验失败）与 no_data_found（名单可访问但 0 人可读，区别于成功空结果）。",
+  "summary": "只读分析运营账号的关注/好友名单与推荐人员：逐人打开主页与近 X 天帖子，用可解释的词典加权判定 dealer / importer / procurement / buyer_intent，输出带证据链接与置信度的确定性报告。",
+  "description": "只读的人群分析 skill：用已登录的持久 Chrome profile 打开 https://www.facebook.com/me/following、/me/friends，或 source=suggested 时的 /friends/「People you may know」与首页「Suggested for you」人员卡，滚动读取名单；再逐个打开人员主页，抽取姓名、简介/类别、公共主页链接与近 xDays 天帖子；用固定词典与权重给出 leadType（dealer / importer / exporter / procurement / buyer_intent）、confidence（0–1）与 signals[]（原句 + 证据链接）。dryRun 默认 true：本 skill 只产出报告，不创建用户/线索，也不做点赞、关注、加好友、私信、评论或发帖等任何写操作；入线索由服务端在 dryRun=false 且 confidence >= 0.6、近 30 天有帖子时完成。登录态必须由持久 profile 提供（accountRef=facebook-main）：遇到登录墙、检查点、风控/限流提示、名单不可见时抛 need_human，不自动登录、不绕过验证码；风控命中后建议停跑至少 24 小时并人工处理。\n\n行为约定：\n- source=following|friends|both|suggested，默认 following；both 时先关注后好友，按 profileUrl 去重（先出现者优先）。\n- source=suggested 只读采集推荐人员：打开 /friends/ 与首页，滚动并对「查看更多 / see more」展开按钮派发合成事件以加载更多；**绝不点击关注、加好友、点赞、私信**。输出 people[].source=\"suggested\"，signals[] 增加 {type:\"mutual_friends\", text:\"N mutual friends\"}。\n- suggested 支持 minMutualFriends（0–100，默认 0，按共同好友数过滤）、includeSuggestedPages（默认 false；true 时允许 profileType=page）、excludeExisting（默认 true；跳过已在关注/好友名单中的 uid，同一 uid 只保留一次）。\n- 每个人的 leadType 由纯函数词典加权得出：简介强词给基础分，近期帖子命中每条 +0.12（最多 3 条），求职/维修/出租等否定词扣分；procurement 只在出现明确强词（sourcing / procurement / purchasing / buyer for / 采购 / 采购经理 / 进口采购）且分数不弱于 dealer/importer 时成立，不把普通 importer 改判；B 端强信号存在时，其售车帖不会被误判为 buyer_intent。\n- 只统计 xDays 窗口内、时间可解析的帖子；时间缺失的帖子不作为「近期」证据。\n- 输出是确定性的；每人在 confidence 之后输出 countryCode / countryName / region / city / countrySource / countryConfidence 国家标签（需求 21 §4）。：people 按 confidence 降序、uid 升序，最多 maxPeople 条；skipped 去重后按 stage/target/reason 排序，最多 200 条。\n- 无法归类的人记入 skipped(no_signal)，不进入 people；名单或主页不可访问、检查点、限流分别回 need_human / page_load_timeout，不重试副作用。\n- 每打开一个主页间隔 3–6 秒随机化；单人最多读取 60 条原始帖子。\n- 已知限制：Facebook URL 无法可靠区分个人主页与公共主页，单段 vanity 路径按个人处理（best-effort）；suggested 的个人/主页判断来自卡片文本（加好友 / Like / 类别词），改版后可能退化；选择器依赖 role=article、data-ad-preview=message、<time> 等相对稳定的结构，改版后可能抽不到；价格/地区/意向为关键词启发式，抽不到时字段为 null，绝不臆造。\n\n错误码：除契约内置的 need_human / page_load_timeout / browser_launch_failed 外，还使用 invalid_params（参数校验失败）与 no_data_found（名单可访问但 0 人可读，区别于成功空结果）。",
   "icon": "icon.svg",
   "category": "collect",
   "tags": [
@@ -15,7 +15,9 @@
     "只读",
     "dealer",
     "importer",
+    "procurement",
     "buyer_intent",
+    "suggested",
     "国家标签"
   ],
   "author": "ops-platform",
@@ -43,7 +45,7 @@
       "type": "string",
       "required": false,
       "default": "following",
-      "description": "分析哪份名单：following / friends / both，默认 following"
+      "description": "分析哪份名单：following / friends / both / suggested，默认 following；suggested 只读采集「你可能认识 / Suggested for you」推荐人员"
     },
     {
       "name": "xDays",
@@ -57,7 +59,7 @@
       "type": "integer",
       "required": false,
       "default": 200,
-      "description": "本次最多分析人数，默认 200，范围 1–500"
+      "description": "本次最多分析人数，范围 1–500；默认 200，source=suggested 时默认 100"
     },
     {
       "name": "minConfidence",
@@ -65,6 +67,27 @@
       "required": false,
       "default": 0.6,
       "description": "报告标注的入线索最低置信度，默认 0.6；服务端会再次校验"
+    },
+    {
+      "name": "minMutualFriends",
+      "type": "integer",
+      "required": false,
+      "default": 0,
+      "description": "仅 source=suggested：只分析共同好友数 ≥ N 的人，默认 0（不过滤），范围 0–100"
+    },
+    {
+      "name": "includeSuggestedPages",
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "仅 source=suggested：是否一并分析推荐公共主页；true 时允许 profileType=page，默认 false"
+    },
+    {
+      "name": "excludeExisting",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "仅 source=suggested：跳过已在关注/好友名单中的 uid，并保证同一 uid 只分析一次；默认 true"
     },
     {
       "name": "dryRun",
@@ -118,7 +141,7 @@
     {
       "name": "source",
       "type": "string",
-      "description": "本次分析的名单：following / friends / both"
+      "description": "本次分析的名单：following / friends / both / suggested"
     },
     {
       "name": "xDays",
@@ -148,7 +171,7 @@
     {
       "name": "people",
       "type": "array<{uid,name,profileUrl,pageUrl,profileType,headline,source,leadType,confidence,countryCode,countryName,region,city,countrySource,countryConfidence,signals,posts,lastPostAt,postCount,actions}>",
-      "description": "被判定的 dealer（车商/经销商）/ exporter（中国二手车出口商）/ importer / buyer_intent；countryCode/countryName/region/city/countrySource/countryConfidence 为需求 21 §4 的国家标签，判不出时 countryCode=null、countrySource=unknown；signals[] 为证据，posts[] 为窗口内帖子，actions[] 为只读台账提示"
+      "description": "被判定的 dealer（车商/经销商）/ exporter（中国二手车出口商）/ importer / procurement（明确采购/寻源身份）/ buyer_intent；source 为 following / friends / suggested，suggested 时 signals[] 额外包含 {type:\"mutual_friends\", text:\"N mutual friends\"}，includeSuggestedPages=true 时 profileType 可能为 page；countryCode/countryName/region/city/countrySource/countryConfidence 为需求 21 §4 的国家标签，判不出时 countryCode=null、countrySource=unknown；signals[] 为证据，posts[] 为窗口内帖子，actions[] 为只读台账提示"
     },
     {
       "name": "review",

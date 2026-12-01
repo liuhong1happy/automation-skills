@@ -17,6 +17,7 @@ import { createHash } from 'node:crypto';
 import { loadBlacklistCache, mergeBlacklistCache } from './local-cache.mjs';
 import {
   InputError,
+  aggregateCommentStats,
   buildListUrl,
   buildMarketReport,
   classifyCustomerByTerms,
@@ -51,10 +52,12 @@ import {
 import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.1.61';
+export const version = '0.1.63';
 
 /** 未指定群组地址时，source=group 遍历账号自己的群组信息流。 */
 const GROUP_FEED_URL = 'https://www.facebook.com/groups/feed/';
+/** source=feed：首页「为你推荐 / Suggested for you」信息流。 */
+const HOME_FEED_URL = 'https://www.facebook.com/';
 
 const NAV_TIMEOUT_MAX = 45000;
 const WAIT_FIRST_ARTICLE_MS = 15000;
@@ -1618,6 +1621,8 @@ async function analyzeProfile(page, ctx, deadline, person, options) {
   const lastPostAt = posts.reduce((latest, post) => (
     !latest || post.postedAt > latest ? post.postedAt : latest
   ), null);
+  // 窗口内帖子的评论聚合（W1-06）：postCount/totalComments/avgComments/maxComments。
+  const commentStats = aggregateCommentStats(posts);
 
   const customer = {
     uid: person.userId || profileUrl,
@@ -1650,6 +1655,7 @@ async function analyzeProfile(page, ctx, deadline, person, options) {
     tags: [],
     evidence,
     recentPosts: posts.length,
+    ...commentStats,
     lastPostAt,
     vehicles,
   };
@@ -1689,7 +1695,12 @@ function customersFromFeedPosts(posts, { source, groupText, terms, filters, exch
       });
     }
     const entry = byAuthor.get(key);
-    if (post.text) entry.posts.push({ text: post.text, url: post.url ?? null, postedAt: post.postedAt ?? null });
+    if (post.text) entry.posts.push({
+      text: post.text,
+      url: post.url ?? null,
+      postedAt: post.postedAt ?? null,
+      commentCount: post.commentCount ?? null,
+    });
     const parsed = vehiclesFromPost({ text: post.text, url: post.url, postedAt: post.postedAt }, terms, exchangeRates);
     entry.vehicles.push(...parsed.vehicles);
   }
@@ -1718,6 +1729,7 @@ function customersFromFeedPosts(posts, { source, groupText, terms, filters, exch
     });
     customers.push({
       ...entry,
+      ...aggregateCommentStats(entry.posts),
       customerType: classified.customerType,
       segment: classified.segment,
       confidence: classified.confidence,
@@ -1784,6 +1796,11 @@ export async function execute({ params, ctx }) {
   let dealerSeen = 0;
   // 单次扫描最多读 30 帖，所有主页/群组合计，避免一次抓太深。
   const postBudget = { used: 0, limit: MAX_POSTS_PER_SCAN };
+  // source=feed 单独计数：maxPosts（1..200）限制实际打开分析的推荐帖数，
+  // 不占用主页/群组的 30 帖预算。
+  const feedBudget = { used: 0, limit: options.maxPosts };
+  // 信息流里出现过卡片（即使全被车辆术语过滤）也算读到数据，不抛 no_data_found。
+  let feedCardsSeen = 0;
   const blacklist = new Set(options.blacklistUrls ?? []);
   const blacklistReport = [];
   // 词典判成 ignore、但确实在聊车的帖子：交给服务端模型复核，命中则补入客户。
@@ -1847,8 +1864,8 @@ export async function execute({ params, ctx }) {
     const seenProfiles = new Set();
 
     // 显式 profileUrls：先入队（source=search），与 following/friends 结果按 profileUrl 去重，
-    // 数量计入 maxPeople；与本人主页相同则跳过。
-    for (const profileUrl of options.profileUrls) {
+    // 数量计入 maxPeople；与本人主页相同则跳过。source=feed 只读推荐流，不扫显式主页。
+    for (const profileUrl of options.source === 'feed' ? [] : options.profileUrls) {
       if (people.length >= options.maxPeople) break;
       const parsed = parseProfileLink(profileUrl);
       if (!parsed || seenProfiles.has(parsed.profileUrl)) continue;
@@ -1913,7 +1930,8 @@ export async function execute({ params, ctx }) {
     }
 
     // 自有公共主页：includeOwnPages 时从本人主页链接里找出 Page。
-    if (options.includeOwnPages && options.pageUrls.length === 0 && selfProfileUrl && Date.now() < deadline) {
+    if (options.source !== 'feed'
+      && options.includeOwnPages && options.pageUrls.length === 0 && selfProfileUrl && Date.now() < deadline) {
       try {
         await navigate(page, selfProfileUrl, ctx, deadline, 'self profile');
         const header = await sdk.abortable(page.evaluate(extractProfileHeader), signal);
@@ -2038,16 +2056,22 @@ export async function execute({ params, ctx }) {
         limit: 5,
       });
     }
-    const groupTargets = options.groupUrls.length > 0
-      ? options.groupUrls.map((url) => ({ url, source: 'group', kind: 'group' }))
-      : (discoveredGroups.length > 0
-        ? discoveredGroups.map((url) => ({ url, source: 'group', kind: 'group' }))
-        : (options.source === 'group'
-          ? [{ url: GROUP_FEED_URL, source: 'group', kind: 'group' }]
-          : []));
+    // source=feed 只读首页推荐流 / 相关帖子，不叠加 pageUrls、groupUrls。
+    const feedOnly = options.source === 'feed';
+    const groupTargets = feedOnly
+      ? []
+      : (options.groupUrls.length > 0
+        ? options.groupUrls.map((url) => ({ url, source: 'group', kind: 'group' }))
+        : (discoveredGroups.length > 0
+          ? discoveredGroups.map((url) => ({ url, source: 'group', kind: 'group' }))
+          : (options.source === 'group'
+            ? [{ url: GROUP_FEED_URL, source: 'group', kind: 'group' }]
+            : [])));
     const feedTargets = [
-      ...options.pageUrls.map((url) => ({ url, source: 'search', kind: 'page' })),
+      ...(feedOnly ? [] : options.pageUrls.map((url) => ({ url, source: 'search', kind: 'page' }))),
       ...groupTargets,
+      // 首页信息流；feedKind=related 时还会在打开每个帖子后补充「相关帖子」。
+      ...(feedOnly ? [{ url: HOME_FEED_URL, source: 'feed', kind: 'feed' }] : []),
     ];
     for (const target of feedTargets) {
       if (Date.now() >= deadline) {
@@ -2106,9 +2130,12 @@ export async function execute({ params, ctx }) {
           : {};
         // 1) 先收集信息流卡片，只保留 permalink 与可见时间；正文以永久链接页为准。
         const rawPosts = [];
+        const rawLimit = target.kind === 'feed'
+          ? options.maxPosts
+          : options.maxPostsPerDealer * 2;
         const scrollOutcome = await scrollCollect(page, ctx, deadline, {
           extract: extractFeedPosts,
-          args: { limit: options.maxPostsPerDealer * 2 },
+          args: { limit: rawLimit },
           merge: (incoming) => {
             let added = 0;
             for (const raw of Array.isArray(incoming) ? incoming : []) {
@@ -2128,7 +2155,7 @@ export async function execute({ params, ctx }) {
             }
             return added;
           },
-          done: () => rawPosts.length >= options.maxPostsPerDealer * 2,
+          done: () => rawPosts.length >= rawLimit,
           scrollWaitMs: jitter(options.postPauseMs),
           // 群组卡片正文默认折叠在「… 展开」后，先展开再抽取，否则价格/在售词
           // 读不到，所有帖子都会被误判为无关。
@@ -2147,7 +2174,10 @@ export async function execute({ params, ctx }) {
             skipped.push({ stage: target.kind, target: raw.url ?? target.url, reason: 'deadline_reached' });
             break;
           }
-          if (postBudget.used >= postBudget.limit) {
+          const overPostBudget = target.kind === 'feed'
+            ? feedBudget.used >= feedBudget.limit
+            : postBudget.used >= postBudget.limit;
+          if (overPostBudget) {
             skipped.push({ stage: target.kind, target: raw.url ?? target.url, reason: 'post_limit_reached' });
             break;
           }
@@ -2156,6 +2186,7 @@ export async function execute({ params, ctx }) {
             skipped.push({ stage: target.kind, target: hashRef(raw.text ?? target.url), reason: 'no_permalink' });
             continue;
           }
+          if (target.kind === 'feed') feedCardsSeen += 1;
           // 先用卡片正文做一次本地判定：纯晒车/无关帖不打开永久链接，节省预算。
           if (!raw.text) {
             feedStats.ignored += 1;
@@ -2173,7 +2204,13 @@ export async function execute({ params, ctx }) {
             continue;
           }
           visited += 1;
-          postBudget.used += 1;
+          if (target.kind === 'feed') {
+            feedBudget.used += 1;
+            // feed 的 scanned 表示实际打开分析的推荐帖数。
+            scanned += 1;
+          } else {
+            postBudget.used += 1;
+          }
           try {
             await navigate(page, raw.url, ctx, deadline, `${target.kind} post`);
             if (!postPermalinkMatches(page.url(), raw.url)) {
@@ -2232,7 +2269,8 @@ export async function execute({ params, ctx }) {
             // 群组帖子只认帖子页作者；页面抽取失败时宁可记 author_unavailable，
             // 也不能回退到信息流卡片（卡片锚点可能是浏览者/评论者/推荐人）。
             // 群组以卡片头部作者为准（结构化选择器）；帖子页作者只作兜底。
-            const authorHrefResolved = target.kind === 'group'
+            // 群组/推荐流卡片头部是结构化作者；帖子页作者只作兜底。
+            const authorHrefResolved = target.kind === 'group' || target.kind === 'feed'
               ? (raw.authorHref ?? pageInfo?.authorHref ?? null)
               : (pageInfo?.authorHref ?? raw.authorHref ?? null);
             const authorProfile = authorHrefResolved ? parseProfileLink(authorHrefResolved) : null;
@@ -2260,7 +2298,7 @@ export async function execute({ params, ctx }) {
                 uid: authorProfile.userId || authorProfile.profileUrl,
                 name: cleanInline(pageInfo?.authorName) || raw.authorName || null,
                 authorProfileUrl: authorProfile.profileUrl,
-                source: target.kind === 'group' ? 'group' : 'search',
+                source: target.kind === 'group' ? 'group' : target.kind === 'feed' ? 'feed' : 'search',
                 ...groupFields,
                 countryCode: country.countryCode,
                 countryName: country.countryName ?? '',
@@ -2338,6 +2376,8 @@ export async function execute({ params, ctx }) {
               name: cleanInline(pageInfo?.authorName) || raw.authorName || null,
               profileUrl: authorProfile.profileUrl,
               pageUrl: null,
+              // 帖子级去重键：服务端按 profileUrl + postUrl 跳过已经入库的帖子。
+              postUrl: sanitizeFacebookUrl(raw.url),
               customerType: classified.customerType,
               segment: classified.segment,
               countryCode: country.countryCode,
@@ -2369,6 +2409,7 @@ export async function execute({ params, ctx }) {
                 postedAt: date.toISOString(),
               }],
               recentPosts: 1,
+              ...aggregateCommentStats([{ commentCount: raw.commentCount }]),
               lastPostAt: date.toISOString(),
               vehicles: parsed.vehicles,
             };
@@ -2399,7 +2440,49 @@ export async function execute({ params, ctx }) {
               for (const vehicle of parsed.vehicles) {
                 vehicle.commentCount = commentResult.commentCount ?? 0;
               }
-              customers.push(...commentResult.customers.map((customer) => ({ ...groupFields, ...customer })));
+              // 评论买家也带上原帖 URL：服务端可按 profileUrl + postUrl 跨批次去重。
+              customers.push(...commentResult.customers.map((customer) => ({
+                ...groupFields,
+                ...customer,
+                postUrl: customer.postUrl ?? sanitizeFacebookUrl(raw.url),
+              })));
+            }
+
+            // 4) feedKind=related：帖子详情页下方的「相关帖子 / Related posts」。
+            //    只把命中车辆术语的卡片加入队列；列表页同一个帖子的重复卡片按 URL 去重。
+            if (target.kind === 'feed' && options.feedKind === 'related') {
+              const relatedSeen = new Set(rawPosts.map((post) => post.url).filter(Boolean));
+              let relatedCards = [];
+              try {
+                relatedCards = await ctx.sdk.abortable(
+                  page.evaluate(extractFeedPosts, { limit: options.maxPosts }),
+                  ctx.signal,
+                ) ?? [];
+              } catch (error) {
+                if (isAbort(error, sdk)) throw error;
+                log(ctx, 'warn', `related posts unavailable: ${scrubMessage(error)}`);
+              }
+              for (const card of Array.isArray(relatedCards) ? relatedCards : []) {
+                if (feedBudget.used >= feedBudget.limit) break;
+                const relatedUrl = pickFeedPermalink(card?.hrefs);
+                if (!relatedUrl || relatedSeen.has(relatedUrl)) continue;
+                relatedSeen.add(relatedUrl);
+                const relatedText = cleanInline(card?.text) || null;
+                if (!relatedText || matchVehicleTerms(relatedText, terms).length === 0) {
+                  feedStats.ignored += 1;
+                  ignoredCount += 1;
+                  continue;
+                }
+                rawPosts.push({
+                  url: relatedUrl,
+                  text: relatedText,
+                  timeText: card?.timeText ?? null,
+                  postedAt: card?.postedAt ?? null,
+                  authorHref: card?.authorHref ?? null,
+                  authorName: cleanInline(card?.authorName) || null,
+                  commentCount: normalizeCount(card?.commentCount),
+                });
+              }
             }
           } catch (error) {
             if (isAbort(error, sdk)) throw error;
@@ -2424,18 +2507,20 @@ export async function execute({ params, ctx }) {
 
     /* -------------------- 4) 报告 -------------------- */
 
-    if (scanned === 0 && customers.length === 0) {
+    if (scanned === 0 && customers.length === 0 && feedCardsSeen === 0) {
       if (deadlineReached || Date.now() >= deadline) {
         throw new sdk.SkillError('page_load_timeout', 'run timed out before any profile could be read');
       }
       const pageOnly = options.source === 'search' || options.pageUrls.length > 0;
       throw new sdk.SkillError(
         'no_data_found',
-        pageOnly
-          ? `no customers were found on ${options.pageUrls.length} page(s); `
-            + 'check the page URLs, login state and the xDays window'
-          : `no people could be read from the ${options.source} list of account ${options.accountRef}; `
-            + 'check the login state and list visibility',
+        options.source === 'feed'
+          ? 'no posts could be read from the home feed; check the login state and feed visibility'
+          : pageOnly
+            ? `no customers were found on ${options.pageUrls.length} page(s); `
+              + 'check the page URLs, login state and the xDays window'
+            : `no people could be read from the ${options.source} list of account ${options.accountRef}; `
+              + 'check the login state and list visibility',
       );
     }
 

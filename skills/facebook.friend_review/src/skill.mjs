@@ -1,4 +1,4 @@
-// skill: facebook.friend_review@0.1.0
+// skill: facebook.friend_review@0.1.2
 //
 // 处理 Facebook 好友请求，并在严格范围内清理机器人加上的好友。
 //
@@ -51,7 +51,7 @@ import {
 } from './state.mjs';
 
 export const id = 'facebook.friend_review';
-export const version = '0.1.0';
+export const version = '0.1.2';
 
 const NAV_TIMEOUT_MAX = 45000;
 const ACTION_SETTLE_MS = 800;
@@ -131,7 +131,7 @@ function readReviewPageState() {
     hasFeed: Boolean(document.querySelector('div[role="feed"], div[role="main"]')),
     unavailable: /this content isn't available|content not available|该内容暂时无法显示|内容暂时无法显示|you don't have permission|无权查看/i
       .test(clean(document.body?.innerText || '').slice(0, 4000)),
-    noRequests: /no friend requests|you don't have any friend requests|没有(?:新的)?好友请求|暂无好友请求/i
+    noRequests: /no new requests|no friend requests|you don't have any friend requests|没有(?:新的?)?(?:好友)?请求|暂无好友请求/i
       .test(clean(document.body?.innerText || '').slice(0, 4000)),
     noFriends: /no friends|you don't have any friends|还没有好友|暂无好友/i
       .test(clean(document.body?.innerText || '').slice(0, 4000)),

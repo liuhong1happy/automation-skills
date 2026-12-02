@@ -1,0 +1,287 @@
+{
+  "schemaVersion": 1,
+  "id": "facebook.vehicle_scan",
+  "version": "0.1.0",
+  "name": "Facebook 车源帖子扫描",
+  "summary": "只读扫描 Facebook 群组/主页/信息流帖子与询价回复，输出车源帖子批次（posts + inquiries）；不建客户、不建线索、不调 LLM。",
+  "description": "车源帖子扫描（只读）：用已登录的持久 Chrome profile 打开群组、公共主页或首页推荐流，逐个打开帖子永久链接，把每个打开过的帖子都写入 posts[]（包括无车型、纯图片帖，text 可为空），并用本地术语表把第一条解析出的车辆写入 dict（brand/brandNormalized/model/modelNormalized/year/priceText/price/currency/condition）；同时展开一级评论，只要 classifyInquiryText 命中询价就写入 inquiries[]，不要求作者是 dealer。不输出 customers[]，不创建客户或线索；服务端 AI 负责后续标题/车型/价格/车况抽取。支持 source=group/feed/following/friends/both/search；maxPosts 默认 200、范围 1–300，到达上限或 timeoutMs 预算时返回部分结果并记 post_limit_reached / deadline_reached。单线程、一个页面、严格串行；只读：不点赞、不评论、不关注、不加好友、不私信、不发帖，唯一点击是展开 See more / View more comments。登录墙、checkpoint、验证码或限流一律抛 need_human 停止。报告字段名固定为 site/sourceMode/batchKey?/posts/inquiries/counts/skipped/tookMs，posts 条目为 url/text(≤1000)/postedAt(RFC3339 或空)/group/author/commentCount/dealerType/dealerCountryCode/dict，inquiries 条目为 postUrl/commentUrl/text/postedAt/author/matchedTerms/confidence。已知限制：未加入的群组或权限受限的帖子可能显示有评论但抽不到正文，此时记 comments_unavailable，绝不伪造；Facebook 改版可能导致选择器失效；图片帖没有可解析车型时 dict 使用空值和 condition=unknown。",
+  "icon": "icon.svg",
+  "category": "collect",
+  "tags": [
+    "facebook",
+    "车源扫描",
+    "帖子",
+    "询价",
+    "只读",
+    "vehicle_scan"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://www.facebook.com/",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": false,
+  "accountRef": "facebook-main",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 1800000,
+    "maxMs": 1800000
+  },
+  "params": [
+    {
+      "name": "source",
+      "type": "string",
+      "required": false,
+      "default": "both",
+      "description": "扫描来源：group=groupUrls/自己的群组信息流，feed=首页推荐流，following/friends/both=关注/好友名单，search=pageUrls/profileUrls 直扫"
+    },
+    {
+      "name": "batchKey",
+      "type": "string",
+      "required": false,
+      "default": null,
+      "description": "可选批次键，原样写入报告 batchKey；最多 200 字符，空值不输出该字段"
+    },
+    {
+      "name": "includeComments",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "是否打开帖子永久链接读取一级评论询价，默认 true"
+    },
+    {
+      "name": "maxPosts",
+      "type": "integer",
+      "required": false,
+      "default": 200,
+      "description": "单次最多上报的帖子数，默认 200，范围 1–300"
+    },
+    {
+      "name": "maxPostsPerDealer",
+      "type": "integer",
+      "required": false,
+      "default": 15,
+      "description": "每个主页最多读取多少条窗口内帖子，默认 15，范围 1–30"
+    },
+    {
+      "name": "maxCommentsPerPost",
+      "type": "integer",
+      "required": false,
+      "default": 15,
+      "description": "每帖最多保留多少条命中询价的回复，默认 15，范围 1–30"
+    },
+    {
+      "name": "xDays",
+      "type": "integer",
+      "required": false,
+      "default": 30,
+      "description": "帖子窗口（天），默认 30，范围 1–30"
+    },
+    {
+      "name": "maxPeople",
+      "type": "integer",
+      "required": false,
+      "default": 200,
+      "description": "following/friends/search 最多扫描多少个主页，默认 200，范围 1–500"
+    },
+    {
+      "name": "groupUrls",
+      "type": "array<string>",
+      "required": false,
+      "default": [],
+      "description": "显式扫描的群组 https://www.facebook.com/groups/<id> 或 /share/g/<id>，最多 20 个"
+    },
+    {
+      "name": "pageUrls",
+      "type": "array<string>",
+      "required": false,
+      "default": [],
+      "description": "显式扫描的 https facebook.com 公共主页，最多 50 个"
+    },
+    {
+      "name": "profileUrls",
+      "type": "array<string>",
+      "required": false,
+      "default": [],
+      "description": "直接扫描的 https facebook.com 主页/个人主页，最多 200 个；source=search"
+    },
+    {
+      "name": "includeOwnPages",
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "是否扫描当前账号自己的 Page（best-effort），默认 false"
+    },
+    {
+      "name": "skipLists",
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "为 true 时跳过关注/好友名单，只扫描 groupUrls/pageUrls/profileUrls"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "默认 true；本 skill 只产出报告，无论 true/false 都不执行任何 Facebook 写操作"
+    },
+    {
+      "name": "headless",
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "默认 false（有头模式更稳定）；无显示环境请显式传 true"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 1800000,
+      "description": "执行预算，默认/上限 1800000，范围 60000–1800000；到点返回部分结果"
+    },
+    {
+      "name": "minDelayMs",
+      "type": "integer",
+      "required": false,
+      "default": 1200,
+      "description": "列表/时间线滚动随机间隔下限（毫秒），默认 1200"
+    },
+    {
+      "name": "maxDelayMs",
+      "type": "integer",
+      "required": false,
+      "default": 2500,
+      "description": "短滚动随机间隔上限（毫秒），默认 2500"
+    },
+    {
+      "name": "profilePauseMs",
+      "type": "integer",
+      "required": false,
+      "default": 8000,
+      "description": "两个主页之间的基准停顿（毫秒），默认 8000，实际 8–16s 随机"
+    },
+    {
+      "name": "postPauseMs",
+      "type": "integer",
+      "required": false,
+      "default": 2000,
+      "description": "帖子/评论操作之间的随机停顿基准（毫秒），默认 2000"
+    },
+    {
+      "name": "commentPauseMs",
+      "type": "integer",
+      "required": false,
+      "default": 2000,
+      "description": "展开评论后的随机停顿基准（毫秒），默认 2000"
+    },
+    {
+      "name": "longPauseEvery",
+      "type": "integer",
+      "required": false,
+      "default": 10,
+      "description": "每扫描多少个主页长停一次，默认 10"
+    },
+    {
+      "name": "longPauseMs",
+      "type": "integer",
+      "required": false,
+      "default": 45000,
+      "description": "长停时长（毫秒），默认 45000"
+    },
+    {
+      "name": "maxProfilesPerHour",
+      "type": "integer",
+      "required": false,
+      "default": 60,
+      "description": "每小时最多打开多少个主页/Page，默认 60"
+    },
+    {
+      "name": "accountRef",
+      "type": "string",
+      "required": false,
+      "default": "facebook-main",
+      "description": "已登录 Facebook 的持久 Chrome profile 名称，默认 facebook-main"
+    },
+    {
+      "name": "resetLocalCache",
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "保留字段：本 skill 不再使用本地黑名单缓存"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "site",
+      "type": "string",
+      "description": "固定 facebook.com"
+    },
+    {
+      "name": "sourceMode",
+      "type": "string",
+      "description": "group / feed / following / friends / both / search"
+    },
+    {
+      "name": "batchKey",
+      "type": "string",
+      "description": "可选；仅在入参 batchKey 非空时输出"
+    },
+    {
+      "name": "posts",
+      "type": "array<{url,text,postedAt,group:{id,url,name},author:{uid,name,profileUrl},commentCount,dealerType,dealerCountryCode,dict:{brand,brandNormalized,model,modelNormalized,year,priceText,price,currency,condition}}>",
+      "description": "所有打开过的帖子；无车型/图片帖也上报，text 最多 1000 字符，postedAt 为 RFC3339 或空串；dict 取该帖解析出的第一个 vehicle，缺省空值且 condition=unknown"
+    },
+    {
+      "name": "inquiries",
+      "type": "array<{postUrl,commentUrl,text,postedAt,author:{uid,name,profileUrl},matchedTerms,confidence}>",
+      "description": "一级评论中 classifyInquiryText 命中的询价回复；不要求作者是 dealer"
+    },
+    {
+      "name": "counts",
+      "type": "object",
+      "description": "{posts,inquiries,skipped}"
+    },
+    {
+      "name": "skipped",
+      "type": "array<{stage,target,reason}>",
+      "description": "失败/过滤项；reason 如 comments_unavailable/post_redirected/outside_window/post_limit_reached/deadline_reached/feed_read_failed；最多 200 条"
+    },
+    {
+      "name": "tookMs",
+      "type": "integer",
+      "description": "总耗时（毫秒）"
+    }
+  ],
+  "permissions": [
+    "network:facebook.com",
+    "account:facebook-main"
+  ],
+  "sites": [
+    "facebook.com"
+  ],
+  "install": {
+    "source": "market",
+    "verified": false,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  },
+  "files": [
+    "data/buyer_terms.json",
+    "data/vehicle_terms.json",
+    "icon.svg",
+    "src/country.mjs",
+    "src/params.mjs",
+    "src/skill.mjs",
+    "src/terms.mjs"
+  ]
+}

@@ -52,7 +52,7 @@ import {
 import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.1.63';
+export const version = '0.1.64';
 
 /** 未指定群组地址时，source=group 遍历账号自己的群组信息流。 */
 const GROUP_FEED_URL = 'https://www.facebook.com/groups/feed/';
@@ -657,7 +657,7 @@ function extractPostPage({ targetId = null } = {}) {
 
 /** 点开 "View more comments" / "查看更多评论"，只点展开，不点赞/回复/分享。 */
 function expandMoreComments() {
-  const pattern = /^(?:view more comments|view previous comments|view \d+ more comments|see more comments|查看更多评论|查看以前的评论|查看更多|ver más comentarios|afficher plus de commentaires|показать больше комментариев)$/i;
+  const pattern = /^(?:(?:view|see) (?:all )?\d* ?(?:more )?comments?|view previous comments|view more comments|see more comments|view \d+ more replies?|查看更多评论|查看以前的评论|查看全部\s*\d*\s*条评论|查看\s*\d+\s*条(?:评论|回复)|查看更多|ver más comentarios|afficher plus de commentaires|показать больше комментариев)$/i;
   const candidates = document.querySelectorAll(
     'div[role="button"], button, span[role="button"], div[tabindex]',
   );
@@ -713,13 +713,22 @@ function extractCommentThread() {
     }
 
     let comment = null;
-    for (const node of element.querySelectorAll('div[dir="auto"], div[data-ad-preview="message"]')) {
-      const nearest = node.parentElement?.closest('[role="article"]');
-      if (nearest !== element) continue;
-      if (node.closest('a')) continue;
+    // Facebook no longer always marks the comment body with dir="auto" or
+    // data-ad-preview="message": recent group layouts render it as a plain
+    // div/span. Scan all descendants and keep the longest non-action text.
+    const textNodes = element.querySelectorAll(
+      '[data-ad-preview="message"], div[dir="auto"], span[dir="auto"], div:not([role]), span:not([role])',
+    );
+    for (const node of textNodes) {
       const value = clean(node.innerText);
       if (!value || uiLabels.test(value)) continue;
+      if (/^\d+(?:[.,]\d+)?\s*[kKmMsmhdw]?$/i.test(value)) continue;
+      // The action row ("Reply · Share") and wrappers that include it are not
+      // the comment body.
+      if (/(?:^|\s)(?:reply|share|like|回复|分享|点赞)(?:\s|$)/i.test(value) && value.length < 120) continue;
+      if (node.closest('a')) continue;
       if (!comment || value.length > comment.length) comment = value;
+      if (comment.length > 2000) break;
     }
 
     let postedAt = null;
@@ -744,7 +753,9 @@ function extractCommentThread() {
     const owner = element.parentElement?.closest('[role="article"]');
     if (owner !== post) continue;
     const parsed = readComment(element);
-    if (parsed) comments.push(parsed);
+    // A comment without text cannot produce an inquiry; keeping it would also
+    // suppress the text-recovery fallbacks below.
+    if (parsed?.comment) comments.push(parsed);
     if (comments.length >= 100) break;
   }
 
@@ -759,19 +770,21 @@ function extractCommentThread() {
       if (!article || article === post || seenArticles.has(article)) continue;
       seenArticles.add(article);
       const parsed = readComment(article);
-      if (parsed) {
+      if (parsed?.comment) {
         comments.push({ ...parsed, ariaLabel: parsed.ariaLabel || label });
       }
       if (comments.length >= 100) break;
     }
   }
-  // 仍为空时，扫描页面上所有非帖子 article（评论可能是顶层兄弟而非帖子的子节点）。
-  if (comments.length === 0) {
-    const seenText = new Set();
+  // 仍没有正文时，扫描页面上所有非帖子 article（评论可能是顶层兄弟而非帖子的
+  // 子节点）。评论的显著特征是带 Reply/回复 操作行；用它过滤掉推荐帖子。
+  if (!comments.some((item) => item.comment)) {
+    const seenText = new Set(comments.map((item) => item.comment).filter(Boolean));
     for (const article of articles) {
       if (article === post || article.contains(post)) continue;
+      if (!/(?:^|\s)(?:reply|回复)(?:\s|$)/i.test(clean(article.innerText))) continue;
       const parsed = readComment(article);
-      if (!parsed || !parsed.comment) continue;
+      if (!parsed?.comment) continue;
       const key = parsed.comment.slice(0, 120);
       if (seenText.has(key)) continue;
       seenText.add(key);

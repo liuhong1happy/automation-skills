@@ -717,6 +717,64 @@ test('execute: performs no click/like/follow/add-friend/submit calls', async () 
 });
 
 /* ------------------------------------------------------------------ */
+/* R-06 optional person fields                                         */
+/* ------------------------------------------------------------------ */
+
+test('execute: emits language/contact from already-scraped headline and posts', async () => {
+  const profiles = {
+    alpha: {
+      name: 'Alpha Contact Dealer',
+      headline: 'Car dealer in Lagos | WhatsApp +234 803 123 4567 | sales@example.com',
+      posts: [{
+        url: 'https://www.facebook.com/alpha/posts/1',
+        text: 'Call +2348099999999 for the 2019 Toyota Camry, VIN LVGDA46A9MG123456',
+        postedAt: recentIso(),
+      }],
+    },
+  };
+  const harness = profileHarness(
+    profiles,
+    (kind) => (kind === 'following' ? [{ href: '/alpha', text: 'Alpha' }] : []),
+  );
+  const result = await execute({ params: { source: 'following' }, ctx: harness.ctx });
+
+  assert.equal(result.people.length, 1);
+  const person = result.people[0];
+  assert.equal(person.language, 'en');
+  assert.deepEqual(person.contact, {
+    phone: '+2348099999999',
+    whatsapp: '+2348031234567',
+    email: 'sales@example.com',
+  });
+  // Years/VINs never leak into contact.
+  assert.equal(JSON.stringify(person.contact).includes('2019'), false);
+  assert.equal(JSON.stringify(person.contact).includes('LVGDA'), false);
+});
+
+test('execute: omits contact when the scraped text has no contact details', async () => {
+  const profiles = {
+    alpha: {
+      name: 'Alpha Dealer',
+      headline: 'Auto dealer | cars for sale',
+      posts: [{
+        url: 'https://www.facebook.com/alpha/posts/1',
+        text: '2019 Honda Accord available, price N6,200,000',
+        postedAt: recentIso(),
+      }],
+    },
+  };
+  const harness = profileHarness(
+    profiles,
+    (kind) => (kind === 'following' ? [{ href: '/alpha', text: 'Alpha' }] : []),
+  );
+  const result = await execute({ params: { source: 'following' }, ctx: harness.ctx });
+
+  assert.equal(result.people.length, 1);
+  assert.equal('contact' in result.people[0], false);
+  assert.equal(result.people[0].language, 'en');
+});
+
+/* ------------------------------------------------------------------ */
 /* PII: progress / logs never expose names or profile URLs             */
 /* ------------------------------------------------------------------ */
 
@@ -874,8 +932,26 @@ test('contract: manifest people fields and skill output match server DTOs', asyn
   }
 
   // people[]: manifest, actual output and the server share the exact key order.
-  assert.deepEqual(manifestPeopleFields, personTags);
-  assert.deepEqual(outputPersonKeys, personTags);
+  // R-06 adds optional language/contact. The server is rolling them out in
+  // parallel, so the required fields are compared exactly and the optional
+  // tail is only enforced once the server declares it.
+  const OPTIONAL_PERSON_FIELDS = new Set(['language', 'contact', 'tags']);
+  const requiredFields = (fields) => fields.filter((field) => !OPTIONAL_PERSON_FIELDS.has(field));
+  assert.deepEqual(requiredFields(manifestPeopleFields), requiredFields(personTags));
+  assert.deepEqual(requiredFields(outputPersonKeys), requiredFields(personTags));
+
+  const manifestOptional = manifestPeopleFields.filter((field) => OPTIONAL_PERSON_FIELDS.has(field));
+  assert.deepEqual(manifestOptional, ['language', 'contact', 'tags']);
+  for (const field of outputPersonKeys.filter((key) => OPTIONAL_PERSON_FIELDS.has(key))) {
+    assert.ok(manifestOptional.includes(field), `${field} missing from manifest people type`);
+  }
+  const serverOptional = personTags.filter((tag) => OPTIONAL_PERSON_FIELDS.has(tag));
+  if (serverOptional.length > 0) {
+    assert.deepEqual(
+      manifestOptional.filter((field) => serverOptional.includes(field)),
+      serverOptional,
+    );
+  }
 
   // signals[] and actions[] match exactly.
   assert.deepEqual(signalKeys, signalTags);

@@ -35,9 +35,10 @@ import {
   suggestedProfileType,
 } from './params.mjs';
 import { inferCountry } from './country.mjs';
+import { extractContact, inferLanguage } from './contact.mjs';
 
 export const id = 'facebook.audience_analyze';
-export const version = '0.2.9';
+export const version = '0.2.10';
 
 const NAV_TIMEOUT_MAX = 45000;
 const WAIT_FIRST_ARTICLE_MS = 15000;
@@ -843,6 +844,15 @@ async function analyzeProfile(page, ctx, deadline, person, options) {
   const name = cleanInline(header?.name) || person.name || null;
   const headline = cleanInline(header?.headline) || '';
   const pageUrl = pickPageUrl(header?.links, person.profileUrl);
+  // R-06 可选人级字段：只从已经抓到的简介/帖子/链接里抽取，不新增请求或页面访问。
+  // 判不出就省略（返回 null），不猜。
+  const contactTexts = [headline, ...posts.map((post) => post.text).filter(Boolean)];
+  const contactHrefs = [
+    ...(Array.isArray(header?.links) ? header.links.flatMap((link) => [link.href, link.text, link.label]) : []),
+    ...rawPosts.flatMap((raw) => (Array.isArray(raw.hrefs) ? raw.hrefs : [])),
+  ];
+  const contact = extractContact({ texts: contactTexts, hrefs: contactHrefs });
+  const language = inferLanguage(contactTexts);
   // 需求 21 §4：关注/好友名单的国家标签；判不出时 unknown，不猜。
   // 放在分类之前，no_signal 候选人也能带上国家线索交给服务端 AI 复核。
   const country = inferCountry({
@@ -934,6 +944,9 @@ async function analyzeProfile(page, ctx, deadline, person, options) {
     lastPostAt: classification.lastPostAt,
     postCount: classification.postCount,
     actions: actionHintsFor(person.source),
+    // 可选字段：只有确实判出/抽到时才出现（服务端按缺省处理）。
+    ...(language ? { language } : {}),
+    ...(contact ? { contact } : {}),
   };
   return { person: out, skipped };
 }

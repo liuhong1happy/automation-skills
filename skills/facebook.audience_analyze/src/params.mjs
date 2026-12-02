@@ -1075,6 +1075,43 @@ function normalizeAction(raw) {
   };
 }
 
+const LANGUAGE_CODE_RE = /^[a-z]{2,3}$/;
+const E164ISH_RE = /^\+\d{7,15}$/;
+const EMAIL_RE = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/;
+
+function normalizeLanguageField(raw) {
+  const value = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  return LANGUAGE_CODE_RE.test(value) ? value : null;
+}
+
+function normalizePhoneValue(raw) {
+  const value = typeof raw === 'string' ? raw.trim() : '';
+  return E164ISH_RE.test(value) ? value : null;
+}
+
+function normalizeEmailValue(raw) {
+  const value = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (value.length > 254 || !EMAIL_RE.test(value)) return null;
+  return value;
+}
+
+/**
+ * 可选 contact 字段：只保留合法的 phone / whatsapp / email；全空返回 null，
+ * 让 normalizePerson 省略整个 contact（不输出空对象）。
+ */
+function normalizeContactField(raw) {
+  const item = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const phone = normalizePhoneValue(item.phone);
+  const whatsapp = normalizePhoneValue(item.whatsapp);
+  const email = normalizeEmailValue(item.email);
+  if (!phone && !whatsapp && !email) return null;
+  const contact = {};
+  if (phone) contact.phone = phone;
+  if (whatsapp) contact.whatsapp = whatsapp;
+  if (email) contact.email = email;
+  return contact;
+}
+
 /** 单人输出固定形状；leadType 与 confidence 再校验一次。 */
 export function normalizePerson(raw) {
   const item = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
@@ -1096,6 +1133,9 @@ export function normalizePerson(raw) {
     .map(normalizeAction)
     .filter(Boolean)
     .slice(0, ACTIONS_PER_PERSON);
+  // R-06 可选字段：判不出时省略键（而不是输出 null/空对象）。
+  const language = normalizeLanguageField(item.language);
+  const contact = normalizeContactField(item.contact);
 
   return {
     uid: stringOrNull(item.uid),
@@ -1126,6 +1166,8 @@ export function normalizePerson(raw) {
     lastPostAt: stringOrNull(item.lastPostAt),
     postCount: Number.isFinite(Number(item.postCount)) ? Math.max(0, Math.round(Number(item.postCount))) : posts.length,
     actions,
+    ...(language ? { language } : {}),
+    ...(contact ? { contact } : {}),
   };
 }
 

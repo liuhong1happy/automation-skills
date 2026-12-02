@@ -41,7 +41,7 @@ import {
 import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs';
 
 export const id = 'facebook.vehicle_scan';
-export const version = '0.1.6';
+export const version = '0.1.7';
 
 /** 未指定群组地址时，source=group 遍历账号自己的群组信息流。 */
 const GROUP_FEED_URL = 'https://www.facebook.com/groups/feed/';
@@ -1964,7 +1964,8 @@ export async function execute({ params, ctx }) {
         }
 
         const rawPosts = [];
-        const rawLimit = Math.max(1, Math.min(options.maxPosts - posts.length, options.maxPosts));
+        const perGroup = options.maxPostsPerGroup > 0 ? options.maxPostsPerGroup : options.maxPosts;
+        const rawLimit = Math.max(1, Math.min(options.maxPosts - posts.length, perGroup));
         const scrollOutcome = await scrollCollect(page, ctx, deadline, {
           extract: extractFeedPosts,
           args: { limit: rawLimit },

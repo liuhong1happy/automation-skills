@@ -90,6 +90,10 @@ export const MAX_POSTS_PER_SCAN = 30;
 export const MAX_POSTS_DEFAULT = 200;
 export const MAX_POSTS_MIN = 1;
 export const MAX_POSTS_MAX = 300;
+/** 每个群/主页在一次任务里最多读取多少帖；0 表示只受 maxPosts 约束。 */
+export const MAX_POSTS_PER_GROUP_DEFAULT = 15;
+export const MAX_POSTS_PER_GROUP_MIN = 1;
+export const MAX_POSTS_PER_GROUP_MAX = 30;
 
 export const FEED_KINDS = Object.freeze(['home', 'related']);
 /** 信息流噪音大，评论数不足的推荐帖不展开；feed 模式下 minComments 的默认值。 */
@@ -838,6 +842,13 @@ export function normalizeParams(raw) {
     MAX_POSTS_MAX,
     'maxPosts',
   );
+  const maxPostsPerGroup = asBoundedInteger(
+    input.maxPostsPerGroup,
+    MAX_POSTS_PER_GROUP_DEFAULT,
+    MAX_POSTS_PER_GROUP_MIN,
+    MAX_POSTS_PER_GROUP_MAX,
+    'maxPostsPerGroup',
+  );
   const maxCommentsPerPost = asBoundedInteger(
     input.maxCommentsPerPost,
     MAX_COMMENTS_PER_POST_DEFAULT,
@@ -916,6 +927,7 @@ export function normalizeParams(raw) {
     maxPostsPerDealer,
     // source=feed 专用：单次最多分析的推荐帖数与入口类型（home/related）。
     maxPosts,
+    maxPostsPerGroup,
     feedKind,
     includeComments: asBoolean(input.includeComments, true, 'includeComments'),
     // 服务端配置了大模型时注入：评论不再用词典硬过滤，交给服务端 AI 读原帖+回复判定。

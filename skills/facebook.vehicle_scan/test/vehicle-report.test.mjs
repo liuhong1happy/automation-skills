@@ -150,3 +150,10 @@ test('normalizeParams: groupLimit defaults to 20 and accepts 1-50', () => {
   assert.throws(() => normalizeParams({ groupLimit: 51 }));
   assert.throws(() => normalizeParams({ groupLimit: 0 }));
 });
+
+test('normalizeParams: maxPostsPerGroup defaults to 15 and accepts 1-30', () => {
+  assert.equal(normalizeParams({}).maxPostsPerGroup, 15);
+  assert.equal(normalizeParams({ maxPostsPerGroup: 1 }).maxPostsPerGroup, 1);
+  assert.equal(normalizeParams({ maxPostsPerGroup: 30 }).maxPostsPerGroup, 30);
+  assert.throws(() => normalizeParams({ maxPostsPerGroup: 31 }));
+});

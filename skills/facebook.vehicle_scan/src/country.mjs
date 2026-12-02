@@ -1144,7 +1144,7 @@ const SOURCE_RANK = Object.freeze({
 // 车会被统计成比利时。这里只剔除「紧邻」产地标记的国家名，独立出现的
 // 国家名（"Location: Nigeria"）不受影响。
 
-const ORIGIN_SUFFIX = /^\s*(?:standard|grade|spec|specs|specification|version|assembly|assembled|import|imported|direct)\b/;
+const ORIGIN_SUFFIX = /^\s*(?:standard|grade|spec|specs|specification|version|assembly|assembled|import|imported|direct|baby)\b/;
 const ORIGIN_PREFIX = /\b(?:direct|directly|import|imports|imported|from|made in|shipped from|assembled in|assembly in|foreign)\s*$/;
 
 /** 把产地/规格语境里的国家名替换为空格，保留其余文本与位置。 */

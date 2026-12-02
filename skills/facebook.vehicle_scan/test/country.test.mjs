@@ -501,3 +501,9 @@ test('vehicle location: Belgium as a grade word and "Mad" as a word', () => {
   });
   assert.notEqual(mad.countryCode, 'MA');
 });
+
+test('vehicle location: "UK baby" is a provenance phrase, location Benin wins', () => {
+  const text = 'Cheap Honda Accord UK baby Engine untempered Location Benin Call 0704';
+  const country = inferCountry({ postsText: [maskVehicleOriginMentions(text)], ignorePhone: true });
+  assert.equal(country.countryCode, 'BJ');
+});

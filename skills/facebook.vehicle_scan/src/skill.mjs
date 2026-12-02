@@ -649,17 +649,21 @@ function extractPostPage({ targetId = null } = {}) {
     media.push({ url, type, width: Math.round(Number(width)), height: Math.round(Number(height)) });
   };
   for (const image of post.querySelectorAll('img[src], img[srcset]')) {
+    // 评论也是嵌套 article；只收本帖自己的图片。
+    if (image.closest('[role="article"]') !== post) continue;
     const source = image.currentSrc || image.src
       || String(image.getAttribute('srcset') || '').split(/\s+/)[0] || '';
     pushMedia(source, 'image', image.naturalWidth || image.width, image.naturalHeight || image.height);
     if (media.length >= 3) break;
   }
   for (const video of post.querySelectorAll('video[poster]')) {
+    if (video.closest('[role="article"]') !== post) continue;
     pushMedia(video.getAttribute('poster'), 'video_thumbnail', video.videoWidth || 640, video.videoHeight || 360);
     if (media.length >= 3) break;
   }
   if (media.length < 3) {
     for (const element of post.querySelectorAll('div[style*="background-image"]')) {
+      if (element.closest('[role="article"]') !== post) continue;
       const match = /url\(["']?(https:[^"')]+)["']?\)/.exec(element.getAttribute('style') || '');
       if (!match) continue;
       pushMedia(match[1], 'image', element.clientWidth, element.clientHeight);

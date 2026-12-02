@@ -485,3 +485,19 @@ test('vehicle location: "Nigeria used" is local usage, not an origin spec', () =
   });
   assert.equal(country.countryCode, 'NG');
 });
+
+test('vehicle location: Belgium as a grade word and "Mad" as a word', () => {
+  for (const text of [
+    'Extremely clean Peugeot 206 with Belgium Engine and Gear, location Maraba',
+    'Bring your Belgium and compare it with the clean Rx 300, 4.6 million',
+    '2013 Honda CRV just like Belgium available @ 10.5 million',
+  ]) {
+    const country = inferCountry({ postsText: [maskVehicleOriginMentions(text)], ignorePhone: true });
+    assert.notEqual(country.countryCode, 'BE', text);
+  }
+  const mad = inferCountry({
+    postsText: [maskVehicleOriginMentions('Mad distress Foreign used Toyota corolla 2015 Price 8m Location nyanya')],
+    ignorePhone: true,
+  });
+  assert.notEqual(mad.countryCode, 'MA');
+});

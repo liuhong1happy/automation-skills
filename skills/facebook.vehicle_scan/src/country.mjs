@@ -978,7 +978,7 @@ const CURRENCY_PATTERNS = Object.freeze([
   ['UGX', /\bushs?\b|\bugx\b/i],
   ['ZAR', /\bzar\b|\brands?\b/i],
   ['EGP', /\begp\b|e£|جنيه/i],
-  ['MAD', /\bmad\b|\bdirhams?\b/i],
+  ['MAD', /\bdirhams?\b|\bmad\s*\d|\d\s*mad\b/i],
   ['XOF', /\bxof\b|\bfcfa\b|\bcfa\b/i],
   ['XAF', /\bxaf\b/i],
   ['VND', /₫|\bvnd\b/i],
@@ -1158,7 +1158,11 @@ export function maskVehicleOriginMentions(rawText) {
       const end = index + alias.length;
       const after = text.slice(end, end + 24);
       const before = text.slice(Math.max(0, index - 30), index);
-      if (ORIGIN_SUFFIX.test(after) || ORIGIN_PREFIX.test(before)) {
+      // 尼日利亚车源里的 “Belgium” 基本是欧规车况的同义词
+      // （Belgium engine / just like Belgium / Bring your Belgium），
+      // 只有明确的地点话术（in Belgium / from Belgium / location Belgium）才算所在地。
+      const belgiumGrade = /^belgi/.test(alias) && !/\b(?:in|from|located|location|based)\s*$/i.test(before);
+      if (belgiumGrade || ORIGIN_SUFFIX.test(after) || ORIGIN_PREFIX.test(before)) {
         text = text.slice(0, index) + ' '.repeat(alias.length) + text.slice(end);
       }
       const next = findTerm(text.slice(end), alias);

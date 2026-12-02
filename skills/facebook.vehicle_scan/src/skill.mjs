@@ -41,7 +41,7 @@ import {
 import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs';
 
 export const id = 'facebook.vehicle_scan';
-export const version = '0.1.3';
+export const version = '0.1.4';
 
 /** 未指定群组地址时，source=group 遍历账号自己的群组信息流。 */
 const GROUP_FEED_URL = 'https://www.facebook.com/groups/feed/';
@@ -987,28 +987,40 @@ async function resolveSelfProfile(page, ctx, deadline, { accountRef, headless })
  * source=group 且没有显式 groupUrls 时，从「我的群组」列表发现已加入的群。
  * 返回规范化群链接；失败返回空数组，由调用方回退到 /groups/feed。
  */
-async function discoverJoinedGroups(page, ctx, deadline, { accountRef, headless, limit = 5 }) {
+async function discoverJoinedGroups(page, ctx, deadline, { accountRef, headless, limit = 20 }) {
   const url = 'https://www.facebook.com/groups/joins/';
   try {
     await navigate(page, url, ctx, deadline, 'joined groups');
     await assertSession(page, ctx, accountRef, headless, 'joined groups');
-    await ctx.sdk.abortable(page.evaluate(() => window.scrollBy(0, window.innerHeight)), ctx.signal).catch(() => {});
-    const hrefs = await ctx.sdk.abortable(page.evaluate(() => {
-      const out = [];
-      for (const anchor of document.querySelectorAll('a[href*="/groups/"]')) {
-        const href = anchor.href || '';
-        if (href) out.push(href);
-      }
-      return out;
-    }), ctx.signal);
     const skip = new Set(['feed', 'joins', 'discover', 'categories', 'search', 'create', 'your_groups']);
     const groups = [];
-    for (const href of Array.isArray(hrefs) ? hrefs : []) {
-      const match = String(href).match(/\/groups\/([^/?#]+)/i);
-      if (!match || skip.has(match[1].toLowerCase())) continue;
-      const normalized = `https://www.facebook.com/groups/${match[1]}`;
-      if (!groups.includes(normalized)) groups.push(normalized);
-      if (groups.length >= limit) break;
+    const seen = new Set();
+    let idleRounds = 0;
+    for (let round = 0; round < 12 && groups.length < limit && Date.now() < deadline; round += 1) {
+      const hrefs = await ctx.sdk.abortable(page.evaluate(() => {
+        const out = [];
+        for (const anchor of document.querySelectorAll('a[href*="/groups/"]')) {
+          const href = anchor.href || '';
+          if (href) out.push(href);
+        }
+        return out;
+      }), ctx.signal);
+      let added = 0;
+      for (const href of Array.isArray(hrefs) ? hrefs : []) {
+        const match = String(href).match(/\/groups\/([^/?#]+)/i);
+        if (!match || skip.has(match[1].toLowerCase())) continue;
+        const normalized = `https://www.facebook.com/groups/${match[1]}`;
+        if (seen.has(normalized)) continue;
+        seen.add(normalized);
+        groups.push(normalized);
+        added += 1;
+        if (groups.length >= limit) break;
+      }
+      idleRounds = added === 0 ? idleRounds + 1 : 0;
+      if (groups.length >= limit || idleRounds >= 2) break;
+      await ctx.sdk.abortable(page.evaluate(() => window.scrollBy(0, window.innerHeight * 2)), ctx.signal)
+        .catch(() => {});
+      await sleepAbortable(ctx, 1200 + Math.floor(Math.random() * 600));
     }
     log(ctx, 'info', `discovered ${groups.length} joined group(s)`);
     return groups;
@@ -1018,7 +1030,6 @@ async function discoverJoinedGroups(page, ctx, deadline, { accountRef, headless,
     return [];
   }
 }
-
 async function collectList(page, ctx, deadline, options) {
   const { kind, accountRef, headless, maxPeople, selfProfileUrl, scrollWaitMs, minDelayMs, maxDelayMs } = options;
   const users = [];
@@ -1880,7 +1891,7 @@ export async function execute({ params, ctx }) {
       discoveredGroups = await discoverJoinedGroups(page, ctx, deadline, {
         accountRef: options.accountRef,
         headless: options.headless,
-        limit: 5,
+        limit: options.groupLimit,
       });
     }
     const feedOnly = options.source === 'feed';

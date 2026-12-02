@@ -98,6 +98,10 @@ export const FEED_MIN_COMMENTS_DEFAULT = 3;
 export const MAX_PEOPLE_DEFAULT = 200;
 export const MAX_PEOPLE_MIN = 1;
 export const MAX_PEOPLE_MAX = 500;
+/** source=group 且未显式给 groupUrls 时，从“我加入的群”里最多发现多少个。 */
+export const GROUP_LIMIT_DEFAULT = 20;
+export const GROUP_LIMIT_MIN = 1;
+export const GROUP_LIMIT_MAX = 50;
 
 export const MAX_DEALERS_DEFAULT = 50;
 export const MAX_DEALERS_MIN = 1;
@@ -818,6 +822,7 @@ export function normalizeParams(raw) {
 
   const xDays = asBoundedInteger(input.xDays, X_DAYS_DEFAULT, X_DAYS_MIN, X_DAYS_MAX, 'xDays');
   const maxPeople = asBoundedInteger(input.maxPeople, MAX_PEOPLE_DEFAULT, MAX_PEOPLE_MIN, MAX_PEOPLE_MAX, 'maxPeople');
+  const groupLimit = asBoundedInteger(input.groupLimit, GROUP_LIMIT_DEFAULT, GROUP_LIMIT_MIN, GROUP_LIMIT_MAX, 'groupLimit');
   const maxDealers = asBoundedInteger(input.maxDealers, MAX_DEALERS_DEFAULT, MAX_DEALERS_MIN, MAX_DEALERS_MAX, 'maxDealers');
   const maxPostsPerDealer = asBoundedInteger(
     input.maxPostsPerDealer,
@@ -906,6 +911,7 @@ export function normalizeParams(raw) {
     includeExporters: asBoolean(input.includeExporters, true, 'includeExporters'),
     xDays,
     maxPeople,
+    groupLimit,
     maxDealers,
     maxPostsPerDealer,
     // source=feed 专用：单次最多分析的推荐帖数与入口类型（home/related）。

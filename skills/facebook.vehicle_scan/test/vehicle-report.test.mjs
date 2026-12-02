@@ -142,3 +142,11 @@ test('normalizeParams: batchKey is optional and validated', () => {
   assert.throws(() => normalizeParams({ batchKey: 1 }));
   assert.throws(() => normalizeParams({ batchKey: 'x'.repeat(201) }));
 });
+
+test('normalizeParams: groupLimit defaults to 20 and accepts 1-50', () => {
+  assert.equal(normalizeParams({}).groupLimit, 20);
+  assert.equal(normalizeParams({ groupLimit: 1 }).groupLimit, 1);
+  assert.equal(normalizeParams({ groupLimit: 50 }).groupLimit, 50);
+  assert.throws(() => normalizeParams({ groupLimit: 51 }));
+  assert.throws(() => normalizeParams({ groupLimit: 0 }));
+});

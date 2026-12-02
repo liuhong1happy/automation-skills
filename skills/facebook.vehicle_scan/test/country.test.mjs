@@ -10,6 +10,7 @@ import {
   detectVietnameseScript,
   inferCountry,
   matchesCountryFilters,
+  maskVehicleOriginMentions,
 } from '../src/params.mjs';
 
 const REQUIRED_CITY_CASES = [
@@ -434,4 +435,53 @@ test('matchesCountryFilters: country/region filters, unknown does not match', ()
   assert.equal(matchesCountryFilters(ng, { regions: ['East Africa'] }), false);
   assert.equal(matchesCountryFilters(ng, { countries: ['NG'], regions: ['West Africa'] }), true);
   assert.equal(matchesCountryFilters({ countryCode: null, region: null }, { countries: ['NG'] }), false);
+});
+
+test('vehicle location: origin/spec mentions and seller phone do not decide the car country', () => {
+  // "Belgium standard" 是尼日利亚市场的欧规二手车说法，车在 Port Harcourt。
+  const belgiumStandard = 'NEW ARRIVAL Highest Grade 2008 Toyota Camry, Belgium standard. '
+    + 'Location: port Harcourt. Price ₦5,700,000';
+  assert.equal(maskVehicleOriginMentions(belgiumStandard).includes('belgium'), false);
+  const be = inferCountry({
+    postsText: [maskVehicleOriginMentions(belgiumStandard)],
+    ignorePhone: true,
+  });
+  assert.equal(be.countryCode, 'NG');
+  assert.equal(be.city, 'Port Harcourt');
+
+  // "Direct Belgium" 也只在说进口来源；群名 Enugu + 奈拉 指尼日利亚。
+  const directBelgium = 'New arrival Super grade direct Belgium Toyota Hummer 2 bus 25.5 million naira only';
+  const direct = inferCountry({
+    postsText: [maskVehicleOriginMentions(directBelgium)],
+    groupText: "Car's for sale in Enugu state",
+    ignorePhone: true,
+  });
+  assert.equal(direct.countryCode, 'NG');
+
+  // 真正写“location Belgium”仍判 BE。
+  const located = inferCountry({
+    postsText: [maskVehicleOriginMentions('Toyota RAV4, location Belgium, €12,000')],
+    ignorePhone: true,
+  });
+  assert.equal(located.countryCode, 'BE');
+
+  // 卖家 +971 WhatsApp 号不能把奈拉报价、Port Harcourt 群里的车判成阿联酋。
+  const uaePhone = '2015model G63 amg full loaded gcc spec 68 million naria to doorstep '
+    + 'Call or whatsup +971503769562';
+  const uae = inferCountry({
+    postsText: [maskVehicleOriginMentions(uaePhone)],
+    groupText: 'Car Dealers Arena Port Harcourt 🇳🇬',
+    ignorePhone: true,
+  });
+  assert.equal(uae.countryCode, 'NG');
+});
+
+test('vehicle location: "Nigeria used" is local usage, not an origin spec', () => {
+  const text = 'Nigeria used Toyota Camry, first body, location Lagos';
+  assert.equal(maskVehicleOriginMentions(text).includes('nigeria'), true);
+  const country = inferCountry({
+    postsText: [maskVehicleOriginMentions(text)],
+    ignorePhone: true,
+  });
+  assert.equal(country.countryCode, 'NG');
 });

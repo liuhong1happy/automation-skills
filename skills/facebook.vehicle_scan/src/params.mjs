@@ -29,6 +29,7 @@ import {
   findTerm,
   inferCountry,
   matchesCountryFilters,
+  maskVehicleOriginMentions,
   normalizeForMatch,
   regionOf,
 } from './country.mjs';
@@ -67,6 +68,7 @@ export {
   isNegated,
   matchBuyerTerms,
   matchesCountryFilters,
+  maskVehicleOriginMentions,
   matchSaleTerms,
   matchTermList,
   matchVehicleTerms,
@@ -1153,7 +1155,7 @@ const PRICE_PATTERNS = Object.freeze([
   /(?:₸|\bkzt\b|\btenge\b)\s*\d(?:[\d,]*\d)?(?:\.\d+)?\s*(?:k|m|million)?/i,
   /(?:₱|\bphp\b|\bpesos?\b)\s*\d(?:[\d,]*\d)?(?:\.\d+)?\s*(?:k|m|million)?/i,
   /(?:₸|\buzs\b)\s*\d(?:[\d,]*\d)?(?:\.\d+)?\s*(?:k|m|million)?/i,
-  /\d(?:[\d,]*\d)?(?:\.\d+)?\s*(?:k|m|million|thousand)?\s*(?:naira|ngn|cedis|ghs|shillings?|ksh|kes|tsh|tzs|ugx|rand|zar|egp|dirhams?|mad|fcfa|xof|vnd|idr|rupiah|thb|myr|php|pesos?|kzt|tenge|uzs|som|kgs|tjs|somoni|usd|dollars?|eur|euros?|gbp|pounds?)/i,
+  /\d(?:[\d,]*\d)?(?:\.\d+)?\s*(?:k|m|million|thousand)?\s*(?:naira|naria|ngn|cedis|ghs|shillings?|ksh|kes|tsh|tzs|ugx|rand|zar|egp|dirhams?|mad|fcfa|xof|vnd|idr|rupiah|thb|myr|php|pesos?|kzt|tenge|uzs|som|kgs|tjs|somoni|usd|dollars?|eur|euros?|gbp|pounds?)/i,
   /\d(?:[\d,]*\d)?(?:\.\d+)?\s*(?:万|千)\s*(?:元|人民币)?/,
   /\b\d+(?:\.\d+)?\s*(?:m|bn)\b(?!\s*(?:km|kms|miles?|kilometers?|kilometres?))/i,
   /\b\d{1,3}(?:,\d{3})+(?:\.\d+)?(?![0-9])(?!\s*(?:km|kms|miles?|kilometers?|kilometres?)\b)/,
@@ -1180,7 +1182,7 @@ export function parsePriceNumber(priceText) {
     .replace(/us\$|₦|₵|₱|₸|₫|฿|€|£|¥|\$/g, ' ')
     .replace(/,/g, '')
     .replace(/，/g, '')
-    .replace(/\b(?:ngn|ghs|kes|kshs?|tsh|tzs|ugx|zar|egp|mad|fcfa|xof|xaf|vnd|idr|thb|myr|php|kzt|uzs|kgs|tjs|cny|rmb|usd|eur|gbp|naira|cedis?|shillings?|rand|dirhams?|dong|rupiah|baht|ringgit|pesos?|tenge|somoni|som|yuan|dollars?|euros?|pounds?)\b/g, ' ')
+    .replace(/\b(?:ngn|ghs|kes|kshs?|tsh|tzs|ugx|zar|egp|mad|fcfa|xof|xaf|vnd|idr|thb|myr|php|kzt|uzs|kgs|tjs|cny|rmb|usd|eur|gbp|naira|naria|cedis?|shillings?|rand|dirhams?|dong|rupiah|baht|ringgit|pesos?|tenge|somoni|som|yuan|dollars?|euros?|pounds?)\b/g, ' ')
     .replace(/\b[nN](?=\s?\d)/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();

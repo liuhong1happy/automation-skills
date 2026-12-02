@@ -1135,6 +1135,39 @@ const SOURCE_RANK = Object.freeze({
   group: 6,
 });
 
+/* ------------------------------------------------------------------ */
+/* 产地/规格词 vs 车辆所在地                                             */
+/* ------------------------------------------------------------------ */
+// 二手车帖里的 "Belgium standard"、"Direct Japan"、"Canada spec" 说的是
+// 车辆的生产/进口来源和规格，不是车现在所在的国家。尼日利亚市场尤其常见
+// "Belgium standard"（欧规二手车）。若不剔除，一辆停在 Port Harcourt 的
+// 车会被统计成比利时。这里只剔除「紧邻」产地标记的国家名，独立出现的
+// 国家名（"Location: Nigeria"）不受影响。
+
+const ORIGIN_SUFFIX = /^\s*(?:standard|grade|spec|specs|specification|version|assembly|assembled|import|imported|direct)\b/;
+const ORIGIN_PREFIX = /\b(?:direct|directly|import|imports|imported|from|made in|shipped from|assembled in|assembly in|foreign)\s*$/;
+
+/** 把产地/规格语境里的国家名替换为空格，保留其余文本与位置。 */
+export function maskVehicleOriginMentions(rawText) {
+  let text = normalizeForMatch(rawText);
+  if (text === '') return text;
+  for (const alias of Object.keys(COUNTRY_ALIASES)) {
+    if (/[㐀-鿿]/.test(alias)) continue;
+    let index = findTerm(text, alias);
+    while (index !== -1) {
+      const end = index + alias.length;
+      const after = text.slice(end, end + 24);
+      const before = text.slice(Math.max(0, index - 30), index);
+      if (ORIGIN_SUFFIX.test(after) || ORIGIN_PREFIX.test(before)) {
+        text = text.slice(0, index) + ' '.repeat(alias.length) + text.slice(end);
+      }
+      const next = findTerm(text.slice(end), alias);
+      index = next === -1 ? -1 : end + next;
+    }
+  }
+  return text.replace(/\s+/g, ' ').trim();
+}
+
 function slugText(rawUrl) {
   try {
     const url = new URL(rawUrl);
@@ -1192,6 +1225,9 @@ export function inferCountry({
   bioText = '',
   postsText = [],
   groupText = '',
+  // 车辆所在地判定用：电话是卖家的联系方式（常见跨境 WhatsApp 号），
+  // 不能代表车停在哪里。车辆场景传 true，忽略所有电话区号候选。
+  ignorePhone = false,
 } = {}) {
   const candidates = [];
   const add = (countryCode, city, countrySource, countryConfidence, regionOnly = null) => {
@@ -1224,7 +1260,7 @@ export function inferCountry({
   }
 
   // 1.6) 主页结构化的 tel: 电话（资料页常见 0813… 单独成项，未必进 headline）。
-  if (phoneText) {
+  if (phoneText && !ignorePhone) {
     const phone = detectPhoneCountry(phoneText, { allowUnlabeledLocal: true });
     if (phone) add(phone.countryCode, null, 'phone_prefix', phone.confidence);
   }
@@ -1238,8 +1274,10 @@ export function inferCountry({
       readLocation(segment, 'profile_location', 0.9, 0.88);
     }
     // 主页简介允许尼日利亚/越南本地手机号无标签出现（资料页常见只有一行号码）。
-    const phone = detectPhoneCountry(bioText, { allowUnlabeledLocal: true });
-    if (phone) add(phone.countryCode, null, 'phone_prefix', phone.confidence);
+    if (!ignorePhone) {
+      const phone = detectPhoneCountry(bioText, { allowUnlabeledLocal: true });
+      if (phone) add(phone.countryCode, null, 'phone_prefix', phone.confidence);
+    }
     const currency = detectCurrency(bioText);
     const currencyInfo = currency ? CURRENCY_COUNTRY[currency.currency] : null;
     if (currencyInfo && (currencyInfo.countryCode || currencyInfo.region)) {
@@ -1261,8 +1299,10 @@ export function inferCountry({
   const posts = Array.isArray(postsText) ? postsText.filter((item) => typeof item === 'string' && item.trim()) : [];
   for (const text of posts) {
     readLocation(text, 'city_mention', 0.72, 0.7);
-    const phone = detectPhoneCountry(text);
-    if (phone) add(phone.countryCode, null, 'phone_prefix', Math.min(phone.confidence, 0.75));
+    if (!ignorePhone) {
+      const phone = detectPhoneCountry(text);
+      if (phone) add(phone.countryCode, null, 'phone_prefix', Math.min(phone.confidence, 0.75));
+    }
     const currency = detectCurrency(text);
     const currencyInfo = currency ? CURRENCY_COUNTRY[currency.currency] : null;
     if (currencyInfo && (currencyInfo.countryCode || currencyInfo.region)) {

@@ -25,6 +25,7 @@ import {
   filterProfileLinks,
   inferCountry,
   isWithinWindow,
+  maskVehicleOriginMentions,
   normalizeParams,
   parseCommentAuthorName,
   parseCommentPermalink,
@@ -40,7 +41,7 @@ import {
 import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs';
 
 export const id = 'facebook.vehicle_scan';
-export const version = '0.1.0';
+export const version = '0.1.3';
 
 /** 未指定群组地址时，source=group 遍历账号自己的群组信息流。 */
 const GROUP_FEED_URL = 'https://www.facebook.com/groups/feed/';
@@ -606,8 +607,7 @@ function extractPostPage({ targetId = null } = {}) {
 
   let postedAt = null;
   const time = post.querySelector('time');
-  if (time) postedAt = clean(time.getAttribute('datetime')) || clean(time.innerText) || null;
-  if (!postedAt) {
+  if (time) postedAt = clean(time.getAttribute('datetime')) || clean(time.innerText) || null;  if (!postedAt) {
     const line = clean(post.innerText).split('\n').map((item) => item.trim())
       .find((item) => /(?:\d+\s*(?:分钟|小时|天|周|个月|年)前|\d{4}年\d{1,2}月\d{1,2}日|\d{1,2}月\d{1,2}日)/.test(item));
     const token = line && line.match(/(?:\d+\s*(?:分钟|小时|天|周|个月|年)前|\d{4}年\d{1,2}月\d{1,2}日|\d{1,2}月\d{1,2}日)/);
@@ -627,7 +627,47 @@ function extractPostPage({ targetId = null } = {}) {
     }
   }
 
-  return { text: text || null, authorHref, authorName, postedAt, permalink };
+  // 帖子图片 / 视频封面：纯图片帖没有文字可抽，交给服务端视觉模型判车型。
+  // 只收 fbcdn 上的大图（≥300×200），排除头像、表情和界面图标。
+  const media = [];
+  const seenMedia = new Set();
+  const pushMedia = (rawUrl, type, width, height) => {
+    const url = String(rawUrl || '').trim();
+    if (!url || seenMedia.has(url) || media.length >= 3) return;
+    let parsed;
+    try {
+      parsed = new URL(url);
+    } catch {
+      return;
+    }
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return;
+    const host = parsed.hostname.toLowerCase();
+    if (!(host === 'facebook.com' || host.endsWith('.facebook.com') || host.endsWith('.fbcdn.net'))) return;
+    if (!['image', 'video_thumbnail'].includes(type)) return;
+    if (!(Number(width) >= 300 && Number(height) >= 200)) return;
+    seenMedia.add(url);
+    media.push({ url, type, width: Math.round(Number(width)), height: Math.round(Number(height)) });
+  };
+  for (const image of post.querySelectorAll('img[src], img[srcset]')) {
+    const source = image.currentSrc || image.src
+      || String(image.getAttribute('srcset') || '').split(/\s+/)[0] || '';
+    pushMedia(source, 'image', image.naturalWidth || image.width, image.naturalHeight || image.height);
+    if (media.length >= 3) break;
+  }
+  for (const video of post.querySelectorAll('video[poster]')) {
+    pushMedia(video.getAttribute('poster'), 'video_thumbnail', video.videoWidth || 640, video.videoHeight || 360);
+    if (media.length >= 3) break;
+  }
+  if (media.length < 3) {
+    for (const element of post.querySelectorAll('div[style*="background-image"]')) {
+      const match = /url\(["']?(https:[^"')]+)["']?\)/.exec(element.getAttribute('style') || '');
+      if (!match) continue;
+      pushMedia(match[1], 'image', element.clientWidth, element.clientHeight);
+      if (media.length >= 3) break;
+    }
+  }
+
+  return { text: text || null, authorHref, authorName, postedAt, permalink, media };
 }
 
 /** 点开 "View more comments" / "查看更多评论"，只点展开，不点赞/回复/分享。 */
@@ -1203,9 +1243,23 @@ function dealerTypeFromAnalysis(analysis, countryCode) {
   return '';
 }
 
+function vehicleLocation(text, groupText, fallbackCountry) {
+  // 车辆所在地 ≠ 卖家所在地：电话区号只说明联系方式（跨境 WhatsApp 号很常见），
+  // "Belgium standard / Direct Japan" 只说明进口来源，都要先剔除。
+  const location = inferCountry({
+    postsText: text ? [maskVehicleOriginMentions(text)] : [],
+    groupText: groupText ? maskVehicleOriginMentions(groupText) : '',
+    ignorePhone: true,
+  });
+  if (location?.countryCode) return location;
+  return fallbackCountry ?? { countryCode: '', countryName: '', region: '', city: '', countrySource: 'unknown', countryConfidence: 0 };
+}
+
 function makePostRecord({
-  url, text, postedAt, group, author, commentCount, dealerType, dealerCountryCode, dict,
+  url, text, postedAt, group, author, commentCount, dealerType, dealerCountryCode,
+  country, dict, media,
 }) {
+  const location = country ?? {};
   return {
     url: sanitizeFacebookUrl(url) || '',
     text: cleanInline(text).slice(0, POST_TEXT_MAX),
@@ -1215,8 +1269,46 @@ function makePostRecord({
     commentCount: normalizeCount(commentCount) ?? 0,
     dealerType: dealerType || '',
     dealerCountryCode: String(dealerCountryCode || '').toUpperCase(),
+    // Vehicle location, not the author's country: post text first, group second.
+    countryCode: String(location.countryCode || '').toUpperCase(),
+    countryName: location.countryName ?? '',
+    region: location.region ?? '',
+    city: location.city ?? '',
+    countrySource: location.countrySource ?? 'unknown',
+    countryConfidence: Number.isFinite(location.countryConfidence) ? location.countryConfidence : 0,
+    media: sanitizePostMedia(media),
     dict: dict ?? emptyDict(),
   };
+}
+
+/** 帖子图片/视频封面，最多 3 条；只保留 fbcdn/https 大图，服务端再决定是否送视觉模型。 */
+function sanitizePostMedia(items) {
+  if (!Array.isArray(items)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const item of items) {
+    if (!item || typeof item !== 'object') continue;
+    const url = String(item.url || '').trim();
+    if (!url || seen.has(url)) continue;
+    let parsed;
+    try {
+      parsed = new URL(url);
+    } catch {
+      continue;
+    }
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) continue;
+    const host = parsed.hostname.toLowerCase();
+    if (!(host === 'facebook.com' || host.endsWith('.facebook.com') || host.endsWith('.fbcdn.net'))) continue;
+    const type = String(item.type || '');
+    if (!['image', 'video_thumbnail'].includes(type)) continue;
+    const width = Number(item.width);
+    const height = Number(item.height);
+    if (!(width >= 300 && height >= 200)) continue;
+    seen.add(url);
+    out.push({ url, type, width: Math.round(width), height: Math.round(height) });
+    if (out.length >= 3) break;
+  }
+  return out;
 }
 
 function normalizeSkipped(entries) {
@@ -1754,6 +1846,8 @@ export async function execute({ params, ctx }) {
           commentCount: post.commentCount,
           dealerType: dealerTypeFromAnalysis(parsed.analysis, country.countryCode),
           dealerCountryCode: country.countryCode,
+          country: vehicleLocation(post.text, '', country),
+          media: post.media ?? [],
           dict: dictFromVehicle(parsed.vehicles[0]),
         });
         if (!pushPost(record)) {
@@ -1960,6 +2054,8 @@ export async function execute({ params, ctx }) {
               commentCount: raw.commentCount,
               dealerType: dealerTypeFromAnalysis(parsed.analysis, country.countryCode),
               dealerCountryCode: country.countryCode,
+              country: vehicleLocation(text, target.kind === 'group' ? `${group?.name ?? ''} ${group?.url ?? ''}` : '', country),
+              media: pageInfo?.media ?? [],
               dict: dictFromVehicle(parsed.vehicles[0]),
             });
             if (!pushPost(record)) {

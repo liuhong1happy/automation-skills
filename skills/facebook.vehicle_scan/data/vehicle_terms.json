@@ -1656,6 +1656,853 @@
       "aliases": [
         "dongfeng rich"
       ]
+    },
+    {
+      "brand": "Toyota",
+      "name": "Matrix",
+      "aliases": [
+        "matrix"
+      ]
+    },
+    {
+      "brand": "Toyota",
+      "name": "Avensis",
+      "aliases": [
+        "avensis"
+      ]
+    },
+    {
+      "brand": "Toyota",
+      "name": "Venza",
+      "aliases": [
+        "venza"
+      ]
+    },
+    {
+      "brand": "Toyota",
+      "name": "Sequoia",
+      "aliases": [
+        "sequoia"
+      ]
+    },
+    {
+      "brand": "Toyota",
+      "name": "4Runner",
+      "aliases": [
+        "4runner",
+        "4 runner"
+      ]
+    },
+    {
+      "brand": "Toyota",
+      "name": "Tundra",
+      "aliases": [
+        "tundra"
+      ]
+    },
+    {
+      "brand": "Toyota",
+      "name": "FJ Cruiser",
+      "aliases": [
+        "fj cruiser",
+        "fjcruiser"
+      ]
+    },
+    {
+      "brand": "Toyota",
+      "name": "Hiace",
+      "aliases": [
+        "hiace"
+      ]
+    },
+    {
+      "brand": "Toyota",
+      "name": "Coaster",
+      "aliases": [
+        "coaster"
+      ]
+    },
+    {
+      "brand": "Toyota",
+      "name": "Starlet",
+      "aliases": [
+        "starlet"
+      ]
+    },
+    {
+      "brand": "Toyota",
+      "name": "Etios",
+      "aliases": [
+        "etios"
+      ]
+    },
+    {
+      "brand": "Toyota",
+      "name": "Fortuner",
+      "aliases": [
+        "fortuner"
+      ]
+    },
+    {
+      "brand": "Toyota",
+      "name": "Crown",
+      "aliases": [
+        "toyota crown"
+      ]
+    },
+    {
+      "brand": "Lexus",
+      "name": "ES 300",
+      "aliases": [
+        "es300",
+        "es 300"
+      ]
+    },
+    {
+      "brand": "Lexus",
+      "name": "ES 330",
+      "aliases": [
+        "es330",
+        "es 330"
+      ]
+    },
+    {
+      "brand": "Lexus",
+      "name": "ES 250",
+      "aliases": [
+        "es250",
+        "es 250"
+      ]
+    },
+    {
+      "brand": "Lexus",
+      "name": "RX 300",
+      "aliases": [
+        "rx300",
+        "rx 300"
+      ]
+    },
+    {
+      "brand": "Lexus",
+      "name": "RX 330",
+      "aliases": [
+        "rx330",
+        "rx 330"
+      ]
+    },
+    {
+      "brand": "Lexus",
+      "name": "RX 400h",
+      "aliases": [
+        "rx400h",
+        "rx 400h"
+      ]
+    },
+    {
+      "brand": "Lexus",
+      "name": "RX 450h",
+      "aliases": [
+        "rx450h",
+        "rx 450h"
+      ]
+    },
+    {
+      "brand": "Lexus",
+      "name": "GX 470",
+      "aliases": [
+        "gx470",
+        "gx 470"
+      ]
+    },
+    {
+      "brand": "Lexus",
+      "name": "LX 470",
+      "aliases": [
+        "lx470",
+        "lx 470"
+      ]
+    },
+    {
+      "brand": "Lexus",
+      "name": "LS 400",
+      "aliases": [
+        "ls400",
+        "ls 400"
+      ]
+    },
+    {
+      "brand": "Lexus",
+      "name": "LS 430",
+      "aliases": [
+        "ls430",
+        "ls 430"
+      ]
+    },
+    {
+      "brand": "Lexus",
+      "name": "LS 460",
+      "aliases": [
+        "ls460",
+        "ls 460"
+      ]
+    },
+    {
+      "brand": "Lexus",
+      "name": "IS 250",
+      "aliases": [
+        "is250",
+        "is 250"
+      ]
+    },
+    {
+      "brand": "Lexus",
+      "name": "IS 350",
+      "aliases": [
+        "is350",
+        "is 350"
+      ]
+    },
+    {
+      "brand": "Lexus",
+      "name": "CT 200h",
+      "aliases": [
+        "ct200h",
+        "ct 200h"
+      ]
+    },
+    {
+      "brand": "Mercedes-Benz",
+      "name": "ML 320",
+      "aliases": [
+        "ml320",
+        "ml 320"
+      ]
+    },
+    {
+      "brand": "Mercedes-Benz",
+      "name": "ML 350",
+      "aliases": [
+        "ml350",
+        "ml 350"
+      ]
+    },
+    {
+      "brand": "Mercedes-Benz",
+      "name": "ML 400",
+      "aliases": [
+        "ml400",
+        "ml 400"
+      ]
+    },
+    {
+      "brand": "Mercedes-Benz",
+      "name": "ML 500",
+      "aliases": [
+        "ml500",
+        "ml 500"
+      ]
+    },
+    {
+      "brand": "Mercedes-Benz",
+      "name": "GL 450",
+      "aliases": [
+        "gl450",
+        "gl 450"
+      ]
+    },
+    {
+      "brand": "Mercedes-Benz",
+      "name": "GL 500",
+      "aliases": [
+        "gl500",
+        "gl 500"
+      ]
+    },
+    {
+      "brand": "Mercedes-Benz",
+      "name": "GLK 300",
+      "aliases": [
+        "glk300",
+        "glk 300"
+      ]
+    },
+    {
+      "brand": "Mercedes-Benz",
+      "name": "GLK 350",
+      "aliases": [
+        "glk350",
+        "glk 350"
+      ]
+    },
+    {
+      "brand": "Mercedes-Benz",
+      "name": "GLS 450",
+      "aliases": [
+        "gls450",
+        "gls 450"
+      ]
+    },
+    {
+      "brand": "Mercedes-Benz",
+      "name": "G 63",
+      "aliases": [
+        "g63",
+        "g 63",
+        "g63 amg"
+      ]
+    },
+    {
+      "brand": "Mercedes-Benz",
+      "name": "G 55",
+      "aliases": [
+        "g55",
+        "g 55"
+      ]
+    },
+    {
+      "brand": "Mercedes-Benz",
+      "name": "C 240",
+      "aliases": [
+        "c240",
+        "c 240"
+      ]
+    },
+    {
+      "brand": "Mercedes-Benz",
+      "name": "C 250",
+      "aliases": [
+        "c250",
+        "c 250"
+      ]
+    },
+    {
+      "brand": "Mercedes-Benz",
+      "name": "C 350",
+      "aliases": [
+        "c350",
+        "c 350"
+      ]
+    },
+    {
+      "brand": "Mercedes-Benz",
+      "name": "E 200",
+      "aliases": [
+        "e200",
+        "e 200"
+      ]
+    },
+    {
+      "brand": "Mercedes-Benz",
+      "name": "E 250",
+      "aliases": [
+        "e250",
+        "e 250"
+      ]
+    },
+    {
+      "brand": "Mercedes-Benz",
+      "name": "E 300",
+      "aliases": [
+        "e300",
+        "e 300"
+      ]
+    },
+    {
+      "brand": "Mercedes-Benz",
+      "name": "E 320",
+      "aliases": [
+        "e320",
+        "e 320"
+      ]
+    },
+    {
+      "brand": "Mercedes-Benz",
+      "name": "E 500",
+      "aliases": [
+        "e500",
+        "e 500"
+      ]
+    },
+    {
+      "brand": "Mercedes-Benz",
+      "name": "S 500",
+      "aliases": [
+        "s500",
+        "s 500"
+      ]
+    },
+    {
+      "brand": "Mercedes-Benz",
+      "name": "S 600",
+      "aliases": [
+        "s600",
+        "s 600"
+      ]
+    },
+    {
+      "brand": "Mercedes-Benz",
+      "name": "CLA 250",
+      "aliases": [
+        "cla250",
+        "cla 250"
+      ]
+    },
+    {
+      "brand": "Mercedes-Benz",
+      "name": "GLA 250",
+      "aliases": [
+        "gla250",
+        "gla 250"
+      ]
+    },
+    {
+      "brand": "Mercedes-Benz",
+      "name": "Vito",
+      "aliases": [
+        "vito"
+      ]
+    },
+    {
+      "brand": "Peugeot",
+      "name": "206",
+      "aliases": [
+        "206"
+      ]
+    },
+    {
+      "brand": "Peugeot",
+      "name": "207",
+      "aliases": [
+        "207"
+      ]
+    },
+    {
+      "brand": "Peugeot",
+      "name": "208",
+      "aliases": [
+        "208"
+      ]
+    },
+    {
+      "brand": "Peugeot",
+      "name": "301",
+      "aliases": [
+        "301"
+      ]
+    },
+    {
+      "brand": "Peugeot",
+      "name": "307",
+      "aliases": [
+        "307"
+      ]
+    },
+    {
+      "brand": "Peugeot",
+      "name": "308",
+      "aliases": [
+        "308"
+      ]
+    },
+    {
+      "brand": "Peugeot",
+      "name": "407",
+      "aliases": [
+        "407"
+      ]
+    },
+    {
+      "brand": "Peugeot",
+      "name": "5008",
+      "aliases": [
+        "5008"
+      ]
+    },
+    {
+      "brand": "Peugeot",
+      "name": "Partner",
+      "aliases": [
+        "peugeot partner"
+      ]
+    },
+    {
+      "brand": "Peugeot",
+      "name": "Boxer",
+      "aliases": [
+        "peugeot boxer"
+      ]
+    },
+    {
+      "brand": "Honda",
+      "name": "Jazz",
+      "aliases": [
+        "honda jazz"
+      ]
+    },
+    {
+      "brand": "Honda",
+      "name": "Crosstour",
+      "aliases": [
+        "crosstour"
+      ]
+    },
+    {
+      "brand": "Honda",
+      "name": "Element",
+      "aliases": [
+        "honda element"
+      ]
+    },
+    {
+      "brand": "Honda",
+      "name": "Passport",
+      "aliases": [
+        "honda passport"
+      ]
+    },
+    {
+      "brand": "Honda",
+      "name": "Ridgeline",
+      "aliases": [
+        "ridgeline"
+      ]
+    },
+    {
+      "brand": "Hyundai",
+      "name": "Genesis",
+      "aliases": [
+        "hyundai genesis"
+      ]
+    },
+    {
+      "brand": "Hyundai",
+      "name": "Accent",
+      "aliases": [
+        "accent"
+      ]
+    },
+    {
+      "brand": "Hyundai",
+      "name": "i10",
+      "aliases": [
+        "i10"
+      ]
+    },
+    {
+      "brand": "Hyundai",
+      "name": "i20",
+      "aliases": [
+        "i20"
+      ]
+    },
+    {
+      "brand": "Hyundai",
+      "name": "i30",
+      "aliases": [
+        "i30"
+      ]
+    },
+    {
+      "brand": "Hyundai",
+      "name": "ix35",
+      "aliases": [
+        "ix35"
+      ]
+    },
+    {
+      "brand": "Hyundai",
+      "name": "Veracruz",
+      "aliases": [
+        "veracruz"
+      ]
+    },
+    {
+      "brand": "Hyundai",
+      "name": "Azera",
+      "aliases": [
+        "azera"
+      ]
+    },
+    {
+      "brand": "Hyundai",
+      "name": "Staria",
+      "aliases": [
+        "staria"
+      ]
+    },
+    {
+      "brand": "Hyundai",
+      "name": "H1",
+      "aliases": [
+        "hyundai h1"
+      ]
+    },
+    {
+      "brand": "Kia",
+      "name": "Cerato",
+      "aliases": [
+        "cerato"
+      ]
+    },
+    {
+      "brand": "Kia",
+      "name": "K5",
+      "aliases": [
+        "kia k5"
+      ]
+    },
+    {
+      "brand": "Kia",
+      "name": "Carnival",
+      "aliases": [
+        "carnival"
+      ]
+    },
+    {
+      "brand": "Kia",
+      "name": "Soul",
+      "aliases": [
+        "kia soul"
+      ]
+    },
+    {
+      "brand": "Nissan",
+      "name": "Maxima",
+      "aliases": [
+        "maxima"
+      ]
+    },
+    {
+      "brand": "Nissan",
+      "name": "Sentra",
+      "aliases": [
+        "sentra"
+      ]
+    },
+    {
+      "brand": "Nissan",
+      "name": "Sunny",
+      "aliases": [
+        "nissan sunny"
+      ]
+    },
+    {
+      "brand": "Nissan",
+      "name": "Almera",
+      "aliases": [
+        "almera"
+      ]
+    },
+    {
+      "brand": "Nissan",
+      "name": "Murano",
+      "aliases": [
+        "murano"
+      ]
+    },
+    {
+      "brand": "Nissan",
+      "name": "Navara",
+      "aliases": [
+        "navara"
+      ]
+    },
+    {
+      "brand": "Nissan",
+      "name": "Teana",
+      "aliases": [
+        "teana"
+      ]
+    },
+    {
+      "brand": "Nissan",
+      "name": "Juke",
+      "aliases": [
+        "juke"
+      ]
+    },
+    {
+      "brand": "Nissan",
+      "name": "Qashqai",
+      "aliases": [
+        "qashqai"
+      ]
+    },
+    {
+      "brand": "Ford",
+      "name": "Fusion",
+      "aliases": [
+        "ford fusion"
+      ]
+    },
+    {
+      "brand": "Ford",
+      "name": "Focus",
+      "aliases": [
+        "ford focus"
+      ]
+    },
+    {
+      "brand": "Ford",
+      "name": "Everest",
+      "aliases": [
+        "ford everest"
+      ]
+    },
+    {
+      "brand": "Ford",
+      "name": "Expedition",
+      "aliases": [
+        "expedition"
+      ]
+    },
+    {
+      "brand": "Ford",
+      "name": "Mustang",
+      "aliases": [
+        "mustang"
+      ]
+    },
+    {
+      "brand": "Mitsubishi",
+      "name": "Montero",
+      "aliases": [
+        "montero"
+      ]
+    },
+    {
+      "brand": "Mitsubishi",
+      "name": "ASX",
+      "aliases": [
+        "mitsubishi asx"
+      ]
+    },
+    {
+      "brand": "Mazda",
+      "name": "CX-7",
+      "aliases": [
+        "cx7",
+        "cx 7"
+      ]
+    },
+    {
+      "brand": "Mazda",
+      "name": "Mazda6",
+      "aliases": [
+        "mazda6",
+        "mazda 6"
+      ]
+    },
+    {
+      "brand": "Mazda",
+      "name": "Demio",
+      "aliases": [
+        "demio"
+      ]
+    },
+    {
+      "brand": "Volkswagen",
+      "name": "Touareg",
+      "aliases": [
+        "touareg"
+      ]
+    },
+    {
+      "brand": "Volkswagen",
+      "name": "Jetta",
+      "aliases": [
+        "jetta"
+      ]
+    },
+    {
+      "brand": "Volkswagen",
+      "name": "Polo",
+      "aliases": [
+        "polo"
+      ]
+    },
+    {
+      "brand": "BMW",
+      "name": "3 Series",
+      "aliases": [
+        "bmw 320",
+        "bmw 328",
+        "bmw 325"
+      ]
+    },
+    {
+      "brand": "BMW",
+      "name": "5 Series",
+      "aliases": [
+        "bmw 520",
+        "bmw 528",
+        "bmw 525"
+      ]
+    },
+    {
+      "brand": "BMW",
+      "name": "7 Series",
+      "aliases": [
+        "bmw 740",
+        "bmw 730"
+      ]
+    },
+    {
+      "brand": "Audi",
+      "name": "A8",
+      "aliases": [
+        "audi a8"
+      ]
+    },
+    {
+      "brand": "Land Rover",
+      "name": "Range Rover",
+      "aliases": [
+        "range rover"
+      ]
+    },
+    {
+      "brand": "Land Rover",
+      "name": "Freelander",
+      "aliases": [
+        "freelander"
+      ]
+    },
+    {
+      "brand": "Land Rover",
+      "name": "Evoque",
+      "aliases": [
+        "evoque"
+      ]
+    },
+    {
+      "brand": "Acura",
+      "name": "RDX",
+      "aliases": [
+        "rdx"
+      ]
+    },
+    {
+      "brand": "Acura",
+      "name": "TLX",
+      "aliases": [
+        "tlx"
+      ]
+    },
+    {
+      "brand": "Suzuki",
+      "name": "Every",
+      "aliases": [
+        "suzuki every"
+      ]
+    },
+    {
+      "brand": "Chery",
+      "name": "Tiggo 2",
+      "aliases": [
+        "tiggo 2",
+        "tiggo2"
+      ]
     }
   ],
   "vehicleNouns": {

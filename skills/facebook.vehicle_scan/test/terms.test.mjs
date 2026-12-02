@@ -309,3 +309,18 @@ test('classification is deterministic and uses only local term tables', async ()
   assert.deepEqual(first, second);
   assert.ok(first.matchedTerms.length > 0);
 });
+
+test('classifyPostText: car-condition words like mechanic/tyres do not discard a priced sale post', async () => {
+  const { terms } = await loadTerms();
+  const cases = [
+    '9 months used 2006 Toyota Sienna First body. Engine Gear AC intact. Price : 6.2m '
+      + 'Location Owerri. Come with your best mechanic. Call 08039476624',
+    '2003 Toyota RAV4. Super Silent Engine. AC. New Tyres. Nothing to Fix. '
+      + 'Price 3.5m Location port Harcourt Call 08032440833',
+  ];
+  for (const text of cases) {
+    const result = classifyPostText(text, terms);
+    assert.equal(result.kind, 'sell', text);
+    assert.equal(result.reason, 'ok', text);
+  }
+});

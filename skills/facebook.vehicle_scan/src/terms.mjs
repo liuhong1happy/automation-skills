@@ -402,12 +402,21 @@ export function classifyPostText(rawText, terms) {
 
   const negative = matchTermList(text, terms.negative);
   if (negative.length > 0) {
-    return {
-      ...empty,
-      containsVehicle: true,
-      matchedTerms: [...vehicle, ...negative],
-      reason: 'negative_context',
-    };
+    // “Come with your best mechanic”“New Tyres” 是车况/交易话术，不是招聘或
+    // 维修广告。只要帖子同时有明确在售词、金额或电话 CTA，就不能因为一个
+    // 负面词丢掉整条车源。纯招聘/维修/租车帖通常没有这些强信号。
+    const explicitSale = matchTermList(text, terms.sellerContext?.explicit ?? []);
+    const strongSaleEvidence = explicitSale.length > 0
+      || hasPriceAmount(text)
+      || hasContactCTA(text);
+    if (!strongSaleEvidence) {
+      return {
+        ...empty,
+        containsVehicle: true,
+        matchedTerms: [...vehicle, ...negative],
+        reason: 'negative_context',
+      };
+    }
   }
 
   const buyer = matchBuyerTerms(text, terms);

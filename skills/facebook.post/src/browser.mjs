@@ -524,6 +524,15 @@ async function findImageInput(page) {
     .first();
 }
 
+/** How many files the file input currently holds (FB clears it after upload). */
+async function acceptedFileCount(page, ctx) {
+  return ctx.sdk.abortable(
+    page.evaluate(() => [...document.querySelectorAll('input[type="file"]')]
+      .reduce((max, input) => Math.max(max, input.files?.length || 0), 0)),
+    ctx.signal,
+  );
+}
+
 /** Number of images Facebook has accepted into the composer. */
 async function attachedImageCount(page, ctx) {
   return ctx.sdk.abortable(
@@ -603,7 +612,8 @@ async function uploadImages(page, ctx, imagePaths, deadline) {
       'div[role="dialog"] [aria-label="照片/视频"], '
         + 'div[role="dialog"] [aria-label="Photo/video"], '
         + 'div[role="dialog"] [aria-label="Photo/Video"], '
-        + 'div[role="dialog"] [role="button"]:has-text("照片/视频")',
+        + 'div[role="button"]:has-text("添加照片或视频"), '
+        + 'div[role="dialog"] div[role="button"]:has-text("照片/视频")',
     )
     .first();
   if ((await photoButton.count()) > 0) {
@@ -620,13 +630,14 @@ async function uploadImages(page, ctx, imagePaths, deadline) {
     const chooser = await chooserPromise;
     if (chooser) {
       await chooser.setFiles(imagePaths);
-      const attached = await waitForAttachedCount(page, ctx, imagePaths.length, 20000);
-      if (attached >= imagePaths.length) {
-        log(ctx, 'info', `attached ${attached} image(s) via file chooser`);
+      const accepted = await acceptedFileCount(page, ctx);
+      const attached = await waitForAttachedCount(page, ctx, imagePaths.length, 6000);
+      if (accepted >= imagePaths.length || attached >= imagePaths.length) {
+        log(ctx, 'info', `attached ${Math.max(accepted, attached)} image(s) via file chooser`);
         await sleepAbortable(ctx, UPLOAD_MIN_SETTLE_MS);
         return;
       }
-      log(ctx, 'warn', `file chooser attached ${attached}/${imagePaths.length}; falling back`);
+      log(ctx, 'warn', `file chooser accepted ${accepted}/${imagePaths.length}; falling back`);
     }
   }
 
@@ -638,13 +649,13 @@ async function uploadImages(page, ctx, imagePaths, deadline) {
         input.setInputFiles(imagePaths, { timeout: timeoutFor(deadline, 60000) }),
         ctx.signal,
       );
-      const attached = await waitForAttachedCount(page, ctx, imagePaths.length, 20000);
-      if (attached >= imagePaths.length) {
-        log(ctx, 'info', `attached ${attached} image(s) in one request`);
+      const accepted = await acceptedFileCount(page, ctx);
+      if (accepted >= imagePaths.length) {
+        log(ctx, 'info', `attached ${accepted} image(s) in one request`);
         await sleepAbortable(ctx, UPLOAD_MIN_SETTLE_MS);
         return;
       }
-      log(ctx, 'warn', `input attached ${attached}/${imagePaths.length}; adding one by one`);
+      log(ctx, 'warn', `input accepted ${accepted}/${imagePaths.length}; adding one by one`);
     }
   }
 
@@ -918,11 +929,7 @@ async function currentPersonalName(page, ctx) {
           const match = /^(.{1,40}?)，分享/.exec(text);
           if (match) return match[1];
         }
-        // 回退：左侧栏个人主页链接（当前身份的个人主页）。
-        const profileLink = [...document.querySelectorAll('a[href*="/me"], a[href*="profile.php"]')]
-          .map((a) => (a.innerText || '').replace(/\s+/g, ' ').trim())
-          .find((text) => text && text.length <= 40 && !/好友|群组|Reels|动态|活动/.test(text));
-        return profileLink || null;
+        return null;
       });
       if (name) return name;
     } catch {

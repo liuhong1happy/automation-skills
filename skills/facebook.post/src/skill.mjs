@@ -31,7 +31,7 @@ import {
 } from './state.mjs';
 
 export const id = 'facebook.post';
-export const version = '0.1.11';
+export const version = '0.1.12';
 
 const UPLOAD_MAX_TOTAL_BYTES = 80 * 1024 * 1024;
 const DEADLINE_RESERVE_MS = 15000;
@@ -303,6 +303,19 @@ export async function execute({ params, ctx }) {
     };
 
     result = await runPostWorkflow({ options, ctx, adapter });
+    const postedTargets = (result.targets ?? []).filter((target) => target.status === 'posted');
+    if (result.status !== 'dry_run' && postedTargets.length === 0) {
+      // A report with zero successful targets is a failed publish, not a
+      // successful run: never let the task state say "succeeded" when nothing
+      // was actually posted.
+      const code = result.errorCode || 'post_failed';
+      throw new sdk.SkillError(
+        code,
+        result.errorCode === 'pages_enumeration_failed'
+          ? '没有可发布的目标：主页枚举失败，个人主页也未发布成功'
+          : '所有目标发布失败，没有产生帖子',
+      );
+    }
     progress(ctx, 100, result.status === 'dry_run' ? 'dry run complete' : 'done');
     log(
       ctx,

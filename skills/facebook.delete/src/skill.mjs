@@ -11,7 +11,7 @@
 //   - No CAPTCHA/checkpoint bypass, no bulk deletion.
 
 const ID = 'facebook.delete';
-const VERSION = '0.1.3';
+const VERSION = '0.1.4';
 const FB_HOSTS = new Set(['facebook.com', 'www.facebook.com']);
 const POST_PATH = /^\/(?:permalink|story)\.php$|^\/(?:[^/]+|groups\/[^/]+)\/posts\/|^\/posts\/|^\/share\/p\//i;
 const AUTH_PATH = /^\/(?:login|checkpoint|recover|two_step_verification)(?:[/?#]|$)/i;
@@ -116,19 +116,32 @@ async function gotoPost(page, ctx, postUrl, deadline) {
   await sleepAbortable(ctx, 3000);
 }
 
-async function findArticle(page) {
-  return page.evaluate(() => {
-    const scope = document.querySelector('div[role="dialog"]') || document;
-    const articles = [...scope.querySelectorAll('div[role="article"]')];
-    const top = articles.filter((a) => !(a.parentElement && a.parentElement.closest('div[role="article"]')));
-    return top
-      .map((a) => ({
-        text: (a.innerText || '').replace(/\s+/g, ' ').trim(),
-        hasMenu: !!a.querySelector('[aria-haspopup="menu"][aria-label*="帖子"], [aria-haspopup="menu"][aria-label*="post" i]'),
-      }))
-      .filter((a) => a.text.length > 10)
-      .sort((a, b) => Number(b.hasMenu) - Number(a.hasMenu) || b.text.length - a.text.length)[0] ?? null;
-  });
+async function findArticle(page, storyId) {
+  return page.evaluate((id) => {
+    const articles = [...document.querySelectorAll('div[role="article"]')]
+      .filter((a) => !(a.parentElement && a.parentElement.closest('div[role="article"]')))
+      .filter((a) => (a.innerText || '').trim().length > 10);
+    if (!articles.length) return null;
+    const score = (a) => {
+      let value = 0;
+      const html = a.innerHTML || '';
+      if (id && html.includes(id)) value += 5;
+      if (a.querySelector('[aria-haspopup="menu"][aria-label*="帖子"], [aria-haspopup="menu"][aria-label*="post" i]')) value += 2;
+      value += Math.min(2, (a.innerText || '').length / 500);
+      return value;
+    };
+    const best = articles.sort((a, b) => score(b) - score(a))[0];
+    return {
+      text: (best.innerText || '').replace(/\s+/g, ' ').trim(),
+      hasMenu: !!best.querySelector('[aria-haspopup="menu"][aria-label*="帖子"], [aria-haspopup="menu"][aria-label*="post" i]'),
+    };
+  }, storyId);
+}
+
+function storyIdFromUrl(postUrl) {
+  const match = /[?&]story_fbid=([^&]+)/.exec(String(postUrl ?? ''))
+    || /\/posts\/([^/?#]+)/.exec(String(postUrl ?? ''));
+  return match ? decodeURIComponent(match[1]) : null;
 }
 
 async function findMenuButton(page) {
@@ -330,26 +343,29 @@ async function verifyGone(page, ctx, deadline, beforeText) {  await sleepAbortab
   const text = await bodyText(page, ctx);
   if (UNAVAILABLE.test(text)) return true;
   const snippet = beforeText.replace(/\s+/g, ' ').trim().slice(0, 40);
-  const article = await findArticle(page);
+  const article = await findArticle(page, storyIdFromUrl(opts.postUrl));
   return !snippet || !article || !article.text.includes(snippet);
 }
 
 async function deleteFlow(page, ctx, opts, deadline) {
   await gotoPost(page, ctx, opts.postUrl, deadline);
+  // Close any notification/messenger dialog that FB restored, so it cannot
+  // shadow the post dialog.
+  await page.keyboard.press('Escape').catch(() => {});
+  await sleepAbortable(ctx, 800);
   const text = await bodyText(page, ctx);
   if (UNAVAILABLE.test(text)) {
     return { status: 'already_gone', deleted: true, verified: true, targetType: 'unknown' };
   }
-  const article = await findArticle(page);
+  const article = await findArticle(page, storyIdFromUrl(opts.postUrl));
   if (!article) {
-    // No story is rendered: the permalink no longer resolves to a post. That
-    // is the desired end state for a delete task, not a retryable failure.
     return {
-      status: 'already_gone',
-      deleted: true,
-      verified: true,
+      status: 'failed',
+      errorCode: 'post_not_found',
+      deleted: false,
+      verified: false,
       targetType: 'unknown',
-      message: '帖子上已不可见，按已删除处理',
+      message: '页面上找不到帖子内容（可能加载失败或账号无权查看），未按已删除处理',
     };
   }
   const hasMenu = (await page.locator(MENU_BUTTON_DIALOG).count()) > 0
@@ -406,7 +422,7 @@ async function deleteFlow(page, ctx, opts, deadline) {
         const switched = await switchProfileByName(page, ctx, pageName).catch(() => false);
         if (switched) {
           await gotoPost(page, ctx, opts.postUrl, deadline);
-          const pageArticle = await findArticle(page);
+          const pageArticle = await findArticle(page, storyIdFromUrl(opts.postUrl));
           const pageMenu = await openDeleteMenu(page, ctx);
           const pageItems = pageMenu.menu.split('\n').map((s) => s.trim()).filter(Boolean);
           const pageAction = pageItems.find((item) => DELETE_LABEL.test(item));
@@ -438,7 +454,7 @@ async function deleteFlow(page, ctx, opts, deadline) {
       }
       // Last resort: Meta Business Suite content list.
       await gotoPost(page, ctx, opts.postUrl, deadline);
-      const bsArticle = await findArticle(page);
+      const bsArticle = await findArticle(page, storyIdFromUrl(opts.postUrl));
       const bsMenu = await openDeleteMenu(page, ctx);
       if (bsArticle && /管理帖子|Manage post/i.test(bsMenu.menu)) {
         const postId = await numericPostID(page);

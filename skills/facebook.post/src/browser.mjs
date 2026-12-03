@@ -394,6 +394,34 @@ async function firstVisible(page, selectors) {
   return null;
 }
 
+async function openCreateMenuComposer(page, ctx, deadline) {
+  const menuButtons = [
+    'div[role="button"][aria-label="创建"]',
+    'div[role="button"][aria-label="Create"]',
+    'div[role="button"][aria-label="创建帖子"]',
+  ];
+  for (const selector of menuButtons) {
+    try {
+      const button = page.locator(selector).first();
+      if (!(await button.count()) || !(await button.isVisible())) continue;
+      await ctx.sdk.abortable(button.click({ timeout: timeoutFor(deadline, 8000) }), ctx.signal);
+      await sleepAbortable(ctx, 800);
+      const item = page.locator(
+        'div[role="dialog"] div[role="menuitem"]:has-text("帖子"), '
+        + 'div[role="dialog"] div[role="button"]:has-text("帖子"), '
+        + 'div[role="dialog"] div[role="menuitem"]:has-text("Post"), '
+        + 'div[role="dialog"] div[role="button"]:has-text("Post")',
+      ).first();
+      if (!(await item.count()) || !(await item.isVisible())) continue;
+      await ctx.sdk.abortable(item.click({ timeout: timeoutFor(deadline, 8000) }), ctx.signal);
+      if (await waitForEditor(page, ctx, deadline, COMPOSER_WAIT_MS)) return true;
+    } catch (error) {
+      if (isAbort(error, ctx.sdk)) throw error;
+    }
+  }
+  return false;
+}
+
 async function openComposer(page, ctx, deadline) {
   if (await editorVisible(page)) return;
 
@@ -431,6 +459,10 @@ async function openComposer(page, ctx, deadline) {
     await sleepAbortable(ctx, 1500);
     if (await editorVisible(page)) return;
   }
+
+  // 2026 layout fallback: the inline composer can be absent (e.g. while acting
+  // as a page); the top-right Create menu always offers 「帖子」.
+  if (await openCreateMenuComposer(page, ctx, deadline)) return;
 
   throw new ctx.sdk.SkillError(
     'post_failed',
@@ -882,7 +914,9 @@ export async function publishTarget(page, ctx, {
     ? 'https://www.facebook.com/'
     : (target.url
       || (target.kind === 'personal'
-        ? 'https://www.facebook.com/me'
+        // Personal timeline has no inline composer in the 2026 layout; the home
+        // feed always shows "分享你的新鲜事" for the active identity.
+        ? 'https://www.facebook.com/'
         : pageUrlForId(target.pageId ?? String(target.target).replace(/^page:/, ''))));
 
   // Personal-profile fallback URLs can come from page data; validate before goto.

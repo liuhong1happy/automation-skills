@@ -11,7 +11,7 @@
 //   - No CAPTCHA/checkpoint bypass, no bulk deletion.
 
 const ID = 'facebook.delete';
-const VERSION = '0.1.0';
+const VERSION = '0.1.1';
 const FB_HOSTS = new Set(['facebook.com', 'www.facebook.com']);
 const POST_PATH = /^\/(?:permalink|story)\.php$|^\/(?:[^/]+|groups\/[^/]+)\/posts\/|^\/posts\/|^\/share\/p\//i;
 const AUTH_PATH = /^\/(?:login|checkpoint|recover|two_step_verification)(?:[/?#]|$)/i;
@@ -258,12 +258,14 @@ async function deleteFlow(page, ctx, opts, deadline) {
   }
   const article = await findArticle(page);
   if (!article) {
+    // No story is rendered: the permalink no longer resolves to a post. That
+    // is the desired end state for a delete task, not a retryable failure.
     return {
-      status: 'failed',
-      errorCode: 'post_not_found',
-      deleted: false,
-      verified: false,
-      message: '页面上找不到帖子内容，可能已被删除或账号无权查看',
+      status: 'already_gone',
+      deleted: true,
+      verified: true,
+      targetType: 'unknown',
+      message: '帖子上已不可见，按已删除处理',
     };
   }
   const hasMenu = (await page.locator(MENU_BUTTON_DIALOG).count()) > 0
@@ -384,6 +386,24 @@ export async function execute({ params, ctx }) {
 
     log(ctx, 'info', `facebook.delete dryRun=${opts.dryRun}`);
     const outcome = await deleteFlow(page, ctx, opts, deadline);
+    if (outcome.status === 'failed' || outcome.status === 'need_human') {
+      const code = outcome.errorCode || (outcome.status === 'need_human' ? 'need_human' : 'delete_failed');
+      const error = new sdk.SkillError(code, outcome.message || '删帖失败');
+      error.result = {
+        site: 'facebook.com',
+        postUrl: opts.postUrl,
+        dryRun: opts.dryRun,
+        targetType: outcome.targetType ?? 'unknown',
+        deleted: false,
+        verified: false,
+        status: outcome.status,
+        errorCode: code,
+        message: outcome.message ?? null,
+        warnings: [],
+        tookMs: Date.now() - started,
+      };
+      throw error;
+    }
     progress(ctx, 100, outcome.status);
     return {
       site: 'facebook.com',

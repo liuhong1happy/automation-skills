@@ -721,6 +721,9 @@ async function findFreshPost(page, ctx, beforeUrls, snippet) {
           const url = permalinkOf(article);
           if (url) return url;
         }
+        // Never fall back to an unrelated article when we know the body text:
+        // that produced false "posted" confirmations with an older permalink.
+        return null;
       }
       for (const article of articles) {
         const url = permalinkOf(article);

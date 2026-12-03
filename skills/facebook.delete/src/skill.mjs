@@ -11,7 +11,7 @@
 //   - No CAPTCHA/checkpoint bypass, no bulk deletion.
 
 const ID = 'facebook.delete';
-const VERSION = '0.1.2';
+const VERSION = '0.1.3';
 const FB_HOSTS = new Set(['facebook.com', 'www.facebook.com']);
 const POST_PATH = /^\/(?:permalink|story)\.php$|^\/(?:[^/]+|groups\/[^/]+)\/posts\/|^\/posts\/|^\/share\/p\//i;
 const AUTH_PATH = /^\/(?:login|checkpoint|recover|two_step_verification)(?:[/?#]|$)/i;
@@ -21,13 +21,9 @@ const TIMEOUT_DEFAULT = 180000;
 const DELETE_LABEL = /^(删除帖子|移到回收站|Delete post|Move to trash)$/i;
 const CONFIRM_LABEL = /^(删除|移到回收站|Delete|Move to trash)$/i;
 const MENU_BUTTON_DIALOG = 'div[role="dialog"] [aria-haspopup="menu"][aria-label*="帖子"], '
-  + 'div[role="dialog"] [aria-haspopup="menu"][aria-label*="post" i], '
-  + 'div[role="dialog"] [aria-haspopup="menu"][aria-label*="操作"], '
-  + 'div[role="dialog"] [aria-haspopup="menu"][aria-label*="Actions" i]';
+  + 'div[role="dialog"] [aria-haspopup="menu"][aria-label*="post" i]';
 const MENU_BUTTON = '[aria-haspopup="menu"][aria-label*="帖子"], '
-  + '[aria-haspopup="menu"][aria-label*="post" i], '
-  + '[aria-haspopup="menu"][aria-label*="操作"], '
-  + '[aria-haspopup="menu"][aria-label*="Actions" i]';
+  + '[aria-haspopup="menu"][aria-label*="post" i]';
 const UNAVAILABLE = /此内容目前不可用|内容不可用|content isn.t available|this content isn.t available|页面无法显示/i;
 
 export const id = ID;
@@ -137,8 +133,12 @@ async function findArticle(page) {
 
 async function findMenuButton(page) {
   for (const selector of [MENU_BUTTON_DIALOG, MENU_BUTTON]) {
-    const locator = page.locator(selector).first();
-    if (await locator.count()) return locator;
+    const locator = page.locator(selector);
+    const count = await locator.count();
+    for (let i = 0; i < count; i += 1) {
+      const candidate = locator.nth(i);
+      if (await candidate.isVisible().catch(() => false)) return candidate;
+    }
   }
   return null;
 }

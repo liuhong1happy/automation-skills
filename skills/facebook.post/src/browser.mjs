@@ -605,6 +605,18 @@ async function waitPublishReady(page, ctx, deadline) {
     await sleepAbortable(ctx, 500);
   }
   if (!last.found) {
+    const dump = await page.evaluate(() => {
+      const out = [];
+      for (const el of document.querySelectorAll('[role="button"], button')) {
+        const text = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+        const label = (el.getAttribute('aria-label') || '').trim();
+        if (!text && !label) continue;
+        out.push(`${text.slice(0, 12)}|${label.slice(0, 12)}|${el.getAttribute('aria-disabled')}`);
+        if (out.length >= 30) break;
+      }
+      return out;
+    }).catch(() => []);
+    log(ctx, 'warn', `publish button dump: ${JSON.stringify(dump)}`);
     throw new ctx.sdk.SkillError('post_failed', 'publish button not found in composer');
   }
   throw new ctx.sdk.SkillError('post_failed', 'publish button stayed disabled; not submitting');
@@ -730,14 +742,10 @@ async function confirmPosted(page, ctx, deadline, beforeUrls, beforePageUrl, tex
     if (current !== beforePageUrl && isFacebookPostUrl(current)) {
       return cleanPostUrl(current);
     }
-    const editorStillOpen = await ctx.sdk.abortable(
-      page.evaluate(() => Boolean(document.querySelector('div[role="dialog"] div[contenteditable="true"]'))),
-      ctx.signal,
-    );
-    if (!editorStillOpen) {
-      const fresh = await findFreshPost(page, ctx, beforeUrls, snippet);
-      if (fresh) return cleanPostUrl(fresh);
-    }
+    // The full-screen composer can leave its dialog in the DOM after submit,
+    // so do not gate the article scan on the editor being gone.
+    const fresh = await findFreshPost(page, ctx, beforeUrls, snippet);
+    if (fresh) return cleanPostUrl(fresh);
     await sleepAbortable(ctx, 1000);
   }
   return null;
@@ -910,14 +918,12 @@ export async function publishTarget(page, ctx, {
     }
   }
 
-  const url = slugPage
+  const url = target.kind === 'personal' || slugPage
+    // Personal timeline has no inline composer in the 2026 layout, and a page
+    // identity also composes from the home feed; both use the home page.
     ? 'https://www.facebook.com/'
     : (target.url
-      || (target.kind === 'personal'
-        // Personal timeline has no inline composer in the 2026 layout; the home
-        // feed always shows "分享你的新鲜事" for the active identity.
-        ? 'https://www.facebook.com/'
-        : pageUrlForId(target.pageId ?? String(target.target).replace(/^page:/, ''))));
+      || pageUrlForId(target.pageId ?? String(target.target).replace(/^page:/, '')));
 
   // Personal-profile fallback URLs can come from page data; validate before goto.
   assertFacebookNavUrl(url, ctx.sdk, target.target);
@@ -1007,6 +1013,19 @@ export async function publishTarget(page, ctx, {
   } catch (error) {
     if (isAbort(error, ctx.sdk)) throw error;
     postUrl = null;
+  }
+  if (!postUrl) {
+    // Last resort: the post may be live on the target timeline even though the
+    // composer page never exposed a permalink. Re-open the target and match the
+    // first 32 characters of the body.
+    try {
+      const snippet = text.replace(/\s+/g, ' ').trim().slice(0, 32);
+      await navigate(page, url, ctx, deadline);
+      await sleepAbortable(ctx, 4000);
+      postUrl = await findFreshPost(page, ctx, [], snippet);
+    } catch (error) {
+      if (isAbort(error, ctx.sdk)) throw error;
+    }
   }
   if (!postUrl) {
     const risk = await readPageState(page, ctx).catch(() => null);

@@ -11,7 +11,7 @@
 //   - No CAPTCHA/checkpoint bypass, no bulk deletion.
 
 const ID = 'facebook.delete';
-const VERSION = '0.1.4';
+const VERSION = '0.1.5';
 const FB_HOSTS = new Set(['facebook.com', 'www.facebook.com']);
 const POST_PATH = /^\/(?:permalink|story)\.php$|^\/(?:[^/]+|groups\/[^/]+)\/posts\/|^\/posts\/|^\/share\/p\//i;
 const AUTH_PATH = /^\/(?:login|checkpoint|recover|two_step_verification)(?:[/?#]|$)/i;
@@ -113,7 +113,7 @@ async function gotoPost(page, ctx, postUrl, deadline) {
   if (AUTH_PATH.test(new URL(current).pathname)) {
     throw new ctx.sdk.SkillError('need_human', '打开帖子时落到登录/检查点页面，需要人工登录');
   }
-  await sleepAbortable(ctx, 3000);
+  await sleepAbortable(ctx, 6000);
 }
 
 async function findArticle(page, storyId) {
@@ -349,15 +349,27 @@ async function verifyGone(page, ctx, deadline, beforeText) {  await sleepAbortab
 
 async function deleteFlow(page, ctx, opts, deadline) {
   await gotoPost(page, ctx, opts.postUrl, deadline);
-  // Close any notification/messenger dialog that FB restored, so it cannot
-  // shadow the post dialog.
-  await page.keyboard.press('Escape').catch(() => {});
-  await sleepAbortable(ctx, 800);
+  // The post modal can take a while after domcontentloaded. Anchor on its
+  // visible "actions for this post" menu instead of guessing from feed text.
+  let menuButton = null;
+  for (let i = 0; i < 22; i += 1) {
+    menuButton = await findMenuButton(page);
+    if (menuButton) break;
+    await sleepAbortable(ctx, 700);
+  }
   const text = await bodyText(page, ctx);
-  if (UNAVAILABLE.test(text)) {
+  if (!menuButton && UNAVAILABLE.test(text)) {
     return { status: 'already_gone', deleted: true, verified: true, targetType: 'unknown' };
   }
-  const article = await findArticle(page, storyIdFromUrl(opts.postUrl));
+  let article = null;
+  if (menuButton) {
+    const articleText = await menuButton.evaluate((el) => {
+      const box = el.closest('div[role="article"]');
+      return box ? (box.innerText || '').replace(/\s+/g, ' ').trim() : null;
+    }).catch(() => null);
+    if (articleText) article = { text: articleText, hasMenu: true };
+  }
+  if (!article) article = await findArticle(page, storyIdFromUrl(opts.postUrl));
   if (!article) {
     return {
       status: 'failed',

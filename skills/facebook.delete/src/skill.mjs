@@ -11,7 +11,7 @@
 //   - No CAPTCHA/checkpoint bypass, no bulk deletion.
 
 const ID = 'facebook.delete';
-const VERSION = '0.1.1';
+const VERSION = '0.1.2';
 const FB_HOSTS = new Set(['facebook.com', 'www.facebook.com']);
 const POST_PATH = /^\/(?:permalink|story)\.php$|^\/(?:[^/]+|groups\/[^/]+)\/posts\/|^\/posts\/|^\/share\/p\//i;
 const AUTH_PATH = /^\/(?:login|checkpoint|recover|two_step_verification)(?:[/?#]|$)/i;
@@ -145,7 +145,8 @@ async function findMenuButton(page) {
 
 async function openDeleteMenu(page, ctx) {
   const button = await findMenuButton(page);
-  if (!button) return { found: false, menu: '' };
+  if (!button) return { found: false, menu: '', label: null };
+  const label = await button.getAttribute('aria-label').catch(() => null);
   await ctx.sdk.abortable(button.click({ timeout: 15000 }), ctx.signal);
   let menu = '';
   for (let i = 0; i < 16; i += 1) {
@@ -158,8 +159,91 @@ async function openDeleteMenu(page, ctx) {
     if (DELETE_LABEL.test(menu.split('\n').map((s) => s.trim()).find((s) => DELETE_LABEL.test(s)) ?? '')
       || /删除帖子|移到回收站|Delete post|Move to trash/i.test(menu)) break;
   }
-  return { found: true, menu };
+  return { found: true, menu, label };
 }
+
+async function currentPersonalName(page, ctx) {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      await page.goto('https://www.facebook.com/me', { waitUntil: 'domcontentloaded', timeout: 45000 });
+      await sleepAbortable(ctx, 5000);
+      const name = await page.evaluate(() => {
+        const labels = [...document.querySelectorAll('[contenteditable="true"], div[role="button"]')]
+          .map((el) => (el.getAttribute('aria-label') || el.innerText || '').replace(/\s+/g, ' ').trim());
+        for (const text of labels) {
+          const match = /^(.{1,40}?)，分享/.exec(text);
+          if (match) return match[1];
+        }
+        return null;
+      });
+      if (name) return name;
+    } catch {
+      // retry
+    }
+    await sleepAbortable(ctx, 2000);
+  }
+  return null;
+}
+
+async function openProfileSwitcher(page, ctx) {
+  await page.locator('[aria-label="账户，你的主页"]').first().click({ timeout: 10000 });
+  await sleepAbortable(ctx, 2000);
+  const seeAll = page.getByText('查看所有主页', { exact: true }).first();
+  if (await seeAll.count().catch(() => 0)) {
+    await seeAll.click({ timeout: 8000 }).catch(() => {});
+    await sleepAbortable(ctx, 2500);
+  }
+  return page.locator('div[role="dialog"]').last();
+}
+
+async function switchProfileByName(page, ctx, name) {
+  if (!name) return false;
+  await page.locator('[aria-label="账户，你的主页"]').first().click({ timeout: 10000 }).catch(() => {});
+  await sleepAbortable(ctx, 2000);
+  const direct = page.locator(`div[role="button"][aria-label*="切换到${name}"]`).first();
+  if (await direct.count().catch(() => 0)) {
+    await direct.click({ timeout: 8000 }).catch(() => {});
+    await page.waitForLoadState('domcontentloaded', { timeout: 45000 }).catch(() => {});
+    await sleepAbortable(ctx, 6000);
+    const confirm = page.locator('div[role="dialog"] div[role="button"]:has-text("切换"), div[role="dialog"] button:has-text("切换")').first();
+    if (await confirm.count().catch(() => 0)) {
+      await confirm.click({ timeout: 8000 }).catch(() => {});
+      await sleepAbortable(ctx, 7000);
+    }
+    return true;
+  }
+  let item = null;
+  for (let attempt = 0; attempt < 2 && !item; attempt += 1) {
+    const dialog = await openProfileSwitcher(page, ctx);
+    for (let wait = 0; wait < 10; wait += 1) {
+      const byLabel = dialog.locator(`div[role="button"][aria-label*="${name}"]`).first();
+      if (await byLabel.count().catch(() => 0)) { item = byLabel; break; }
+      const byText = dialog.locator('div[role="button"]').filter({ hasText: name }).first();
+      if (await byText.count().catch(() => 0)) { item = byText; break; }
+      await sleepAbortable(ctx, 700);
+    }
+    if (!item) {
+      await page.keyboard.press('Escape').catch(() => {});
+      await sleepAbortable(ctx, 1200);
+    }
+  }
+  if (!item) return false;
+  await item.click({ timeout: 8000 }).catch(() => {});
+  await page.waitForLoadState('domcontentloaded', { timeout: 45000 }).catch(() => {});
+  await sleepAbortable(ctx, 6000);
+  const confirm = page.locator('div[role="dialog"] div[role="button"]:has-text("切换"), div[role="dialog"] button:has-text("切换")').first();
+  if (await confirm.count().catch(() => 0)) {
+    await confirm.click({ timeout: 8000 }).catch(() => {});
+    await sleepAbortable(ctx, 7000);
+  }
+  return true;
+}
+
+function pageNameFromLabel(label) {
+  const match = /可对(.+?)的这篇帖子执行的操作/.exec(String(label ?? ''));
+  return match ? match[1].trim() : null;
+}
+
 async function numericPostID(page) {
   return page.evaluate(() => {
     try {
@@ -310,13 +394,69 @@ async function deleteFlow(page, ctx, opts, deadline) {
   const action = items.find((item) => DELETE_LABEL.test(item));
   if (!action) {
     if (items.some((item) => /管理帖子|Manage post/i.test(item))) {
-      const postId = await numericPostID(page);
-      const outcome = await deletePageViaBusinessSuite(page, ctx, article.text, postId);
-      if (outcome.status === 'deleted') {
-        const verified = await verifyGone(page, ctx, deadline, article.text);
-        return { ...outcome, verified, deleted: verified };
+      // A page post viewed as the personal profile only offers "manage in
+      // Business Suite". Switching into the page identity exposes the normal
+      // "Delete post" action, which is the reliable path.
+      const pageName = pageNameFromLabel(menu.label)
+        || (article.text.match(/^(.{1,40}?)\s*的帖子/) || [])[1]?.trim()
+        || null;
+      const personalName = await currentPersonalName(page, ctx);
+      await page.keyboard.press('Escape').catch(() => {});
+      if (pageName && personalName) {
+        const switched = await switchProfileByName(page, ctx, pageName).catch(() => false);
+        if (switched) {
+          await gotoPost(page, ctx, opts.postUrl, deadline);
+          const pageArticle = await findArticle(page);
+          const pageMenu = await openDeleteMenu(page, ctx);
+          const pageItems = pageMenu.menu.split('\n').map((s) => s.trim()).filter(Boolean);
+          const pageAction = pageItems.find((item) => DELETE_LABEL.test(item));
+          if (pageAction) {
+            const escaped = pageAction.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const pageItem = page.getByRole('menuitem', { name: new RegExp(`^${escaped}$`) }).first();
+            await pageItem.click({ timeout: 15000 });
+            await sleepAbortable(ctx, 2000);
+            const pageConfirm = page.getByRole('dialog').getByRole('button', { name: CONFIRM_LABEL });
+            if (await pageConfirm.count()) {
+              await pageConfirm.first().click({ timeout: 15000 });
+              await sleepAbortable(ctx, 3000);
+            }
+            const verified = await verifyGone(page, ctx, deadline, pageArticle?.text ?? article.text);
+            await switchProfileByName(page, ctx, personalName).catch(() => {});
+            return verified
+              ? { status: 'deleted', deleted: true, verified: true, targetType: 'page' }
+              : {
+                status: 'failed',
+                errorCode: 'delete_unverified',
+                deleted: false,
+                verified: false,
+                targetType: 'page',
+                message: '已点击删除，但重新打开帖子仍能看到内容；请人工核对',
+              };
+          }
+          await switchProfileByName(page, ctx, personalName).catch(() => {});
+        }
       }
-      return outcome;
+      // Last resort: Meta Business Suite content list.
+      await gotoPost(page, ctx, opts.postUrl, deadline);
+      const bsArticle = await findArticle(page);
+      const bsMenu = await openDeleteMenu(page, ctx);
+      if (bsArticle && /管理帖子|Manage post/i.test(bsMenu.menu)) {
+        const postId = await numericPostID(page);
+        const outcome = await deletePageViaBusinessSuite(page, ctx, bsArticle.text, postId);
+        if (outcome.status === 'deleted') {
+          const verified = await verifyGone(page, ctx, deadline, bsArticle.text);
+          return { ...outcome, verified, deleted: verified };
+        }
+        return outcome;
+      }
+      return {
+        status: 'failed',
+        errorCode: 'delete_entry_not_found',
+        deleted: false,
+        verified: false,
+        targetType: 'page',
+        message: '主页帖子需要切换主页身份后删除，自动切换失败',
+      };
     }
     await page.keyboard.press('Escape').catch(() => {});
     return {

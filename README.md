@@ -51,6 +51,7 @@ skills/<skill-id>/
 | `facebook.region_discover` | collect | 否 | 按国家/城市/关键词搜索 Facebook 车商主页、个人与群组候选（关键词可单独驱动、可选 targets，只读，供 market_scan / join_groups 或人工筛选） |
 | `facebook.join_groups` | publish | **是** | 按关键词发现车商群并自动加入（配额 3/小时、10/天，默认 dryRun；只加关键词命中且公开的群） |
 | `facebook.post` | publish | **是** | 个人主页 + 全部自有 Page 发图文帖（默认只预览，3 帖/天，逐目标回执） |
+| `facebook.delete` | publish | **是** | 按帖子地址删除个人/主页帖子（默认只检查；删除后回查，发布记录可直接触发） |
 | `facebook.feed_watch` | collect | 否 | 关注源近 X 天帖子按关键词筛选；可选小配额点赞（默认只读） |
 | `facebook.grow` | publish | **是** | 按画像关注/加好友（配额 + 去重 + 随机间隔，默认只预览） |
 | `facebook.friend_review` | publish | **是** | 好友请求按条件同意；仅清理台账 `bot_added` 范围内不符条件的好友（默认只出清单） |

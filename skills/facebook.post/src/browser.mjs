@@ -23,6 +23,10 @@ import {
 const NAV_TIMEOUT_MAX = 45000;
 const COMPOSER_WAIT_MS = 15000;
 const UPLOAD_SETTLE_MS = 45000;
+// Facebook accepts the files locally (blob previews) before the bytes reach its
+// CDN. Publishing during that window silently drops the photos and posts text
+// only, so always give the upload a minimum head start.
+const UPLOAD_MIN_SETTLE_MS = 12000;
 const PUBLISH_READY_MS = 15000;
 const SUBMIT_CONFIRM_MS = 30000;
 const FB_HOSTS = new Set(['facebook.com', 'www.facebook.com', 'm.facebook.com']);
@@ -510,44 +514,184 @@ async function fillBody(page, ctx, body, deadline) {
   }
 }
 
-async function uploadImages(page, ctx, imagePaths, deadline) {
-  if (imagePaths.length === 0) return;
-
-  const findInput = () => page
+async function findImageInput(page) {
+  return page
     .locator(
       'div[role="dialog"] input[type="file"][accept*="image"], '
         + 'div[role="dialog"] input[type="file"], '
         + 'input[type="file"][accept*="image"]',
     )
     .first();
+}
 
-  for (let attempt = 1; attempt <= 2; attempt += 1) {
+/** Number of images Facebook has accepted into the composer. */
+async function attachedImageCount(page, ctx) {
+  return ctx.sdk.abortable(
+    page.evaluate(() => {
+      const scope = document.querySelector('div[role="dialog"]') || document.body;
+      const blobs = scope.querySelectorAll('img[src^="blob:"]').length;
+      if (blobs) return blobs;
+      const remove = scope.querySelectorAll(
+        '[aria-label="移除照片"], [aria-label="移除视频"], '
+          + '[aria-label*="Remove photo"], [aria-label*="Remove video"], '
+          + '[aria-label*="移除图片"]',
+      );
+      return remove.length;
+    }),
+    ctx.signal,
+  );
+}
+
+async function waitForAttachedCount(page, ctx, target, timeoutMs = 25000) {
+  const end = Date.now() + timeoutMs;
+  let count = 0;
+  while (Date.now() < end) {
+    count = await attachedImageCount(page, ctx);
+    if (count >= target) return count;
+    await sleepAbortable(ctx, 900);
+  }
+  return count;
+}
+
+/**
+ * Open the composer's photo picker and attach exactly one file. Returns true
+ * when a file chooser was handled (or a fresh input accepted the file).
+ */
+async function attachOneImage(page, ctx, filePath, deadline) {
+  const photoButton = page
+    .locator(
+      'div[role="dialog"] [aria-label="照片/视频"], '
+        + 'div[role="dialog"] [aria-label="Photo/video"], '
+        + 'div[role="dialog"] [aria-label="Photo/Video"], '
+        + 'div[role="dialog"] [role="button"]:has-text("照片/视频")',
+    )
+    .first();
+  if ((await photoButton.count()) > 0) {
+    const chooserPromise = page.waitForEvent('filechooser', { timeout: 6000 }).catch(() => null);
     try {
-      const input = findInput();
-      if ((await input.count()) === 0) throw new Error('file input not found');
-      const multiple = await input.getAttribute('multiple').catch(() => null);
-      const files = imagePaths.length > 1 && multiple === null ? [imagePaths[0]] : imagePaths;
       await ctx.sdk.abortable(
-        input.setInputFiles(files, { timeout: timeoutFor(deadline, 60000) }),
+        photoButton.click({ timeout: timeoutFor(deadline, 8000) }),
         ctx.signal,
       );
-      if (files.length < imagePaths.length) {
-        log(ctx, 'warn', `file input is single-file; attached only the first of ${imagePaths.length} image(s)`);
-      } else {
-        log(ctx, 'info', `attached ${files.length} image(s)`);
-      }
-      return;
     } catch (error) {
       if (isAbort(error, ctx.sdk)) throw error;
-      if (attempt === 2) {
-        throw new ctx.sdk.SkillError(
-          'post_failed',
-          `image upload failed after 2 attempts: ${error?.message ?? error}`,
-        );
-      }
-      await sleepAbortable(ctx, 2000);
+      log(ctx, 'warn', `photo button click failed: ${error?.message ?? error}`);
+    }
+    const chooser = await chooserPromise;
+    if (chooser) {
+      await chooser.setFiles([filePath]);
+      return true;
     }
   }
+  const input = await findImageInput(page);
+  if ((await input.count()) === 0) return false;
+  await ctx.sdk.abortable(
+    input.setInputFiles([filePath], { timeout: timeoutFor(deadline, 60000) }),
+    ctx.signal,
+  );
+  return true;
+}
+
+async function uploadImages(page, ctx, imagePaths, deadline) {
+  if (imagePaths.length === 0) return;
+
+  // Prefer the real photo button + file chooser: it runs Facebook's own
+  // attachment pipeline. Assigning the hidden input directly can leave the
+  // files as client-only previews that are dropped at submit time.
+  const photoButton = page
+    .locator(
+      'div[role="dialog"] [aria-label="照片/视频"], '
+        + 'div[role="dialog"] [aria-label="Photo/video"], '
+        + 'div[role="dialog"] [aria-label="Photo/Video"], '
+        + 'div[role="dialog"] [role="button"]:has-text("照片/视频")',
+    )
+    .first();
+  if ((await photoButton.count()) > 0) {
+    const chooserPromise = page.waitForEvent('filechooser', { timeout: 6000 }).catch(() => null);
+    try {
+      await ctx.sdk.abortable(
+        photoButton.click({ timeout: timeoutFor(deadline, 8000) }),
+        ctx.signal,
+      );
+    } catch (error) {
+      if (isAbort(error, ctx.sdk)) throw error;
+      log(ctx, 'warn', `photo button click failed: ${error?.message ?? error}`);
+    }
+    const chooser = await chooserPromise;
+    if (chooser) {
+      await chooser.setFiles(imagePaths);
+      const attached = await waitForAttachedCount(page, ctx, imagePaths.length, 20000);
+      if (attached >= imagePaths.length) {
+        log(ctx, 'info', `attached ${attached} image(s) via file chooser`);
+        await sleepAbortable(ctx, UPLOAD_MIN_SETTLE_MS);
+        return;
+      }
+      log(ctx, 'warn', `file chooser attached ${attached}/${imagePaths.length}; falling back`);
+    }
+  }
+
+  const input = await findImageInput(page);
+  if ((await input.count()) > 0) {
+    const multiple = await input.getAttribute('multiple').catch(() => null);
+    if (multiple !== null || imagePaths.length === 1) {
+      await ctx.sdk.abortable(
+        input.setInputFiles(imagePaths, { timeout: timeoutFor(deadline, 60000) }),
+        ctx.signal,
+      );
+      const attached = await waitForAttachedCount(page, ctx, imagePaths.length, 20000);
+      if (attached >= imagePaths.length) {
+        log(ctx, 'info', `attached ${attached} image(s) in one request`);
+        await sleepAbortable(ctx, UPLOAD_MIN_SETTLE_MS);
+        return;
+      }
+      log(ctx, 'warn', `input attached ${attached}/${imagePaths.length}; adding one by one`);
+    }
+  }
+
+  // 2026 composer exposes a single-file input and keeps accepted photos in the
+  // composer, so add them one at a time. Never submit a partial gallery.
+  let attached = await attachedImageCount(page, ctx);
+  for (let index = 0; index < imagePaths.length; index += 1) {
+    if (attached >= imagePaths.length) break;
+    const before = attached;
+    let ok = false;
+    for (let attempt = 1; attempt <= 2 && !ok; attempt += 1) {
+      try {
+        ok = await attachOneImage(page, ctx, imagePaths[index], deadline);
+      } catch (error) {
+        if (isAbort(error, ctx.sdk)) throw error;
+        log(ctx, 'warn', `attach image ${index + 1} attempt ${attempt} failed: ${error?.message ?? error}`);
+        await sleepAbortable(ctx, 1500);
+      }
+    }
+    if (!ok) {
+      throw new ctx.sdk.SkillError(
+        'post_failed',
+        `image ${index + 1}/${imagePaths.length} could not be attached; refusing a partial gallery`,
+      );
+    }
+    await waitForUploadsSettled(page, ctx, deadline);
+    attached = await waitForAttachedCount(page, ctx, before + 1);
+    log(
+      ctx,
+      attached > before ? 'info' : 'warn',
+      `attached ${attached}/${imagePaths.length} image(s)`,
+    );
+    if (attached <= before) {
+      throw new ctx.sdk.SkillError(
+        'post_failed',
+        `image ${index + 1}/${imagePaths.length} did not appear in the composer `
+          + `(still ${attached}); refusing a partial gallery`,
+      );
+    }
+  }
+  if (attached < imagePaths.length) {
+    throw new ctx.sdk.SkillError(
+      'post_failed',
+      `only ${attached}/${imagePaths.length} image(s) attached; refusing a partial gallery`,
+    );
+  }
+  await sleepAbortable(ctx, UPLOAD_MIN_SETTLE_MS);
 }
 
 async function waitForUploadsSettled(page, ctx, deadline) {
@@ -761,24 +905,32 @@ async function confirmPosted(page, ctx, deadline, beforeUrls, beforePageUrl, tex
 
 /** 读当前个人主页的显示名（/me 的 h1）。 */
 async function currentPersonalName(page, ctx) {
-  try {
-    await page.goto('https://www.facebook.com/me', { waitUntil: 'domcontentloaded', timeout: 45000 });
-    await sleepAbortable(ctx, 5000);
-    const name = await page.evaluate(() => {
-      // 发帖框占位文案是「<名字>，分享你的新鲜事吧！」，比 h1 可靠
-      // （h1 常被消息面板的「聊天」抢走）。
-      const labels = [...document.querySelectorAll('[contenteditable="true"], div[role="button"]')]
-        .map((el) => (el.getAttribute('aria-label') || el.innerText || '').replace(/\s+/g, ' ').trim());
-      for (const text of labels) {
-        const match = /^(.{1,40}?)，分享/.exec(text);
-        if (match) return match[1];
-      }
-      return null;
-    });
-    return name;
-  } catch {
-    return null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      await page.goto('https://www.facebook.com/me', { waitUntil: 'domcontentloaded', timeout: 45000 });
+      await sleepAbortable(ctx, 5000);
+      const name = await page.evaluate(() => {
+        // 发帖框占位文案是「<名字>，分享你的新鲜事吧！」，比 h1 可靠
+        // （h1 常被消息面板的「聊天」抢走）。
+        const labels = [...document.querySelectorAll('[contenteditable="true"], div[role="button"]')]
+          .map((el) => (el.getAttribute('aria-label') || el.innerText || '').replace(/\s+/g, ' ').trim());
+        for (const text of labels) {
+          const match = /^(.{1,40}?)，分享/.exec(text);
+          if (match) return match[1];
+        }
+        // 回退：左侧栏个人主页链接（当前身份的个人主页）。
+        const profileLink = [...document.querySelectorAll('a[href*="/me"], a[href*="profile.php"]')]
+          .map((a) => (a.innerText || '').replace(/\s+/g, ' ').trim())
+          .find((text) => text && text.length <= 40 && !/好友|群组|Reels|动态|活动/.test(text));
+        return profileLink || null;
+      });
+      if (name) return name;
+    } catch {
+      // try again
+    }
+    await sleepAbortable(ctx, 2000);
   }
+  return null;
 }
 
 /** 打开「选择主页」对话框，返回对话框 locator。 */
@@ -899,11 +1051,23 @@ export async function publishTarget(page, ctx, {
     log(ctx, 'info', `switched identity to page ${target.pageId}`);
   }
   const restoreIdentity = async () => {
-    if (!switched || !personalName) return;
-    await switchProfileByName(page, ctx, personalName).catch(() => {
-      log(ctx, 'warn', `could not switch back to ${personalName}; session may stay as page`);
-    });
-    await navigate(page, 'https://www.facebook.com/', ctx, deadline).catch(() => {});
+    if (!switched) return;
+    if (!personalName) {
+      log(ctx, 'warn', 'personal profile name unknown; cannot restore identity safely');
+      return;
+    }
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      const name = personalName ?? '';
+      const ok = await switchProfileByName(page, ctx, name).catch(() => false);
+      await navigate(page, 'https://www.facebook.com/', ctx, deadline).catch(() => {});
+      await sleepAbortable(ctx, 3000);
+      const identity = await composerIdentity(page, ctx);
+      if (identity && personalName && identity.includes(personalName)) return;
+      if (identity && !personalName && !identity.includes(target.pageId)) return;
+      if (!ok) break;
+      log(ctx, 'warn', `identity is still "${identity}" after switch back; retrying`);
+    }
+    log(ctx, 'warn', `could not switch back to ${personalName ?? 'personal profile'}; session may stay as page`);
   };
 
   if (slugPage) {
@@ -947,13 +1111,15 @@ export async function publishTarget(page, ctx, {
   try {
     await openComposer(page, ctx, deadline);
     await fillBody(page, ctx, text, deadline);
-    if (slugPage) await advancePageComposer(page, ctx, deadline);
     // dryRun must not send image bytes to Facebook. Downloading to artifactDir
     // is local only; setInputFiles is the network-bound upload step.
+    // Attach before advancing a page wizard: its later steps no longer expose
+    // the composer's media picker.
     if (imagePaths.length > 0 && !dryRun) {
       await uploadImages(page, ctx, imagePaths, deadline);
       await waitForUploadsSettled(page, ctx, deadline);
     }
+    if (slugPage) await advancePageComposer(page, ctx, deadline);
     await waitPublishReady(page, ctx, deadline);
   } catch (error) {
     if (isAbort(error, ctx.sdk)) throw error;
@@ -1020,10 +1186,16 @@ export async function publishTarget(page, ctx, {
   if (!postUrl) {
     // Last resort: the post may be live on the target timeline even though the
     // composer page never exposed a permalink. Re-open the target and match the
-    // first 32 characters of the body.
+    // first 32 characters of the body. A page identity composes from the home
+    // feed, whose feed does not show the page's own posts reliably; confirm on
+    // the page profile instead so a live page post is not reported unknown.
     try {
       const snippet = text.replace(/\s+/g, ' ').trim().slice(0, 32);
-      await navigate(page, url, ctx, deadline);
+      const confirmUrl = target.kind === 'page'
+        ? (target.url
+          || pageUrlForId(target.pageId ?? String(target.target).replace(/^page:/, '')))
+        : url;
+      await navigate(page, confirmUrl, ctx, deadline);
       await sleepAbortable(ctx, 4000);
       postUrl = await findFreshPost(page, ctx, [], snippet);
     } catch (error) {

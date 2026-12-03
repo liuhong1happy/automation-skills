@@ -1,0 +1,140 @@
+{
+  "schemaVersion": 1,
+  "id": "facebook.delete",
+  "version": "0.1.0",
+  "name": "Facebook 删帖",
+  "summary": "按帖子地址删除自己或自有公共主页的 Facebook 帖子；默认 dryRun 只检查不删除，删除后回查确认。",
+  "description": "根据发布记录里的帖子地址（permalink.php / /posts/ 链接）删除 Facebook 帖子。默认 dryRun=true：只打开帖子、确认当前账号有删除入口，不执行删除；只有显式 dryRun=false 才删除。个人主页帖子从帖子右上角操作菜单选择「删除帖子 / Delete post」并确认；公共主页帖子优先走帖子菜单，入口被收进 Meta Business Suite 时改走 Business Suite 内容列表删除。删除后重新打开帖子回查：确认内容不可用才返回 status=deleted，否则返回 delete_failed，不谎报成功。遇到登录墙、检查点、验证码、异常活动等风控提示立即 need_human，不绕过。支持 postUrl 单个地址；不做批量删除（每次任务一条，由发布记录逐条触发）。",
+  "icon": "icon.svg",
+  "category": "publish",
+  "tags": [
+    "facebook",
+    "删帖",
+    "有副作用",
+    "发布记录"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://www.facebook.com/",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": true,
+  "accountRef": "facebook-main",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 180000,
+    "maxMs": 600000
+  },
+  "params": [
+    {
+      "name": "postUrl",
+      "type": "string(uri)",
+      "required": true,
+      "description": "要删除的 Facebook 帖子地址，必须是 facebook.com 的 permalink.php / story.php / /posts/ 链接"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "默认 true：只确认帖子存在且账号有删除入口，不删除；显式 false 才执行删除"
+    },
+    {
+      "name": "accountRef",
+      "type": "string",
+      "required": false,
+      "default": "facebook-main",
+      "description": "已登录 Facebook 的持久 Chrome profile 名称，默认 facebook-main"
+    },
+    {
+      "name": "headless",
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "默认 false；删帖有副作用，建议有头模式便于人工接管"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 180000,
+      "description": "执行预算，默认 180000，范围 30000–600000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "site",
+      "type": "string",
+      "description": "固定 facebook.com"
+    },
+    {
+      "name": "status",
+      "type": "string",
+      "description": "dry_run / deleted / already_gone / failed / need_human"
+    },
+    {
+      "name": "postUrl",
+      "type": "string",
+      "description": "本次处理的帖子地址"
+    },
+    {
+      "name": "targetType",
+      "type": "string",
+      "description": "personal / page / unknown"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "description": "本次是否只检查"
+    },
+    {
+      "name": "deleted",
+      "type": "boolean",
+      "description": "是否已删除（或删除前就已不存在）"
+    },
+    {
+      "name": "verified",
+      "type": "boolean",
+      "description": "删除后是否回查确认内容不可用"
+    },
+    {
+      "name": "errorCode",
+      "type": "string",
+      "description": "失败时的错误码，如 delete_failed、post_not_found、need_human"
+    },
+    {
+      "name": "message",
+      "type": "string",
+      "description": "失败原因或人工处理提示"
+    },
+    {
+      "name": "warnings",
+      "type": "array<string>",
+      "description": "降级提示"
+    },
+    {
+      "name": "tookMs",
+      "type": "integer",
+      "description": "总耗时（毫秒）"
+    }
+  ],
+  "permissions": [
+    "network:facebook.com",
+    "account:facebook-main"
+  ],
+  "sites": [
+    "facebook.com",
+    "*"
+  ],
+  "files": [
+    "icon.svg",
+    "src/skill.mjs"
+  ]
+}

@@ -21,7 +21,10 @@ import {
 } from './params.mjs';
 
 const NAV_TIMEOUT_MAX = 45000;
-const COMPOSER_WAIT_MS = 15000;
+const COMPOSER_WAIT_MS = 25000;
+// After an identity switch Facebook may still be painting the feed (a blank
+// splash with the Meta logo); clicking the composer trigger then does nothing.
+const FEED_READY_WAIT_MS = 45000;
 const UPLOAD_SETTLE_MS = 45000;
 // Facebook accepts the files locally (blob previews) before the bytes reach its
 // CDN. Publishing during that window silently drops the photos and posts text
@@ -452,8 +455,29 @@ async function openCreateMenuComposer(page, ctx, deadline) {
   return false;
 }
 
+/** 等首页真正渲染出「发帖框/发帖入口」；切换身份后 FB 可能还是空白启动页。 */
+async function waitForFeedReady(page, ctx, deadline) {
+  const end = Math.min(deadline, Date.now() + FEED_READY_WAIT_MS);
+  let reloaded = false;
+  while (Date.now() < end) {
+    if (await editorVisible(page)) return true;
+    if (await firstVisible(page, COMPOSER_TRIGGERS)) return true;
+    if (!reloaded && Date.now() > end - 25000) {
+      reloaded = true;
+      log(ctx, 'warn', 'feed still blank; reloading once before opening the composer');
+      await ctx.sdk.abortable(
+        page.reload({ waitUntil: 'domcontentloaded', timeout: 60000 }),
+        ctx.signal,
+      ).catch(() => {});
+    }
+    await sleepAbortable(ctx, 2000);
+  }
+  return false;
+}
+
 async function openComposer(page, ctx, deadline) {
   if (await editorVisible(page)) return;
+  await waitForFeedReady(page, ctx, deadline);
 
   for (let attempt = 0; attempt < 3; attempt += 1) {
     if (Date.now() >= deadline) {

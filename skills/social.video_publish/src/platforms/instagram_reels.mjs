@@ -15,7 +15,9 @@ export const config = {
     uploadWaitMs: 20000,
     captionWaitMs: 20000,
     publishReadyMs: 15000,
-    confirmMs: 30000,
+    // 2026-12 实测：点「分享」后弹窗会停在「正在分享」约 45–50 秒（视频转码），
+    // 30 秒的确认窗口必然超时并误报 post_unknown，至少给到 2 分钟。
+    confirmMs: 120000,
   },
   loginPathPatterns: [
     /^\/(?:accounts\/login|accounts\/emailsignup|challenge|checkpoint)(?:[/?#]|$)/i,
@@ -192,13 +194,30 @@ export async function prepare({ page, firstVisible, sleep, log }) {
  * 直接打开自己的主页，取最新一条帖子；只要不是提交前就存在的链接，就认定本次发布。
  */
 export async function verifyPublished({ page, before, sleep, log }) {
+  // 2026-12 起 /api/v1/accounts/edit/web_form_data/ 经常不再返回 form_data，
+  // 改从首页左侧导航里的个人主页链接取用户名。
   const username = await page.evaluate(async () => {
-    const response = await fetch('https://www.instagram.com/api/v1/accounts/edit/web_form_data/', {
-      headers: { 'x-ig-app-id': '936619743392459' },
-      credentials: 'include',
-    });
-    const payload = await response.json().catch(() => null);
-    return payload?.form_data?.username ?? null;
+    try {
+      const response = await fetch('https://www.instagram.com/api/v1/accounts/edit/web_form_data/', {
+        headers: { 'x-ig-app-id': '936619743392459' },
+        credentials: 'include',
+      });
+      const payload = await response.json().catch(() => null);
+      const name = payload?.form_data?.username;
+      if (name) return name;
+    } catch {
+      // 回退到 DOM。
+    }
+    const anchors = [...document.querySelectorAll('a[href]')];
+    for (const anchor of anchors) {
+      const href = anchor.getAttribute('href') || '';
+      // 个人主页链接形如 "/liuhong3398/"；排除 /reel/、/p/、/explore/ 等固定路径。
+      const match = href.match(/^\/([A-Za-z0-9._]{2,30})\/?$/);
+      if (match && !['explore', 'reels', 'direct', 'accounts', 'stories', 'about', 'legal'].includes(match[1])) {
+        return match[1];
+      }
+    }
+    return null;
   }).catch(() => null);
   if (!username) {
     log('warn', 'Instagram profile verification: username not available');
@@ -208,11 +227,15 @@ export async function verifyPublished({ page, before, sleep, log }) {
     waitUntil: 'domcontentloaded',
     timeout: 60000,
   }).catch(() => {});
-  await sleep(7000);
-  const href = await page.evaluate(() => {
-    const anchor = document.querySelector('a[href*="/p/"], a[href*="/reel/"]');
-    return anchor ? new URL(anchor.getAttribute('href'), location.origin).href : null;
-  }).catch(() => null);
+  // 主页首屏渲染常常要 20–30 秒，固定 7 秒会误判「没有帖子链接」。
+  let href = null;
+  for (let i = 0; i < 20 && !href; i++) {
+    await sleep(2000);
+    href = await page.evaluate(() => {
+      const anchor = document.querySelector('a[href*="/p/"], a[href*="/reel/"]');
+      return anchor ? new URL(anchor.getAttribute('href'), location.origin).href : null;
+    }).catch(() => null);
+  }
   if (!href) {
     log('warn', 'Instagram profile verification: no post link on profile');
     return null;

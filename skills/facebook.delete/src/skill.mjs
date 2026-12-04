@@ -11,7 +11,7 @@
 //   - No CAPTCHA/checkpoint bypass, no bulk deletion.
 
 const ID = 'facebook.delete';
-const VERSION = '0.1.8';
+const VERSION = '0.1.9';
 const FB_HOSTS = new Set(['facebook.com', 'www.facebook.com']);
 const POST_PATH = /^\/(?:permalink|story)\.php$|^\/(?:[^/]+|groups\/[^/]+)\/posts\/|^\/posts\/|^\/share\/p\//i;
 const AUTH_PATH = /^\/(?:login|checkpoint|recover|two_step_verification)(?:[/?#]|$)/i;
@@ -351,13 +351,14 @@ async function deletePageViaBusinessSuite(page, ctx, articleText, postId) {
   }
 }
 
-async function verifyGone(page, ctx, deadline, beforeText) {  await sleepAbortable(ctx, 1500);
+async function verifyGone(page, ctx, deadline, beforeText) {
+  await sleepAbortable(ctx, 1500);
   await gotoPost(page, ctx, page.url(), deadline);
   await sleepAbortable(ctx, 3000);
   const text = await bodyText(page, ctx);
   if (UNAVAILABLE.test(text)) return true;
   const snippet = beforeText.replace(/\s+/g, ' ').trim().slice(0, 40);
-  const article = await findArticle(page, storyIdFromUrl(opts.postUrl));
+  const article = await findArticle(page, null);
   return !snippet || !article || !article.text.includes(snippet);
 }
 

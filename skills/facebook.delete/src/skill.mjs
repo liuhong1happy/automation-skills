@@ -11,7 +11,7 @@
 //   - No CAPTCHA/checkpoint bypass, no bulk deletion.
 
 const ID = 'facebook.delete';
-const VERSION = '0.1.5';
+const VERSION = '0.1.6';
 const FB_HOSTS = new Set(['facebook.com', 'www.facebook.com']);
 const POST_PATH = /^\/(?:permalink|story)\.php$|^\/(?:[^/]+|groups\/[^/]+)\/posts\/|^\/posts\/|^\/share\/p\//i;
 const AUTH_PATH = /^\/(?:login|checkpoint|recover|two_step_verification)(?:[/?#]|$)/i;
@@ -429,14 +429,17 @@ async function deleteFlow(page, ctx, opts, deadline) {
         || (article.text.match(/^(.{1,40}?)\s*的帖子/) || [])[1]?.trim()
         || null;
       const personalName = await currentPersonalName(page, ctx);
+      log(ctx, 'info', `page post branch: page=${pageName} personal=${personalName}`);
       await page.keyboard.press('Escape').catch(() => {});
       if (pageName && personalName) {
         const switched = await switchProfileByName(page, ctx, pageName).catch(() => false);
+        log(ctx, 'info', `switched to page: ${switched}`);
         if (switched) {
           await gotoPost(page, ctx, opts.postUrl, deadline);
           const pageArticle = await findArticle(page, storyIdFromUrl(opts.postUrl));
           const pageMenu = await openDeleteMenu(page, ctx);
           const pageItems = pageMenu.menu.split('\n').map((s) => s.trim()).filter(Boolean);
+          log(ctx, 'info', `page menu after switch: ${JSON.stringify(pageItems.slice(0, 10))}`);
           const pageAction = pageItems.find((item) => DELETE_LABEL.test(item));
           if (pageAction) {
             const escaped = pageAction.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -461,6 +464,7 @@ async function deleteFlow(page, ctx, opts, deadline) {
                 message: '已点击删除，但重新打开帖子仍能看到内容；请人工核对',
               };
           }
+          log(ctx, 'warn', 'no delete action as page; falling back');
           await switchProfileByName(page, ctx, personalName).catch(() => {});
         }
       }

@@ -11,7 +11,7 @@
 //   - No CAPTCHA/checkpoint bypass, no bulk deletion.
 
 const ID = 'facebook.delete';
-const VERSION = '0.1.7';
+const VERSION = '0.1.8';
 const FB_HOSTS = new Set(['facebook.com', 'www.facebook.com']);
 const POST_PATH = /^\/(?:permalink|story)\.php$|^\/(?:[^/]+|groups\/[^/]+)\/posts\/|^\/posts\/|^\/share\/p\//i;
 const AUTH_PATH = /^\/(?:login|checkpoint|recover|two_step_verification)(?:[/?#]|$)/i;
@@ -192,7 +192,7 @@ async function openDeleteMenu(page, ctx, storyId) {
 async function currentPersonalName(page, ctx) {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      await page.goto('https://www.facebook.com/me', { waitUntil: 'domcontentloaded', timeout: 45000 });
+      await page.goto('https://www.facebook.com/', { waitUntil: 'domcontentloaded', timeout: 45000 });
       await sleepAbortable(ctx, 5000);
       const name = await page.evaluate(() => {
         const labels = [...document.querySelectorAll('[contenteditable="true"], div[role="button"]')]

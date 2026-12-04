@@ -918,7 +918,7 @@ async function confirmPosted(page, ctx, deadline, beforeUrls, beforePageUrl, tex
 async function currentPersonalName(page, ctx) {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      await page.goto('https://www.facebook.com/me', { waitUntil: 'domcontentloaded', timeout: 45000 });
+      await page.goto('https://www.facebook.com/', { waitUntil: 'domcontentloaded', timeout: 45000 });
       await sleepAbortable(ctx, 5000);
       const name = await page.evaluate(() => {
         // 发帖框占位文案是「<名字>，分享你的新鲜事吧！」，比 h1 可靠

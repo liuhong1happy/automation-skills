@@ -571,7 +571,26 @@ async function attachedImageCount(page, ctx) {
           + '[aria-label*="Remove photo"], [aria-label*="Remove video"], '
           + '[aria-label*="移除图片"]',
       );
-      return remove.length;
+      if (remove.length) return remove.length;
+      // 2026 full-screen page composer: uploaded media live in a
+      // 「已上传的影音内容」 grid whose thumbnails are scontent URLs (no blob,
+      // no“移除照片”label — each tile has 编辑/删除 instead).
+      const label = [...scope.querySelectorAll('div, span')].find((el) => {
+        const text = (el.textContent || '').trim();
+        return text === '已上传的影音内容' || text === 'Uploaded media'
+          || text === '已上传的媒体内容' || text === 'Uploaded media content';
+      });
+      if (label) {
+        let node = label.parentElement;
+        for (let depth = 0; depth < 6 && node; depth += 1, node = node.parentElement) {
+          const thumbs = new Set();
+          for (const img of node.querySelectorAll('img[src*="scontent"]')) {
+            if (img.src) thumbs.add(img.src);
+          }
+          if (thumbs.size > 0) return thumbs.size;
+        }
+      }
+      return 0;
     }),
     ctx.signal,
   );
@@ -1189,6 +1208,9 @@ export async function publishTarget(page, ctx, {
       if (switchPage) log(ctx, 'warn', 'personal profile name unknown; cannot restore identity safely');
       return;
     }
+    // 失败时全屏发帖向导可能还开着，先关掉再点账户菜单。
+    await page.keyboard.press('Escape').catch(() => {});
+    await sleepAbortable(ctx, 1200);
     const now = await composerIdentity(page, ctx);
     if (now && now.includes(personalName)) return;
     for (let attempt = 1; attempt <= 2; attempt += 1) {

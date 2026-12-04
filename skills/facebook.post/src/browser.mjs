@@ -574,8 +574,9 @@ async function attachedImageCount(page, ctx) {
       if (remove.length) return remove.length;
       // 2026 full-screen page composer: uploaded media live in a
       // 「已上传的影音内容」 grid whose thumbnails are scontent URLs (no blob,
-      // no“移除照片”label — each tile has 编辑/删除 instead).
-      const label = [...scope.querySelectorAll('div, span')].find((el) => {
+      // no“移除照片”label — each tile has 编辑/删除 instead). Search the whole
+      // document: the first role=dialog can be an unrelated overlay.
+      const label = [...document.querySelectorAll('div, span')].find((el) => {
         const text = (el.textContent || '').trim();
         return text === '已上传的影音内容' || text === 'Uploaded media'
           || text === '已上传的媒体内容' || text === 'Uploaded media content';

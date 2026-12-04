@@ -1357,8 +1357,20 @@ export async function publishTarget(page, ctx, {
           || pageUrlForId(target.pageId ?? String(target.target).replace(/^page:/, '')))
         : url;
       await navigate(page, confirmUrl, ctx, deadline);
-      await sleepAbortable(ctx, 4000);
-      postUrl = await findFreshPost(page, ctx, [], snippet);
+      // The page profile renders the new post asynchronously (it can trail the
+      // confirm window by 10s+); poll and refresh once instead of one 4s look.
+      let refreshed = false;
+      const settleEnd = Math.min(deadline, Date.now() + 20000);
+      while (Date.now() < settleEnd) {
+        await sleepAbortable(ctx, 2000);
+        postUrl = await findFreshPost(page, ctx, [], snippet);
+        if (postUrl) break;
+        if (!refreshed && Date.now() > settleEnd - 10000) {
+          refreshed = true;
+          await page.reload({ waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
+        }
+      }
+      if (postUrl) postUrl = cleanPostUrl(postUrl) ?? postUrl;
     } catch (error) {
       if (isAbort(error, ctx.sdk)) throw error;
     }

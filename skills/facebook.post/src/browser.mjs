@@ -591,6 +591,12 @@ async function attachedImageCount(page, ctx) {
           if (thumbs.size > 0) return thumbs.size;
         }
       }
+      // Last resort: each uploaded tile carries an exact 「删除」action (the
+      // 2026 composer no longer labels them 移除照片). Count those instead of
+      // failing a gallery that is visibly attached.
+      const deleteTiles = [...document.querySelectorAll('div, span, [role="button"]')]
+        .filter((el) => (el.innerText || '').trim() === '删除').length;
+      if (deleteTiles > 0) return deleteTiles;
       return 0;
     }),
     ctx.signal,
@@ -1320,6 +1326,34 @@ export async function publishTarget(page, ctx, {
         });
       } catch {
         // 截图失败不影响错误返回。
+      }
+      try {
+        // Composer DOM snapshot: upload counters regress when FB changes the
+        // media grid; the JSON is what makes the next fix deterministic.
+        const debug = await page.evaluate(() => {
+          const body = document.body.innerText || '';
+          const at = body.indexOf('已上传');
+          const edits = [...document.querySelectorAll('div, span, [role="button"]')]
+            .map((el) => (el.innerText || '').trim())
+            .filter((text) => text === '编辑' || text === '删除').length;
+          return {
+            url: location.href,
+            nearby: at >= 0 ? body.slice(Math.max(0, at - 80), at + 400) : null,
+            editDeleteLabels: edits,
+            mediaImgs: [...document.querySelectorAll('img')]
+              .map((img) => img.src || '')
+              .filter((src) => /scontent|blob:/.test(src)).slice(0, 40),
+            aria: [...document.querySelectorAll('[aria-label]')]
+              .map((el) => el.getAttribute('aria-label'))
+              .filter((label) => /编辑|删除|移除|Edit|Delete|Remove/.test(label || '')).slice(0, 40),
+          };
+        });
+        fs.writeFileSync(
+          path.join(artifactDir, `composer-${Date.now()}.json`),
+          JSON.stringify(debug, null, 2),
+        );
+      } catch {
+        // 调试信息失败不影响错误返回。
       }
     }
     await restoreIdentity();

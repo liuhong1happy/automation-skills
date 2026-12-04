@@ -11,7 +11,7 @@
 //   - No CAPTCHA/checkpoint bypass, no bulk deletion.
 
 const ID = 'facebook.delete';
-const VERSION = '0.1.6';
+const VERSION = '0.1.7';
 const FB_HOSTS = new Set(['facebook.com', 'www.facebook.com']);
 const POST_PATH = /^\/(?:permalink|story)\.php$|^\/(?:[^/]+|groups\/[^/]+)\/posts\/|^\/posts\/|^\/share\/p\//i;
 const AUTH_PATH = /^\/(?:login|checkpoint|recover|two_step_verification)(?:[/?#]|$)/i;
@@ -144,20 +144,34 @@ function storyIdFromUrl(postUrl) {
   return match ? decodeURIComponent(match[1]) : null;
 }
 
-async function findMenuButton(page) {
-  for (const selector of [MENU_BUTTON_DIALOG, MENU_BUTTON]) {
-    const locator = page.locator(selector);
-    const count = await locator.count();
-    for (let i = 0; i < count; i += 1) {
-      const candidate = locator.nth(i);
-      if (await candidate.isVisible().catch(() => false)) return candidate;
+async function findMenuButton(page, storyId) {
+  const handle = await page.evaluateHandle((id) => {
+    const visible = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
+    const isPostMenu = (el) => {
+      const label = el.getAttribute('aria-label') || '';
+      return el.getAttribute('aria-haspopup') === 'menu' && /帖子|post/i.test(label) && visible(el);
+    };
+    const dialogs = [...document.querySelectorAll('div[role="dialog"]')].filter(visible);
+    if (id) {
+      const exact = dialogs.filter((d) => (d.innerHTML || '').includes(id)).reverse();
+      for (const d of exact) {
+        const menu = [...d.querySelectorAll('[aria-haspopup="menu"]')].find(isPostMenu);
+        if (menu) return menu;
+      }
     }
-  }
-  return null;
+    const postDialogs = dialogs.filter((d) => /的帖子|'s post/.test(d.innerText || '')).reverse();
+    for (const d of postDialogs) {
+      const menu = [...d.querySelectorAll('[aria-haspopup="menu"]')].find(isPostMenu);
+      if (menu) return menu;
+    }
+    return [...document.querySelectorAll('[aria-haspopup="menu"]')].find(isPostMenu) || null;
+  }, storyId);
+  const element = handle.asElement();
+  return element || null;
 }
 
-async function openDeleteMenu(page, ctx) {
-  const button = await findMenuButton(page);
+async function openDeleteMenu(page, ctx, storyId) {
+  const button = await findMenuButton(page, storyId);
   if (!button) return { found: false, menu: '', label: null };
   const label = await button.getAttribute('aria-label').catch(() => null);
   await ctx.sdk.abortable(button.click({ timeout: 15000 }), ctx.signal);
@@ -353,7 +367,7 @@ async function deleteFlow(page, ctx, opts, deadline) {
   // visible "actions for this post" menu instead of guessing from feed text.
   let menuButton = null;
   for (let i = 0; i < 22; i += 1) {
-    menuButton = await findMenuButton(page);
+    menuButton = await findMenuButton(page, storyIdFromUrl(opts.postUrl));
     if (menuButton) break;
     await sleepAbortable(ctx, 700);
   }
@@ -394,7 +408,7 @@ async function deleteFlow(page, ctx, opts, deadline) {
         message: '没有找到帖子操作菜单，真实删除需要人工处理',
       };
     }
-    const menu = await openDeleteMenu(page, ctx);
+    const menu = await openDeleteMenu(page, ctx, storyIdFromUrl(opts.postUrl));
     await page.keyboard.press('Escape').catch(() => {});
     return {
       status: 'dry_run',
@@ -417,7 +431,7 @@ async function deleteFlow(page, ctx, opts, deadline) {
         : '帖子没有可用的删除菜单',
     };
   }
-  const menu = await openDeleteMenu(page, ctx);
+  const menu = await openDeleteMenu(page, ctx, storyIdFromUrl(opts.postUrl));
   const items = menu.menu.split('\n').map((s) => s.trim()).filter(Boolean);
   const action = items.find((item) => DELETE_LABEL.test(item));
   if (!action) {
@@ -437,7 +451,7 @@ async function deleteFlow(page, ctx, opts, deadline) {
         if (switched) {
           await gotoPost(page, ctx, opts.postUrl, deadline);
           const pageArticle = await findArticle(page, storyIdFromUrl(opts.postUrl));
-          const pageMenu = await openDeleteMenu(page, ctx);
+          const pageMenu = await openDeleteMenu(page, ctx, storyIdFromUrl(opts.postUrl));
           const pageItems = pageMenu.menu.split('\n').map((s) => s.trim()).filter(Boolean);
           log(ctx, 'info', `page menu after switch: ${JSON.stringify(pageItems.slice(0, 10))}`);
           const pageAction = pageItems.find((item) => DELETE_LABEL.test(item));
@@ -471,7 +485,7 @@ async function deleteFlow(page, ctx, opts, deadline) {
       // Last resort: Meta Business Suite content list.
       await gotoPost(page, ctx, opts.postUrl, deadline);
       const bsArticle = await findArticle(page, storyIdFromUrl(opts.postUrl));
-      const bsMenu = await openDeleteMenu(page, ctx);
+      const bsMenu = await openDeleteMenu(page, ctx, storyIdFromUrl(opts.postUrl));
       if (bsArticle && /管理帖子|Manage post/i.test(bsMenu.menu)) {
         const postId = await numericPostID(page);
         const outcome = await deletePageViaBusinessSuite(page, ctx, bsArticle.text, postId);

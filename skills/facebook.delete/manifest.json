@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "facebook.delete",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "name": "Facebook 删帖",
   "summary": "按帖子地址删除自己或自有公共主页的 Facebook 帖子；默认 dryRun 只检查不删除，删除后回查确认。",
   "description": "根据发布记录里的帖子地址（permalink.php / /posts/ 链接）删除 Facebook 帖子。默认 dryRun=true：只打开帖子、确认当前账号有删除入口，不执行删除；只有显式 dryRun=false 才删除。个人主页帖子从帖子右上角操作菜单选择「删除帖子 / Delete post」并确认；公共主页帖子优先走帖子菜单，入口被收进 Meta Business Suite 时改走 Business Suite 内容列表删除。删除后重新打开帖子回查：确认内容不可用才返回 status=deleted，否则返回 delete_failed，不谎报成功。遇到登录墙、检查点、验证码、异常活动等风控提示立即 need_human，不绕过。支持 postUrl 单个地址；不做批量删除（每次任务一条，由发布记录逐条触发）。",

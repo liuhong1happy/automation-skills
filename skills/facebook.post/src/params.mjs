@@ -15,8 +15,8 @@ export const TEXT_MIN = 1;
 export const TEXT_MAX = 63206;
 export const IMAGE_MAX = 10;
 
-/** 发帖每天最多 3 条（方案 §4）。这是硬上限，调用方只能调低。 */
-export const POST_DAILY_QUOTA = 3;
+/** 发帖每天最多 30 条。这是硬上限，调用方只能调低。 */
+export const POST_DAILY_QUOTA = 30;
 export const POST_DAILY_QUOTA_MIN = 1;
 
 export const INTERVAL_MIN_DEFAULT = 30000;
@@ -302,7 +302,7 @@ function asInterval(value, fallback, name) {
  *   dryRun          默认 true，只有显式 false 才提交
  *   state           上一次运行回传的状态（配额/去重），可选；只作为已用次数的下界
  *   statePath       已移除：状态只写入 runner 注入的 artifactDir 派生目录
- *   dailyQuota      默认 3，只能调低（1..3）
+ *   dailyQuota      默认 30，只能调低（1..30）
  *   interval        两次实际提交之间的随机间隔，默认 30–90s，实际写操作不小于 10s
  */
 export function normalizeParams(raw) {

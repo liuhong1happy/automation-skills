@@ -287,7 +287,7 @@ test('parameter validation rejects unsafe or out-of-range values', () => {
     [{ text: TEXT, maxTargets: 0 }, 'invalid_params'],
     [{ text: TEXT, maxTargets: 51 }, 'invalid_params'],
     [{ text: TEXT, intervalMinMs: 100, intervalMaxMs: 50 }, 'invalid_params'],
-    [{ text: TEXT, dailyQuota: 4 }, 'invalid_params'],
+    [{ text: TEXT, dailyQuota: POST_DAILY_QUOTA + 1 }, 'invalid_params'],
     [{ text: TEXT, dailyQuota: 0 }, 'invalid_params'],
   ];
   for (const [params, code] of cases) {

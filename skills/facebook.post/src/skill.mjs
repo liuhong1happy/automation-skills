@@ -4,7 +4,7 @@
 //
 // 关键约束：
 //   - dryRun 默认 true：打开编辑器、填正文、传图、校验发布按钮，但不点提交。
-//   - 只有显式 dryRun=false 才提交；每日最多 3 条，两次提交之间随机间隔。
+//   - 只有显式 dryRun=false 才提交；每日最多 30 条，两次提交之间随机间隔。
 //   - all_pages 会先枚举自有公共主页；枚举失败时返回 partial，绝不报成功。
 //   - 逐目标回执 {target,status,url,errorCode}；一个目标失败不影响其他目标。
 //   - 点击提交后结果不确定 → need_human（附部分回执），禁止自动重试。
@@ -31,7 +31,7 @@ import {
 } from './state.mjs';
 
 export const id = 'facebook.post';
-export const version = '0.1.20';
+export const version = '0.1.21';
 
 const UPLOAD_MAX_TOTAL_BYTES = 80 * 1024 * 1024;
 const DEADLINE_RESERVE_MS = 15000;

@@ -193,12 +193,13 @@ test('parseTargets: defaults to personal, all expands, duplicates removed', () =
   assert.deepEqual(pages.directPages, [{ target: 'page:1', pageId: '1' }]);
 });
 
-test('normalizeParams: dryRun defaults true; quota is hard-capped at 3/day', () => {
+test('normalizeParams: dryRun defaults true; quota is hard-capped at 30/day', () => {
   const normalized = options();
   assert.equal(normalized.dryRun, true);
   assert.equal(normalized.dailyQuota, POST_DAILY_QUOTA);
   assert.equal(options({ dailyQuota: 1 }).dailyQuota, 1);
-  assert.throws(() => options({ dailyQuota: 4 }), (error) => error.code === 'invalid_params');
+  assert.equal(options({ dailyQuota: 30 }).dailyQuota, 30);
+  assert.throws(() => options({ dailyQuota: POST_DAILY_QUOTA + 1 }), (error) => error.code === 'invalid_params');
   assert.throws(() => options({ dailyQuota: 0 }), (error) => error.code === 'invalid_params');
   assert.equal(options({ dryRun: false }).dryRun, false);
   assert.throws(() => options({ dryRun: 'false' }), (error) => error.code === 'invalid_params');

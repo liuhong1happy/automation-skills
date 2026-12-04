@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "social.photo_publish",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "name": "社交图文发布",
   "summary": "把 1–10 张本地图片作为一条图文帖发到 Instagram 信息流；默认只预览不提交，点击发布后未确认会转 post_unknown。",
   "description": "用已登录的持久 Chrome profile 打开 instagram.com，点「新帖子」、选图、走完裁剪/编辑、填写说明，然后按 dryRun 决定是否点 Share。dryRun 默认 true：填完并校验 Share 可用后截图到 artifactDir，不提交；只有显式 dryRun=false 才发布。点击 Share 后 45 秒内必须拿到帖子 URL 或成功提示，否则抛 post_unknown（绝不再报 post_failed，避免服务端重试造成重复发布）；登录墙/检查点抛 need_human。默认 accountRef=facebook-main（运营终端同一个 Chrome profile 已登录 Instagram）；需要分开登录时可传自定义 profile。除契约内置错误码外还使用：invalid_params（平台/图片/文案/账号校验失败）、url_not_allowed（sourceUrl 非 https 或带凭据）、post_failed（点击发布之前的可重试失败）、post_unknown（已点击发布但无法确认结果，必须人工核对）、need_human（未登录、检查点或验证码）。",

@@ -35,7 +35,7 @@ import {
 } from './params.mjs';
 
 export const id = 'social.photo_publish';
-export const version = '0.1.2';
+export const version = '0.1.3';
 
 const HOME_URL = 'https://www.instagram.com/';
 const NAV_TIMEOUT_MAX = 45000;

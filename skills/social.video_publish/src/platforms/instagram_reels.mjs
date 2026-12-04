@@ -55,6 +55,10 @@ export const config = {
       'div[role="dialog"] div[contenteditable="true"][role="textbox"][aria-label*="配文"]',
       'div[role="dialog"] div[contenteditable="true"][role="textbox"][aria-label*="caption" i]',
       'div[role="dialog"] div[contenteditable="true"][role="textbox"]',
+      // 2026-12 复测：配文框不一定带 role=textbox，只认 contenteditable + aria-label。
+      'div[role="dialog"] div[contenteditable="true"][aria-label*="配文"]',
+      'div[role="dialog"] div[contenteditable="true"][aria-label*="caption" i]',
+      'div[role="dialog"] div[contenteditable="true"]',
       'div[role="dialog"] textarea[aria-label*="写说明"]',
       'div[role="dialog"] textarea[aria-label*="说明"]',
       'div[role="dialog"] div[contenteditable="true"][aria-label*="说明"]',
@@ -101,6 +105,52 @@ export const config = {
   ],
 };
 
+// 2026-12 起，登录态还在时首页可能先弹「继续 / 使用其他主页」的账号选择页，
+// 而不是直接进信息流；页面也可能空白十几秒才渲染。只等「新帖子」15 秒会误判
+// 成未登录/无入口，所以这里统一等到真正进到信息流。
+const accountChooserMarkers = ['text=使用其他主页', 'text=Use another profile'];
+const continueButtons = [
+  'button:has-text("继续")',
+  'div[role="button"]:has-text("继续")',
+  'button:has-text("Continue")',
+  'div[role="button"]:has-text("Continue")',
+];
+const HOME_WAIT_MS = 45000;
+
+async function waitForHome({ page, firstVisible, sleep, log }) {
+  const end = Date.now() + HOME_WAIT_MS;
+  let reloaded = false;
+  while (Date.now() < end) {
+    const create = await firstVisible(page, config.selectors.createEntry, 300);
+    if (create) return create;
+
+    for (const marker of accountChooserMarkers) {
+      const count = await page.locator(marker).count().catch(() => 0);
+      if (count === 0) continue;
+      const button = await firstVisible(page, continueButtons, 1000);
+      if (button) {
+        await button.click({ timeout: 8000 }).catch(() => {});
+        log('info', 'Instagram account chooser: continued into the session');
+        await sleep(4000);
+      }
+      break;
+    }
+
+    // 空白页多半是这次导航没渲染出来；等一会儿刷新一次再继续等。
+    if (!reloaded && Date.now() > end - HOME_WAIT_MS + 20000) {
+      reloaded = true;
+      const empty = await page.evaluate(() => (document.body.innerText || '').trim().length === 0).catch(() => false);
+      if (empty) {
+        log('info', 'Instagram home stayed blank; reloading once');
+        await page.reload({ waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
+        await sleep(4000);
+      }
+    }
+    await sleep(750);
+  }
+  return null;
+}
+
 /**
  * Instagram 先点首页「新帖子」。
  *
@@ -109,13 +159,22 @@ export const config = {
  * 对话框里有没有 file input；只有在还是旧版二选一界面时才去点 Reel。
  */
 export async function prepare({ page, firstVisible, sleep, log }) {
-  const create = await firstVisible(page, config.selectors.createEntry, 15000);
+  const create = await waitForHome({ page, firstVisible, sleep, log });
   if (!create) throw new Error('Instagram create entry not found');
   await create.click({ timeout: 8000 });
   await sleep(2500);
 
-  const dialogInput = page.locator('div[role="dialog"] input[type="file"]').first();
-  if ((await dialogInput.count().catch(() => 0)) > 0) {
+  // 对话框要等接口返回才渲染，2.5 秒经常还不够；最多再等 15 秒。
+  let dialogInputCount = 0;
+  for (let i = 0; i < 30; i++) {
+    dialogInputCount = await page
+      .locator('div[role="dialog"] input[type="file"]')
+      .count()
+      .catch(() => 0);
+    if (dialogInputCount > 0) break;
+    await sleep(500);
+  }
+  if (dialogInputCount > 0) {
     log('info', 'Instagram composer opened with file input (new UI)');
     return;
   }

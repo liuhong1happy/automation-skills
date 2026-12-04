@@ -71,6 +71,10 @@ const SELECTORS = {
     'div[role="dialog"] div[contenteditable="true"][role="textbox"][aria-label*="配文"]',
     'div[role="dialog"] div[contenteditable="true"][role="textbox"][aria-label*="caption" i]',
     'div[role="dialog"] div[contenteditable="true"][role="textbox"]',
+    // 2026-12 复测：配文框不一定带 role=textbox。
+    'div[role="dialog"] div[contenteditable="true"][aria-label*="配文"]',
+    'div[role="dialog"] div[contenteditable="true"][aria-label*="caption" i]',
+    'div[role="dialog"] div[contenteditable="true"]',
     'div[role="dialog"] textarea[aria-label*="写说明"]',
     'div[role="dialog"] textarea[aria-label*="caption" i]',
     'div[role="dialog"] textarea',
@@ -237,8 +241,47 @@ async function dismissModals(page, ctx) {
   }
 }
 
+// 2026-12 起，登录态还在时首页可能先弹「继续 / 使用其他主页」的账号选择页，
+// 页面也可能空白十几秒。只等 15 秒「新帖子」会误判，这里等到真正进信息流。
+const ACCOUNT_CHOOSER_MARKERS = ['text=使用其他主页', 'text=Use another profile'];
+const CONTINUE_BUTTONS = [
+  'button:has-text("继续")',
+  'div[role="button"]:has-text("继续")',
+  'button:has-text("Continue")',
+  'div[role="button"]:has-text("Continue")',
+];
+
+async function waitForInstagramHome(page, ctx) {
+  const end = Date.now() + 45000;
+  let reloaded = false;
+  while (Date.now() < end) {
+    if (ctx.signal?.aborted) throw new ctx.sdk.AbortError();
+    const entry = await firstVisible(page, SELECTORS.createEntry, 300, ctx);
+    if (entry) return entry;
+    for (const marker of ACCOUNT_CHOOSER_MARKERS) {
+      if ((await page.locator(marker).count().catch(() => 0)) === 0) continue;
+      const button = await firstVisible(page, CONTINUE_BUTTONS, 1000, ctx);
+      if (button) {
+        await ctx.sdk.abortable(button.click({ timeout: 8000 }), ctx.signal).catch(() => {});
+        await sleepAbortable(ctx, 4000);
+      }
+      break;
+    }
+    if (!reloaded && Date.now() > end - 25000) {
+      reloaded = true;
+      const empty = await page.evaluate(() => (document.body.innerText || '').trim().length === 0).catch(() => false);
+      if (empty) {
+        await page.reload({ waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
+        await sleepAbortable(ctx, 4000);
+      }
+    }
+    await sleepAbortable(ctx, 750);
+  }
+  return null;
+}
+
 async function openCreateDialog(page, ctx) {
-  const entry = await firstVisible(page, SELECTORS.createEntry, 15000, ctx);
+  const entry = await waitForInstagramHome(page, ctx);
   if (!entry) throw new ctx.sdk.SkillError('post_failed', 'Instagram create entry not found');
   try {
     await ctx.sdk.abortable(entry.click({ timeout: 8000 }), ctx.signal);

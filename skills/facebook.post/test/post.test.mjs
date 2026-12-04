@@ -257,15 +257,29 @@ test('filterPageCandidates: keeps Pages, drops navigation and duplicates', async
     { href: '/groups/1', text: 'Group' },
     { href: '/sinoautocarsabuja', text: 'Duplicate' },
     { href: '/pages/Sino-Auto-Port/100000000003', text: 'Sino Auto Port' },
+    // FB 2026 pages list: pages are /profile.php?id=<pageId>; the avatar anchor
+    // wins the dedupe, so its「的头像」suffix must be stripped.
+    { href: '/profile.php?id=61596043388599&__tn__=%3C', text: 'Sinoautocars的头像' },
+    { href: '/profile.php?id=61596184412582', text: 'China Used Car' },
+    // The signed-in personal profile must never be treated as a Page.
+    { href: '/profile.php?id=61596117785333', text: '刘红' },
+    // Per-page action buttons also carry a page id but are not pages.
+    { href: '/1425221264003936/?ref=pages_create_post', text: '创建帖子' },
     { href: 'https://evil.com/page', text: 'Evil' },
   ];
-  const pages = filterPageCandidates(candidates);
+  const pages = filterPageCandidates(candidates, undefined, {
+    excludePageIds: ['61596117785333'],
+  });
   assert.deepEqual(pages.map((item) => item.target), [
     'page:100000000002',
     'page:sinoautocarsabuja',
     'page:100000000003',
+    'page:61596043388599',
+    'page:61596184412582',
   ]);
   assert.equal(pages[1].name, 'Sino Auto Cars Abuja');
+  assert.equal(pages[3].name, 'Sinoautocars');
+  assert.equal(pages[4].name, 'China Used Car');
 });
 
 test('matchRiskControl: detects limit/checkpoint/captcha text', () => {

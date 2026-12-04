@@ -308,7 +308,7 @@ async function resolvePersonal(page, ctx, deadline, accountRef) {
   }
 }
 
-async function resolvePages(page, ctx, deadline, accountRef) {
+async function resolvePages(page, ctx, deadline, accountRef, excludePageIds = []) {
   let sawNoPages = false;
   let lastError = null;
 
@@ -324,12 +324,19 @@ async function resolvePages(page, ctx, deadline, accountRef) {
       }
       if (state.unavailable) continue;
 
-      const extracted = await ctx.sdk.abortable(page.evaluate(extractPageCandidates), ctx.signal);
-      const items = filterPageCandidates(extracted?.anchors ?? []);
-      if (items.length > 0) {
-        return { status: 'ok', items, errorCode: null };
+      // 主页列表是客户端渲染的（切到主页身份后更慢），domcontentloaded 时卡片
+      // 往往还没出现；轮询最多 15 秒再下结论。
+      let items = [];
+      let extracted = null;
+      const settleEnd = Math.min(deadline, Date.now() + 15000);
+      while (true) {
+        extracted = await ctx.sdk.abortable(page.evaluate(extractPageCandidates), ctx.signal);
+        items = filterPageCandidates(extracted?.anchors ?? [], undefined, { excludePageIds });
+        if (items.length > 0) return { status: 'ok', items, errorCode: null };
+        if (saysNoPages(extracted?.bodyText ?? '')) { sawNoPages = true; break; }
+        if (Date.now() >= settleEnd) break;
+        await sleepAbortable(ctx, 1200);
       }
-      if (saysNoPages(extracted?.bodyText ?? '')) sawNoPages = true;
       log(ctx, 'info', `no page links on ${url}; trying the next pages entry`);
     } catch (error) {
       if (isAbort(error, ctx.sdk)) throw error;
@@ -344,6 +351,22 @@ async function resolvePages(page, ctx, deadline, accountRef) {
   return { status: 'failed', items: [], errorCode: 'pages_enumeration_failed' };
 }
 
+/** 个人主页 URL 里的数字 id（/profile.php?id=... 或 /<digits>）。 */
+function numericProfileId(rawUrl) {
+  if (typeof rawUrl !== 'string' || rawUrl === '') return null;
+  try {
+    const url = new URL(rawUrl);
+    if (url.pathname === '/profile.php') {
+      const id = url.searchParams.get('id') ?? '';
+      return /^\d{3,}$/.test(id) ? id : null;
+    }
+    const first = url.pathname.split('/').filter(Boolean)[0];
+    return first && /^\d{3,}$/.test(first) ? first : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function enumerateTargets(page, ctx, {
   includePersonal,
   includePages,
@@ -353,8 +376,11 @@ export async function enumerateTargets(page, ctx, {
   const personal = includePersonal
     ? await resolvePersonal(page, ctx, deadline, accountRef)
     : { status: 'not_requested' };
+  // The new pages list links pages as profile.php; keep the personal id out so
+  // the user's own timeline can never be enumerated as a Page.
+  const excludePageIds = [numericProfileId(personal?.url)].filter(Boolean);
   const pages = includePages
-    ? await resolvePages(page, ctx, deadline, accountRef)
+    ? await resolvePages(page, ctx, deadline, accountRef, excludePageIds)
     : { status: 'not_requested', items: [] };
   return { personal, pages };
 }
@@ -915,7 +941,8 @@ async function confirmPosted(page, ctx, deadline, beforeUrls, beforePageUrl, tex
 /* ------------------------------------------------------------------ */
 
 /** 读当前个人主页的显示名（/me 的 h1）。 */
-async function currentPersonalName(page, ctx) {
+async function currentPersonalName(page, ctx, pageNames = []) {
+  const knownPages = new Set(pageNames.map((name) => String(name ?? '').trim()).filter(Boolean));
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
       await page.goto('https://www.facebook.com/', { waitUntil: 'domcontentloaded', timeout: 45000 });
@@ -931,13 +958,38 @@ async function currentPersonalName(page, ctx) {
         }
         return null;
       });
-      if (name) return name;
+      if (name && !knownPages.has(name)) return name;
+      if (name) {
+        // 当前会话停在某个公共主页身份上：发帖框显示的是主页名，不能当个人名
+        // 用来切回。账户菜单里只剩「切换到<个人名>」和别的主页，扣掉已知主页名
+        // 后唯一剩下的就是个人名。
+        const personal = await personalNameFromAccountMenu(page, ctx, knownPages);
+        if (personal) return personal;
+      }
     } catch {
       // try again
     }
     await sleepAbortable(ctx, 2000);
   }
   return null;
+}
+
+/** 从账户菜单的「切换到 X」项里反推个人主页名；只认唯一解。 */
+async function personalNameFromAccountMenu(page, ctx, knownPages) {
+  try {
+    await page.locator('[aria-label="账户，你的主页"]').first().click({ timeout: 10000 }).catch(() => {});
+    await sleepAbortable(ctx, 2000);
+    const labels = await page.evaluate(() => [...document.querySelectorAll('[role="button"][aria-label^="切换到"]')]
+      .map((el) => (el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim())
+      .filter((text) => text.startsWith('切换到')));
+    await page.keyboard.press('Escape').catch(() => {});
+    const candidates = labels
+      .map((label) => label.replace(/^切换到/, '').trim())
+      .filter((name) => name !== '' && !knownPages.has(name));
+    return candidates.length === 1 ? candidates[0] : null;
+  } catch {
+    return null;
+  }
 }
 
 /** 打开「选择主页」对话框，返回对话框 locator。 */
@@ -953,21 +1005,23 @@ async function openProfileSwitcher(page, ctx) {
 }
 
 /** 按名字切换身份；成功返回 true。 */
-async function switchProfileByName(page, ctx, name) {
+async function clickSwitchEntry(page, ctx, name) {
   // 1) 账户菜单里通常直接有「切换到 <主页名>」入口，最快也最稳。
   await page.locator('[aria-label="账户，你的主页"]').first().click({ timeout: 10000 }).catch(() => {});
   await sleepAbortable(ctx, 2000);
   const direct = page.locator(`div[role="button"][aria-label*="切换到${name}"]`).first();
-  if (await direct.count().catch(() => 0)) {
-    await direct.click({ timeout: 8000 }).catch(() => {});
-    await page.waitForLoadState('domcontentloaded', { timeout: 45000 }).catch(() => {});
-    await sleepAbortable(ctx, 6000);
-    const confirm = page.locator('div[role="dialog"] div[role="button"]:has-text("切换"), div[role="dialog"] button:has-text("切换")').first();
-    if (await confirm.count().catch(() => 0)) {
-      await confirm.click({ timeout: 8000 }).catch(() => {});
-      await sleepAbortable(ctx, 7000);
+  if ((await direct.count().catch(() => 0)) && await direct.isVisible().catch(() => true)) {
+    const clicked = await direct.click({ timeout: 8000 }).then(() => true).catch(() => false);
+    if (clicked) {
+      await page.waitForLoadState('domcontentloaded', { timeout: 45000 }).catch(() => {});
+      await sleepAbortable(ctx, 6000);
+      const confirm = page.locator('div[role="dialog"] div[role="button"]:has-text("切换"), div[role="dialog"] button:has-text("切换")').first();
+      if (await confirm.count().catch(() => 0)) {
+        await confirm.click({ timeout: 8000 }).catch(() => {});
+        await sleepAbortable(ctx, 7000);
+      }
+      return true;
     }
-    return true;
   }
 
   // 2) 回退：查看所有主页 → 选择主页。
@@ -988,7 +1042,8 @@ async function switchProfileByName(page, ctx, name) {
     }
   }
   if (!item) return false;
-  await item.click({ timeout: 8000 }).catch(() => {});
+  const clicked = await item.click({ timeout: 8000 }).then(() => true).catch(() => false);
+  if (!clicked) return false;
   await page.waitForLoadState('domcontentloaded', { timeout: 45000 }).catch(() => {});
   await sleepAbortable(ctx, 6000);
   const confirm = page.locator('div[role="dialog"] div[role="button"]:has-text("切换"), div[role="dialog"] button:has-text("切换")').first();
@@ -997,6 +1052,31 @@ async function switchProfileByName(page, ctx, name) {
     await sleepAbortable(ctx, 7000);
   }
   return true;
+}
+
+async function switchProfileByName(page, ctx, name) {
+  const matches = (identity) => typeof identity === 'string' && identity !== '' && identity.includes(name);
+  // FB 的身份切换是异步的，点击成功不等于切换成功；每次点击后都回首页用发帖框
+  // 占位文案核对身份，失败再重试一次，避免第二台主页静默留在个人身份。
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    if (matches(await composerIdentity(page, ctx))) return true;
+    await page.keyboard.press('Escape').catch(() => {});
+    await sleepAbortable(ctx, 800);
+    if (!(await clickSwitchEntry(page, ctx, name))) continue;
+    await page.waitForLoadState('domcontentloaded', { timeout: 45000 }).catch(() => {});
+    // 切换后 FB 会跳到 /?_ps=1，发帖框要等首页渲染完才出现；固定等 6 秒
+    // 偶尔读到空身份，误判成没切换成功，所以轮询到 12 秒。
+    let identity = '';
+    const settleEnd = Date.now() + 12000;
+    while (true) {
+      await sleepAbortable(ctx, 1500);
+      identity = await composerIdentity(page, ctx);
+      if (matches(identity)) return true;
+      if (Date.now() >= settleEnd) break;
+    }
+    log(ctx, 'warn', `switch to "${name}" did not take effect (identity="${identity}"); retrying`);
+  }
+  return false;
 }
 
 /** 当前发帖框的身份名；用于切换后校验，避免把主页帖子发到个人主页。 */
@@ -1031,6 +1111,43 @@ async function advancePageComposer(page, ctx, deadline) {
   }
 }
 
+/**
+ * 主页目标必须先切到主页身份再发帖。FB 2026 的主页列表只给
+ * `/profile.php?id=<pageId>`，在个人身份下打开该页看到的是「切换到公共主页」
+ * 提示和评论框——直接用它发帖会把评论发到主页帖子下面，所以这里先解析主页名，
+ * 走已验证的「按名字切换身份」路径。
+ */
+async function resolvePageSwitchName(page, ctx, target, deadline) {
+  if (target?.kind !== 'page') return null;
+  const name = typeof target.name === 'string' ? target.name.trim() : '';
+  if (name) return name;
+  const rawId = target.pageId ?? String(target.target ?? '').replace(/^page:/, '');
+  if (rawId && !/^\d{3,}$/.test(rawId)) return rawId;
+  // 只有数字 id 时，从主页资料页的「切换到 X 的公共主页」提示里读名字。
+  const url = target.url || pageUrlForId(rawId);
+  try {
+    await navigate(page, url, ctx, deadline);
+    await sleepAbortable(ctx, 2500);
+    const resolved = await ctx.sdk.abortable(
+      page.evaluate(() => {
+        const body = document.body?.innerText || '';
+        const matched = body.match(/切换到\s*(.+?)\s*的公共主页/);
+        if (matched) return matched[1].trim();
+        const label = [...document.querySelectorAll('[role="button"],[role="link"]')]
+          .map((el) => (el.getAttribute('aria-label') || el.innerText || '').replace(/\s+/g, ' ').trim())
+          .find((text) => /切换到.+的公共主页/.test(text));
+        const fromLabel = label?.match(/切换到\s*(.+?)\s*的公共主页/);
+        return fromLabel ? fromLabel[1].trim() : null;
+      }),
+      ctx.signal,
+    );
+    return resolved || null;
+  } catch (error) {
+    if (isAbort(error, ctx.sdk)) throw error;
+    return null;
+  }
+}
+
 export async function publishTarget(page, ctx, {
   target,
   text,
@@ -1039,30 +1156,41 @@ export async function publishTarget(page, ctx, {
   deadline,
   accountRef,
   artifactDir,
+  pageNames = [],
 }) {
-  // 非数字的 page:<slug> 是「用名字切换身份」：FB 新版不再暴露 /pages 列表，
-  // 只能从账户菜单切换。切换后在自己的主页首页用主页身份发帖，发完切回个人。
-  const slugPage = target.kind === 'page' && target.pageId && !/^\d{3,}$/.test(target.pageId);
+  const switchName = await resolvePageSwitchName(page, ctx, target, deadline);
+  const switchPage = Boolean(switchName);
+  if (target.kind === 'page' && !switchPage) {
+    // 拿不到主页名就拒绝发布：此时留在个人身份，页面上的 contenteditable
+    // 是评论框，继续发只会把文案当评论发出去。
+    return {
+      status: 'failed',
+      errorCode: 'page_switch_failed',
+      message: `could not resolve page name for ${target.target}; nothing submitted`,
+    };
+  }
   let personalName = null;
   let switched = false;
-  if (slugPage) {
-    personalName = await currentPersonalName(page, ctx);
-    switched = await switchProfileByName(page, ctx, target.pageId);
+  if (switchPage) {
+    personalName = await currentPersonalName(page, ctx, pageNames);
+    switched = await switchProfileByName(page, ctx, switchName);
     if (!switched) {
-      return {
-        status: 'failed',
-        errorCode: 'page_switch_failed',
-        message: `could not switch into page ${target.pageId}`,
-      };
+      // 切换是异步的，判定失败可能只是还没渲染完；下面打开首页后再核对一次
+      // 身份，真的没切过去才放弃，避免误报 page_switch_failed。
+      log(ctx, 'warn', `could not verify switch into page ${switchName}; checking identity before composing`);
+    } else {
+      log(ctx, 'info', `switched identity to page ${switchName}`);
     }
-    log(ctx, 'info', `switched identity to page ${target.pageId}`);
   }
   const restoreIdentity = async () => {
-    if (!switched) return;
-    if (!personalName) {
-      log(ctx, 'warn', 'personal profile name unknown; cannot restore identity safely');
+    // 即使切换的“成功”判定失败，也可能已经切到主页身份；只要目标会话可能
+    // 不在个人身份上，就尝试切回。切换到当前身份本身是无害的。
+    if (!switchPage || !personalName) {
+      if (switchPage) log(ctx, 'warn', 'personal profile name unknown; cannot restore identity safely');
       return;
     }
+    const now = await composerIdentity(page, ctx);
+    if (now && now.includes(personalName)) return;
     for (let attempt = 1; attempt <= 2; attempt += 1) {
       const name = personalName ?? '';
       const ok = await switchProfileByName(page, ctx, name).catch(() => false);
@@ -1070,29 +1198,51 @@ export async function publishTarget(page, ctx, {
       await sleepAbortable(ctx, 3000);
       const identity = await composerIdentity(page, ctx);
       if (identity && personalName && identity.includes(personalName)) return;
-      if (identity && !personalName && !identity.includes(target.pageId)) return;
+      if (identity && !personalName && !identity.includes(switchName)) return;
       if (!ok) break;
       log(ctx, 'warn', `identity is still "${identity}" after switch back; retrying`);
     }
     log(ctx, 'warn', `could not switch back to ${personalName ?? 'personal profile'}; session may stay as page`);
   };
 
-  if (slugPage) {
-    await navigate(page, 'https://www.facebook.com/', ctx, deadline);
-    await sleepAbortable(ctx, 4000);
+  if (switchPage) {
+    // 切换身份后 FB 自己会跳回首页（通常是 /?_ps=1）；等它落稳，不要并发 goto，
+    // 否则会报 "interrupted by another navigation"。
+    await page.waitForLoadState('domcontentloaded', { timeout: 45000 }).catch(() => {});
+    await sleepAbortable(ctx, 2500);
+    let pathname = '';
+    try {
+      pathname = new URL(page.url()).pathname;
+    } catch {
+      pathname = '';
+    }
+    if (pathname !== '/') {
+      try {
+        await navigate(page, 'https://www.facebook.com/', ctx, deadline);
+        await sleepAbortable(ctx, 4000);
+      } catch (error) {
+        if (isAbort(error, ctx.sdk)) throw error;
+        await restoreIdentity();
+        return {
+          status: 'failed',
+          errorCode: 'post_failed',
+          message: `failed to return to the home feed after switching: ${error?.message ?? error}`,
+        };
+      }
+    }
     const identity = await composerIdentity(page, ctx);
-    if (identity && !identity.includes(target.pageId)) {
-      log(ctx, 'warn', `identity check failed for ${target.pageId}: "${identity}"; switching back`);
+    if (identity && !identity.includes(switchName)) {
+      log(ctx, 'warn', `identity check failed for ${switchName}: "${identity}"; switching back`);
       await switchProfileByName(page, ctx, personalName ?? '刘红').catch(() => {});
       return {
         status: 'failed',
         errorCode: 'page_switch_failed',
-        message: `active identity is "${identity}", not ${target.pageId}; nothing submitted`,
+        message: `active identity is "${identity}", not ${switchName}; nothing submitted`,
       };
     }
   }
 
-  const url = target.kind === 'personal' || slugPage
+  const url = target.kind === 'personal' || switchPage
     // Personal timeline has no inline composer in the 2026 layout, and a page
     // identity also composes from the home feed; both use the home page.
     ? 'https://www.facebook.com/'
@@ -1105,9 +1255,11 @@ export async function publishTarget(page, ctx, {
   assertFacebookNavUrl(page.url(), ctx.sdk, target.target);
   const { state, notice } = await assertAccess(page, ctx, accountRef, target.target);
   if (notice) {
+    await restoreIdentity();
     return { status: 'rate_limited', errorCode: 'rate_limited', message: notice };
   }
   if (state.unavailable) {
+    await restoreIdentity();
     return {
       status: 'failed',
       errorCode: 'target_unavailable',
@@ -1126,12 +1278,13 @@ export async function publishTarget(page, ctx, {
       await uploadImages(page, ctx, imagePaths, deadline);
       await waitForUploadsSettled(page, ctx, deadline);
     }
-    if (slugPage) await advancePageComposer(page, ctx, deadline);
+    if (switchPage) await advancePageComposer(page, ctx, deadline);
     await waitPublishReady(page, ctx, deadline);
   } catch (error) {
     if (isAbort(error, ctx.sdk)) throw error;
     if (error?.code === 'need_human') throw error;
     if (error?.code === 'rate_limited') {
+      await restoreIdentity();
       return { status: 'rate_limited', errorCode: 'rate_limited', message: error.message };
     }
     // 失败现场留一张图，方便判断是身份、编辑器还是发布按钮的问题。
@@ -1146,6 +1299,7 @@ export async function publishTarget(page, ctx, {
         // 截图失败不影响错误返回。
       }
     }
+    await restoreIdentity();
     return {
       status: 'failed',
       errorCode: error?.code ?? 'post_failed',

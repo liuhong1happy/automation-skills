@@ -57,6 +57,16 @@ const RESERVED_PAGE_SEGMENTS = new Set([
   'feed', 'email', 'pokes', 'lists', 'media', 'community', 'comet', 'stories',
 ]);
 
+// 主页列表里的操作按钮（创建帖子、消息、推广…）也带 page_id 链接；名字是
+// 这些标签的候选不是公共主页本身，不能当成发帖目标。
+const PAGE_LINK_UI_LABELS = new Set([
+  '创建帖子', '创建公共主页', '新建公共主页', '消息', '推广', '通知', '收件箱',
+  '成效分析', '发现', '邀请', '查看', '查看更多', 'Meta Business Suite',
+  '管理公共主页', '你的公共主页', 'Followed Pages', 'Create post', 'Messages',
+  'Promote', 'Notifications', 'Inbox', 'Insights', 'Discover', 'Invite',
+  'View', 'See all', 'Manage Page', 'Your Pages',
+]);
+
 /** 参数/URL 校验失败；execute 会把它转换成 ctx.sdk.SkillError。 */
 export class InputError extends Error {
   constructor(code, message) {
@@ -634,9 +644,32 @@ export function pageUrlForId(pageId) {
   return `https://www.facebook.com/${pageId}`;
 }
 
-/** 把页面上的主页锚点候选过滤成 {target,pageId,url,name}；纯函数。 */
-export function filterPageCandidates(rawCandidates, baseUrl = 'https://www.facebook.com/') {
+/** 主页卡片的锚点文案常带「的头像」「's profile picture」后缀。 */
+function pageNameFromAnchor(text) {
+  const clean = String(text ?? '').replace(/\s+/g, ' ').trim();
+  if (clean === '') return null;
+  const name = clean
+    .replace(/\s*(?:的)?头像$/u, '')
+    .replace(/\s*'s profile picture$/i, '')
+    .replace(/\s*profile picture$/i, '')
+    .trim();
+  return name && name.length <= 120 ? name : null;
+}
+
+/**
+ * 把页面上的主页锚点候选过滤成 {target,pageId,url,name}；纯函数。
+ *
+ * 2026-12 起 FB 主页列表把公共主页暴露成 `/profile.php?id=<pageId>`（不再给
+ * `/<slug>`），所以这里必须接受这种链接，否则所有公共主页目标都会被过滤掉，
+ * 发帖只剩个人主页。`excludePageIds` 用来剔除当前登录的个人主页 id。
+ */
+export function filterPageCandidates(rawCandidates, baseUrl = 'https://www.facebook.com/', options = {}) {
   const list = Array.isArray(rawCandidates) ? rawCandidates : [];
+  const exclude = new Set(
+    (Array.isArray(options?.excludePageIds) ? options.excludePageIds : [])
+      .map((value) => String(value ?? '').trim())
+      .filter(Boolean),
+  );
   const out = [];
   const seen = new Set();
 
@@ -654,12 +687,17 @@ export function filterPageCandidates(rawCandidates, baseUrl = 'https://www.faceb
     if (!FB_HOSTS.has(url.hostname.toLowerCase())) continue;
 
     let pageId = null;
-    // A /profile.php?id=<digits> link is a personal profile, not a Page. Treating
-    // it as a Page would let the same personal timeline be posted to twice.
-    if (url.pathname === '/profile.php') continue;
+    // FB's new pages list links pages as /profile.php?id=<digits>; the personal
+    // profile is excluded by id instead of by path.
+    if (url.pathname === '/profile.php') {
+      const id = url.searchParams.get('id') ?? '';
+      if (!/^\d{3,}$/.test(id)) continue;
+      if (exclude.has(id)) continue;
+      pageId = id;
+    }
     const segments = url.pathname.split('/').filter(Boolean);
     // 旧式 /pages/<name>/<id> 或 /pages/<id> 链接。
-    if (segments[0]?.toLowerCase() === 'pages' && segments.length >= 2) {
+    if (!pageId && segments[0]?.toLowerCase() === 'pages' && segments.length >= 2) {
       const last = segments[segments.length - 1];
       if (/^\d{3,}$/.test(last)) {
         pageId = last;
@@ -688,12 +726,13 @@ export function filterPageCandidates(rawCandidates, baseUrl = 'https://www.faceb
     seen.add(target);
 
     const rawName = typeof raw === 'string' ? '' : (raw?.text ?? raw?.name ?? '');
-    const name = stringOrNull(String(rawName ?? ''));
+    const name = pageNameFromAnchor(rawName);
+    if (name && PAGE_LINK_UI_LABELS.has(name)) continue;
     out.push({
       target,
       pageId,
       url: pageUrlForId(pageId),
-      name: name && name.length <= 120 ? name : null,
+      name,
     });
     if (out.length >= MAX_TARGETS_MAX) break;
   }

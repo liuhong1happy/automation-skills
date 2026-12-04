@@ -333,6 +333,10 @@ export async function runPostWorkflow({ options, ctx, adapter, now = Date.now(),
         artifactDir: options.artifactDir,
         dryRun: options.dryRun,
         deadline,
+        // 用于从账户菜单反推个人主页名（会话可能停在主页身份上）。
+        pageNames: targets
+          .filter((item) => item.kind === 'page' && item.name)
+          .map((item) => item.name),
       });
     } catch (error) {
       if (isAbort(error, sdk)) throw error;

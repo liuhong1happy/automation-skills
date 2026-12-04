@@ -563,10 +563,11 @@ async function acceptedFileCount(page, ctx) {
 async function attachedImageCount(page, ctx) {
   return ctx.sdk.abortable(
     page.evaluate(() => {
-      const scope = document.querySelector('div[role="dialog"]') || document.body;
-      const blobs = scope.querySelectorAll('img[src^="blob:"]').length;
+      // Count across the document: the /post/create full-screen composer can
+      // carry an unrelated role=dialog overlay that does not hold the media.
+      const blobs = document.querySelectorAll('img[src^="blob:"]').length;
       if (blobs) return blobs;
-      const remove = scope.querySelectorAll(
+      const remove = document.querySelectorAll(
         '[aria-label="移除照片"], [aria-label="移除视频"], '
           + '[aria-label*="Remove photo"], [aria-label*="Remove video"], '
           + '[aria-label*="移除图片"]',
@@ -682,10 +683,18 @@ async function uploadImages(page, ctx, imagePaths, deadline) {
     const chooser = await chooserPromise;
     if (chooser) {
       await chooser.setFiles(imagePaths);
+      // FB clears input.files as soon as it takes the files, then renders the
+      // thumbnails asynchronously (tens of seconds under load). Poll the
+      // rendered attachments before deciding the upload was rejected.
+      const attached = await waitForAttachedCount(page, ctx, imagePaths.length, 45000);
+      if (attached >= imagePaths.length) {
+        log(ctx, 'info', `attached ${attached} image(s) via file chooser`);
+        await sleepAbortable(ctx, UPLOAD_MIN_SETTLE_MS);
+        return;
+      }
       const accepted = await acceptedFileCount(page, ctx);
-      const attached = await waitForAttachedCount(page, ctx, imagePaths.length, 6000);
-      if (accepted >= imagePaths.length || attached >= imagePaths.length) {
-        log(ctx, 'info', `attached ${Math.max(accepted, attached)} image(s) via file chooser`);
+      if (accepted >= imagePaths.length) {
+        log(ctx, 'info', `attached ${accepted} image(s) via file chooser input`);
         await sleepAbortable(ctx, UPLOAD_MIN_SETTLE_MS);
         return;
       }
@@ -701,6 +710,12 @@ async function uploadImages(page, ctx, imagePaths, deadline) {
         input.setInputFiles(imagePaths, { timeout: timeoutFor(deadline, 60000) }),
         ctx.signal,
       );
+      const rendered = await waitForAttachedCount(page, ctx, imagePaths.length, 45000);
+      if (rendered >= imagePaths.length) {
+        log(ctx, 'info', `attached ${rendered} image(s) in one request`);
+        await sleepAbortable(ctx, UPLOAD_MIN_SETTLE_MS);
+        return;
+      }
       const accepted = await acceptedFileCount(page, ctx);
       if (accepted >= imagePaths.length) {
         log(ctx, 'info', `attached ${accepted} image(s) in one request`);

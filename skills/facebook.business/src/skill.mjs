@@ -12,7 +12,7 @@
 //     has no Instagram placement we fail before publishing (never partial).
 
 const ID = 'facebook.business';
-const VERSION = '0.1.2';
+const VERSION = '0.1.3';
 const BUSINESS = 'https://business.facebook.com';
 const TIMEOUT_MIN = 30000;
 const TIMEOUT_MAX = 1800000;
@@ -212,6 +212,17 @@ async function postFlow(page, ctx, opts) {
       'instagram_not_linked',
       '该 Business Suite 资产未绑定 Instagram 专业号，发布位置里没有 Instagram；本次未发布',
     );
+  }
+  if (wantsInstagram) {
+    // Business Suite lists Instagram as an additional placement once the asset
+    // is linked. Select it before publishing; if the card cannot be toggled we
+    // abort rather than silently posting to Facebook only.
+    const ig = page.getByText('Instagram', { exact: false }).first();
+    if (!(await ig.count())) {
+      throw new ctx.sdk.SkillError('instagram_not_linked', '发布位置里找不到 Instagram，本次未发布');
+    }
+    await ig.click({ timeout: 10000 }).catch(() => {});
+    await sleepAbortable(ctx, 1200);
   }
 
   if (opts.images.length) {

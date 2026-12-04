@@ -1,0 +1,197 @@
+{
+  "schemaVersion": 1,
+  "id": "facebook.business",
+  "version": "0.1.2",
+  "name": "Meta Business Suite 发帖/删帖",
+  "summary": "在 Meta Business Suite 给公共主页发帖（含多图）或删除已发布帖子；IG 未绑定时明确报错。",
+  "description": "通过 business.facebook.com 的「内容」模块操作公共主页内容。action=post：打开指定 assetId 的发帖器，填写正文、上传多图，可选 Facebook / Instagram 发布位置；发布后回查内容列表确认帖子真的出现，拿不到确认就转 need_human，绝不假成功。action=delete：按帖子编号或配文定位内容列表中的帖子，打开行菜单 → 管理帖子 → 删除帖子并回查。Instagram 发布要求该资产已绑定 Instagram 专业号；未绑定时返回 instagram_not_linked，且不会只发 Facebook 部分。默认 dryRun=true，只打开发帖器/定位帖子，不提交；显式 dryRun=false 才写操作。不绕过验证码、不自动登录。",
+  "icon": "icon.svg",
+  "category": "publish",
+  "tags": [
+    "facebook",
+    "meta",
+    "business suite",
+    "公共主页",
+    "Instagram",
+    "发帖",
+    "删帖",
+    "有副作用"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://business.facebook.com/",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": true,
+  "accountRef": "facebook-main",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 600000,
+    "maxMs": 1800000
+  },
+  "params": [
+    {
+      "name": "action",
+      "type": "string",
+      "required": false,
+      "default": "post",
+      "description": "post = 发帖；delete = 删帖"
+    },
+    {
+      "name": "assetId",
+      "type": "string",
+      "required": true,
+      "description": "Meta Business Suite 资产 id（如 Sinoautocars 的 1433907803139507）"
+    },
+    {
+      "name": "platform",
+      "type": "string",
+      "required": false,
+      "default": "facebook",
+      "description": "发帖位置：facebook / instagram / both；IG 未绑定时直接失败"
+    },
+    {
+      "name": "text",
+      "type": "string",
+      "required": false,
+      "description": "post 必填：正文，1–63206 字符"
+    },
+    {
+      "name": "images",
+      "type": "array<uri>",
+      "required": false,
+      "description": "post 可选：远端图片地址，最多 10 条，仅 https"
+    },
+    {
+      "name": "postId",
+      "type": "string",
+      "required": false,
+      "description": "delete 二选一：Business Suite 帖子编号"
+    },
+    {
+      "name": "matchText",
+      "type": "string",
+      "required": false,
+      "description": "delete 二选一：用配文片段在内容列表里定位帖子"
+    },
+    {
+      "name": "pageId",
+      "type": "string",
+      "required": false,
+      "description": "可选：对应 Facebook 公共主页 id，用于回查生成帖子地址（如 61596043388599）"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "默认 true：只打开发帖器/定位帖子；显式 false 才提交"
+    },
+    {
+      "name": "accountRef",
+      "type": "string",
+      "required": false,
+      "default": "facebook-main",
+      "description": "已登录 Facebook 的持久 Chrome profile 名称"
+    },
+    {
+      "name": "headless",
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "默认 false；写操作建议有头模式"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 600000,
+      "description": "执行预算，默认 600000，范围 30000–1800000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "site",
+      "type": "string",
+      "description": "固定 business.facebook.com"
+    },
+    {
+      "name": "status",
+      "type": "string",
+      "description": "dry_run / posted / deleted / failed / need_human"
+    },
+    {
+      "name": "action",
+      "type": "string",
+      "description": "post / delete"
+    },
+    {
+      "name": "assetId",
+      "type": "string",
+      "description": "本次操作的 Business Suite 资产 id"
+    },
+    {
+      "name": "platform",
+      "type": "string",
+      "description": "发帖位置"
+    },
+    {
+      "name": "postId",
+      "type": "string",
+      "description": "发帖成功后拿到的 Business Suite 帖子编号"
+    },
+    {
+      "name": "postUrl",
+      "type": "string",
+      "description": "回查得到的 Facebook 帖子地址（需要 pageId）"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "description": "本次是否只预览"
+    },
+    {
+      "name": "verified",
+      "type": "boolean",
+      "description": "写操作后是否回查确认"
+    },
+    {
+      "name": "errorCode",
+      "type": "string",
+      "description": "失败码，如 instagram_not_linked、post_not_found、post_unknown"
+    },
+    {
+      "name": "message",
+      "type": "string",
+      "description": "失败原因或人工处理提示"
+    },
+    {
+      "name": "tookMs",
+      "type": "integer",
+      "description": "总耗时（毫秒）"
+    }
+  ],
+  "permissions": [
+    "network:business.facebook.com",
+    "network:facebook.com",
+    "network:public-https-image-hosts",
+    "disk:artifact",
+    "account:facebook-main"
+  ],
+  "sites": [
+    "business.facebook.com",
+    "facebook.com",
+    "*"
+  ],
+  "files": [
+    "icon.svg",
+    "src/skill.mjs"
+  ]
+}

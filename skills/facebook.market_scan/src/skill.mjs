@@ -56,7 +56,7 @@ import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs
 import { normalizeReelUrl, pickReelAuthorHref } from './reels.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.2.2';
+export const version = '0.2.3';
 
 /** 未指定群组地址时，source=group 遍历账号自己的群组信息流。 */
 const GROUP_FEED_URL = 'https://www.facebook.com/groups/feed/';
@@ -1850,12 +1850,23 @@ function pickPhoneText(links) {
  * 新版评论 DOM 的正文常把「作者名 · 日期/时间」一起包进来。入客户前把
  * 这个头部剥掉，只留买家原话，避免线索证据里出现姓名和日期噪音。
  */
+const COMMENT_TIME_TOKEN = '(?:\\d{4}年\\d{1,2}月\\d{1,2}日(?:周[一二三四五六日])?(?:\\d{1,2}:\\d{2})?|\\d{1,2}月\\d{1,2}日|\\d+\\s*(?:小时|分钟|天|周|个月)前?|\\d+\\s*(?:h|m|d|w)\\b|\\d{1,2}:\\d{2}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\\s+\\d{1,2}(?:,\\s*\\d{4})?(?:\\s+at\\s+\\d{1,2}:\\d{2})?|\\d+\\s*(?:hrs?|hours?|mins?|minutes?|days?|weeks?)\\s+ago)';
+
+/** 从「作者名 · 日期」头部里取出作者名；取不到返回 null。 */
+export function commentHeaderName(rawText) {
+  const text = cleanInline(rawText);
+  const match = new RegExp(`^(.{2,80}?)[·•]\\s*(?=${COMMENT_TIME_TOKEN})`, 'i').exec(text);
+  return match ? match[1].trim() || null : null;
+}
+
 export function stripCommentHeader(rawText, name) {
   let text = cleanInline(rawText);
+  // 不知道作者名时，也把「名字 · 日期」这个头部整段去掉。
+  text = text.replace(new RegExp(`^.{2,80}?[·•]\\s*(?=${COMMENT_TIME_TOKEN})`, 'i'), '');
   if (name && text.toLowerCase().startsWith(name.toLowerCase())) {
     text = text.slice(name.length).trim();
   }
-  const timeToken = /^(?:\d{4}年\d{1,2}月\d{1,2}日(?:周[一二三四五六日])?(?:\d{1,2}:\d{2})?|\d{1,2}月\d{1,2}日|\d+\s*(?:小时|分钟|天|周|个月)前?|\d+\s*(?:h|m|d|w)\b|\d{1,2}:\d{2})\s*/i;
+  const timeToken = new RegExp(`^${COMMENT_TIME_TOKEN}\\s*`, 'i');
   for (let round = 0; round < 4; round += 1) {
     const next = text.replace(/^[·•\-\s]+/, '').replace(timeToken, '').trim();
     if (next === text) break;
@@ -1874,7 +1885,9 @@ function buildCommentCustomer({
   const inquiryConfidence = verdict.valid
     ? Math.min(0.9, 0.6 + Math.min(0.3, verdict.matchedTerms.length * 0.05))
     : 0.45;
-  const name = cleanInline(parseCommentAuthorName(comment?.ariaLabel)) || profile.name || null;
+  let name = cleanInline(parseCommentAuthorName(comment?.ariaLabel)) || profile.name || null;
+  // 新版评论拿不到 aria-label 作者名时，从「作者名 · 日期」头部补一个。
+  if (!name) name = commentHeaderName(text);
   const body = stripCommentHeader(text, name);
   const wanted = postVehicles[0] ?? null;
   // 有评论永久链接就指向这条回复本身；没有则回退帖子/reel 链接。

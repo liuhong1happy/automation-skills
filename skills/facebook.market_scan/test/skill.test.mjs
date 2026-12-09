@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
-  execute, exporterAllowed, isBrowserClosedError, stripCommentHeader, version,
+  execute, exporterAllowed, isBrowserClosedError, commentHeaderName, stripCommentHeader, version,
 } from '../src/skill.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -1147,4 +1147,11 @@ test('stripCommentHeader: removes author and timestamp noise from comment eviden
     'Pls if u have 2009-2011 Corolla, drop videos',
   );
   assert.equal(stripCommentHeader('How much?', null), 'How much?');
+  // 不知道作者名时仍能剥掉「名字 · 日期」头部，并从中解析出作者名。
+  assert.equal(
+    stripCommentHeader('Moserano Willykenny · 2026年12月10日周四02:02 16分钟 Is this item still available?', null),
+    'Is this item still available?',
+  );
+  assert.equal(commentHeaderName('Moserano Willykenny · 2026年12月10日周四02:02 16分钟 Is this item still available?'), 'Moserano Willykenny');
+  assert.equal(commentHeaderName('How much?'), null);
 });

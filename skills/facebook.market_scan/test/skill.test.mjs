@@ -7,7 +7,9 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { execute, exporterAllowed, isBrowserClosedError, version } from '../src/skill.mjs';
+import {
+  execute, exporterAllowed, isBrowserClosedError, stripCommentHeader, version,
+} from '../src/skill.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SKILL_DIR = path.resolve(HERE, '..');
@@ -1132,4 +1134,17 @@ test('execute: search_posts finds buyer posts, card leads and dedupes postUrl ac
     call.kind === 'goto' && /\/(?:me\/)?(?:following|friends)(?:[?#/]|$)/.test(call.url)
   )), false);
   assert.deepEqual(harness.writes, []);
+});
+
+
+test('stripCommentHeader: removes author and timestamp noise from comment evidence', () => {
+  assert.equal(
+    stripCommentHeader('Michael Elenwo · 2026年12月9日周三18:37 7小时 Send a DM to my WhatsApp number 08032897398', 'Michael Elenwo'),
+    'Send a DM to my WhatsApp number 08032897398',
+  );
+  assert.equal(
+    stripCommentHeader('Chimezie El-Nathan · 2026年12月9日周三18:57 7小时 Pls if u have 2009-2011 Corolla, drop videos', 'Chimezie El-Nathan'),
+    'Pls if u have 2009-2011 Corolla, drop videos',
+  );
+  assert.equal(stripCommentHeader('How much?', null), 'How much?');
 });

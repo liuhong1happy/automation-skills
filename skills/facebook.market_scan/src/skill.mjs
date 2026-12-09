@@ -56,7 +56,7 @@ import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs
 import { normalizeReelUrl, pickReelAuthorHref } from './reels.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.2.1';
+export const version = '0.2.2';
 
 /** 未指定群组地址时，source=group 遍历账号自己的群组信息流。 */
 const GROUP_FEED_URL = 'https://www.facebook.com/groups/feed/';
@@ -1847,6 +1847,24 @@ function pickPhoneText(links) {
 }
 
 /**
+ * 新版评论 DOM 的正文常把「作者名 · 日期/时间」一起包进来。入客户前把
+ * 这个头部剥掉，只留买家原话，避免线索证据里出现姓名和日期噪音。
+ */
+export function stripCommentHeader(rawText, name) {
+  let text = cleanInline(rawText);
+  if (name && text.toLowerCase().startsWith(name.toLowerCase())) {
+    text = text.slice(name.length).trim();
+  }
+  const timeToken = /^(?:\d{4}年\d{1,2}月\d{1,2}日(?:周[一二三四五六日])?(?:\d{1,2}:\d{2})?|\d{1,2}月\d{1,2}日|\d+\s*(?:小时|分钟|天|周|个月)前?|\d+\s*(?:h|m|d|w)\b|\d{1,2}:\d{2})\s*/i;
+  for (let round = 0; round < 4; round += 1) {
+    const next = text.replace(/^[·•\-\s]+/, '').replace(timeToken, '').trim();
+    if (next === text) break;
+    text = next;
+  }
+  return text || cleanInline(rawText);
+}
+
+/**
  * 一条评论（帖子或 reel）→ buyer 客户。
  * collectCommenters / collectReelComments 共用，避免两处各复制一段客户构建逻辑。
  */
@@ -1857,6 +1875,7 @@ function buildCommentCustomer({
     ? Math.min(0.9, 0.6 + Math.min(0.3, verdict.matchedTerms.length * 0.05))
     : 0.45;
   const name = cleanInline(parseCommentAuthorName(comment?.ariaLabel)) || profile.name || null;
+  const body = stripCommentHeader(text, name);
   const wanted = postVehicles[0] ?? null;
   // 有评论永久链接就指向这条回复本身；没有则回退帖子/reel 链接。
   const commentUrl = sanitizeFacebookUrl(parseCommentPermalink(comment?.commentHref))
@@ -1880,9 +1899,9 @@ function buildCommentCustomer({
     postedAt: comment?.postedAt ?? null,
     confidence: inquiryConfidence,
     evidence: verdict.valid
-      ? `[hit: ${verdict.matchedTerms.join(', ')}] ${text.slice(0, 300)}`
-      : `[ai] ${text.slice(0, 300)}`,
-    commentText: text,
+      ? `[hit: ${verdict.matchedTerms.join(', ')}] ${body.slice(0, 300)}`
+      : `[ai] ${body.slice(0, 300)}`,
+    commentText: body,
     commentCount,
   }];
 
@@ -1907,7 +1926,7 @@ function buildCommentCustomer({
     grade: scored.grade,
     source: 'comment',
     headline: '',
-    posts: [{ text, url: commentUrl ?? postUrl, postedAt: comment?.postedAt ?? null }],
+    posts: [{ text: body, url: commentUrl ?? postUrl, postedAt: comment?.postedAt ?? null }],
     vehicles,
     contact: null,
     language: null,
@@ -1923,7 +1942,7 @@ function buildCommentCustomer({
     evidence: [
       {
         type: 'comment',
-        text: text.slice(0, 200),
+        text: body.slice(0, 200),
         url: commentUrl ?? sanitizeFacebookUrl(postUrl),
         postedAt: comment?.postedAt ?? null,
       },

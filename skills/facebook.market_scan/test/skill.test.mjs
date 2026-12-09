@@ -1045,3 +1045,85 @@ test('exporterAllowed honours includeExporters and exporterCountries', () => {
   assert.equal(exporterAllowed({ includeExporters: true, exporterCountries: [] }, { countryCode: 'NG' }), true);
   assert.equal(exporterAllowed({ includeExporters: true, exporterCountries: ['CN'] }, { countryCode: null }), true);
 });
+
+test('execute: search_posts finds buyer posts, card leads and dedupes postUrl across keywords', async () => {
+  const searchUrl = (keyword) => `https://www.facebook.com/search/posts/?q=${encodeURIComponent(keyword)}`;
+  const buyerPostUrl = 'https://www.facebook.com/buyer1/posts/101';
+  const noisePostUrl = 'https://www.facebook.com/noise/posts/103';
+
+  const buyerPost = {
+    text: 'I buy Toyota RAV4, budget N9,000,000',
+    pageText: 'I buy Toyota RAV4, budget N9,000,000',
+    hrefs: [buyerPostUrl],
+    authorHref: '/buyer1',
+    authorName: 'Buyer One',
+    postedAt: recentIso(),
+  };
+  const buyerCardNoPermalink = {
+    // 搜索结果卡片没有单帖 permalink，只链到群/主页。
+    text: 'I buy Toyota Sienna old model even if the engine, i will buy. send what you have',
+    hrefs: [],
+    authorHref: '/sienna.buyer',
+    authorName: 'Sienna Buyer',
+    postedAt: recentIso(),
+    commentCount: 7,
+  };
+  const noiseCard = {
+    text: 'We are hiring a cashier for our restaurant',
+    hrefs: [noisePostUrl],
+    authorHref: '/noise',
+    authorName: 'Noise Page',
+    postedAt: recentIso(),
+  };
+  // 搜索页的「搜索结果」标题/导航条：没有正文也没有 permalink。
+  const navCard = { text: null, hrefs: [] };
+
+  const cardsByUrl = (url) => {
+    if (url === searchUrl('RAV4')) return [buyerPost, buyerCardNoPermalink, noiseCard, navCard];
+    if (url === searchUrl('Sienna')) return [buyerPost, buyerCardNoPermalink];
+    if (url === buyerPostUrl) return [buyerPost];
+    if (url === noisePostUrl) return [noiseCard];
+    return [];
+  };
+  const harness = makeHarness({ listCandidates: () => [], feedPostsFor: cardsByUrl });
+
+  const report = await execute({
+    params: {
+      sources: ['search_posts'],
+      postSearchKeywords: ['RAV4', 'Sienna'],
+      includeComments: false,
+    },
+    ctx: harness.ctx,
+  });
+
+  assert.equal(report.sourceMode, 'search_posts');
+
+  const buyer = report.customers.find((entry) => entry.profileUrl === 'https://www.facebook.com/buyer1');
+  assert.ok(buyer);
+  assert.equal(buyer.source, 'search_posts');
+  assert.equal(buyer.postUrl, buyerPostUrl);
+  assert.notEqual(buyer.customerType, 'dealer');
+
+  // 无 permalink 的求购卡片按正文出 [card] 线索。
+  const cardLead = report.customers.find((entry) => entry.profileUrl === 'https://www.facebook.com/sienna.buyer');
+  assert.ok(cardLead);
+  assert.equal(cardLead.source, 'search_posts');
+  assert.equal(cardLead.postUrl, null);
+  assert.match(cardLead.evidence[0].text, /^\[card\] /);
+  assert.equal(cardLead.vehicles[0].relationType, 'procure_intent');
+
+  // 同一 postUrl 跨关键词只打开一次。
+  assert.equal(
+    harness.calls.filter((call) => call.kind === 'goto' && call.url === buyerPostUrl).length,
+    1,
+  );
+  // 无关帖不打开。
+  assert.equal(harness.calls.some((call) => call.kind === 'goto' && call.url === noisePostUrl), false);
+  // 纯导航卡片只累计 ignore。
+  assert.ok(report.ignoredCount >= 1);
+  // search_posts 不读关注/好友名单，也不做任何写操作。
+  assert.equal(harness.calls.some((call) => (
+    call.kind === 'goto' && /\/(?:me\/)?(?:following|friends)(?:[?#/]|$)/.test(call.url)
+  )), false);
+  assert.deepEqual(harness.writes, []);
+});

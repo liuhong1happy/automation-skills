@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   InputError,
   MAX_REPORT_BYTES,
+  buildPostSearchUrl,
   canonicalRegion,
   computeDeadline,
   defaultListUrl,
@@ -442,8 +443,7 @@ test('normalizeParams: sources selects multiple surfaces, dedupes and validates'
   }));
 });
 
-test('normalizeParams: reels surface URL/limit params', () => {
-  const defaults = normalizeParams({ sources: ['reels'] });
+test('normalizeParams: reels surface URL/limit params', () => {  const defaults = normalizeParams({ sources: ['reels'] });
   assert.equal(defaults.reelsUrl, 'https://www.facebook.com/reels/');
   assert.deepEqual(defaults.reelUrls, []);
   assert.equal(defaults.maxReels, 30);
@@ -507,5 +507,86 @@ test('looksLikeBuyerCard: recognizes short buyer cards without the term tables',
     null,
   ]) {
     assert.equal(looksLikeBuyerCard(text), false, String(text));
+  }
+});
+
+test('normalizeParams: search_posts surface requires and validates keywords', () => {
+  const single = normalizeParams({
+    source: ' SEARCH_POSTS ',
+    postSearchKeywords: ['RAV4', 'toyota sienna'],
+  });
+  assert.equal(single.source, 'search_posts');
+  assert.deepEqual(single.surfaces, ['search_posts']);
+  assert.deepEqual(single.postSearchKeywords, ['RAV4', 'toyota sienna']);
+  assert.equal(single.maxPostsPerKeyword, 10);
+  // 不读关注/好友名单。
+  assert.equal(single.skipLists, true);
+
+  const multi = normalizeParams({
+    sources: ['feed', 'search_posts'],
+    postSearchKeywords: ['hilux'],
+  });
+  assert.deepEqual(multi.surfaces, ['feed', 'search_posts']);
+  assert.deepEqual(multi.postSearchKeywords, ['hilux']);
+
+  // 含 search_posts 但关键词为空：invalid_params，并给出明确提示。
+  assert.throws(
+    () => normalizeParams({ sources: ['search_posts'] }),
+    (error) => {
+      assert.ok(error instanceof InputError);
+      assert.equal(error.code, 'invalid_params');
+      assert.match(error.message, /postSearchKeywords/);
+      return true;
+    },
+  );
+  assert.throws(() => normalizeParams({ source: 'search_posts', postSearchKeywords: [] }),
+    (error) => error instanceof InputError && /postSearchKeywords/.test(error.message));
+
+  // 不跑 search_posts 时允许为空。
+  assert.deepEqual(normalizeParams({ source: 'feed' }).postSearchKeywords, []);
+
+  // 关键词数量/长度上限。
+  const tooMany = Array.from({ length: 21 }, (_, i) => `keyword ${i}`);
+  expectInputError(() => normalizeParams({ sources: ['search_posts'], postSearchKeywords: tooMany }));
+  expectInputError(() => normalizeParams({
+    sources: ['search_posts'],
+    postSearchKeywords: ['x'.repeat(81)],
+  }));
+  assert.equal(normalizeParams({
+    sources: ['search_posts'],
+    postSearchKeywords: ['x'.repeat(80)],
+  }).postSearchKeywords[0].length, 80);
+
+  // maxPostsPerKeyword 边界与默认值。
+  assert.equal(normalizeParams({ sources: ['search_posts'], postSearchKeywords: ['a'], maxPostsPerKeyword: 1 })
+    .maxPostsPerKeyword, 1);
+  assert.equal(normalizeParams({ sources: ['search_posts'], postSearchKeywords: ['a'], maxPostsPerKeyword: 30 })
+    .maxPostsPerKeyword, 30);
+  for (const maxPostsPerKeyword of [0, 31, -1, 1.5]) {
+    expectInputError(() => normalizeParams({ maxPostsPerKeyword }));
+  }
+});
+
+test('buildPostSearchUrl: encodes spaces, Chinese and Arabic keywords', () => {
+  assert.equal(
+    buildPostSearchUrl('toyota rav4'),
+    'https://www.facebook.com/search/posts/?q=toyota%20rav4',
+  );
+  assert.equal(
+    buildPostSearchUrl('丰田 RAV4'),
+    'https://www.facebook.com/search/posts/?q=%E4%B8%B0%E7%94%B0%20RAV4',
+  );
+  assert.equal(
+    buildPostSearchUrl('سيارة'),
+    'https://www.facebook.com/search/posts/?q=%D8%B3%D9%8A%D8%A7%D8%B1%D8%A9',
+  );
+  // 前后空白会被裁剪，但保留中间空格。
+  assert.equal(
+    buildPostSearchUrl('  urgent hilux  '),
+    'https://www.facebook.com/search/posts/?q=urgent%20hilux',
+  );
+  // 空/纯空白/非字符串返回 null。
+  for (const value of ['', '   ', null, undefined, 42, {}, []]) {
+    assert.equal(buildPostSearchUrl(value), null);
   }
 });

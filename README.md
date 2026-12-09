@@ -47,7 +47,7 @@ skills/<skill-id>/
 | skill | 分类 | 副作用 | 说明 |
 |---|---|---|---|
 | `facebook.audience_analyze` | collect | 否 | Facebook 关注/好友逐人画像（dealer/importer/buyer_intent + 证据链接 + 国家标签，只读） |
-| `facebook.market_scan` | collect | 否 | 车商调研：名单 → 主页/近 X 天帖 → 本地术语表判定在售车型、采购意愿、评论询价，产出线索批次报告（单线程、随机间隔、只读） |
+| `facebook.market_scan` | collect | 否 | 车商调研 0.2.x：多采集面（关注/好友名单、首页推荐流、群组、Reels、帖子关键词搜索）→ 本地术语表判定在售/求购/采购与评论询价，产出线索批次报告（求购优先、单线程、随机间隔、只读） |
 | `facebook.region_discover` | collect | 否 | 按国家/城市/关键词搜索 Facebook 车商主页、个人与群组候选（关键词可单独驱动、可选 targets，只读，供 market_scan / join_groups 或人工筛选） |
 | `facebook.join_groups` | publish | **是** | 按关键词发现车商群并自动加入（配额 3/小时、10/天，默认 dryRun；只加关键词命中且公开的群） |
 | `facebook.post` | publish | **是** | 个人主页 + 全部自有 Page 发图文帖（默认只预览，3 帖/天，逐目标回执） |

@@ -127,6 +127,15 @@ export const MAX_REELS_DEFAULT = 30;
 export const MAX_REELS_MIN = 1;
 export const MAX_REELS_MAX = 100;
 
+// 帖子搜索采集面：用关键词搜 Facebook 帖子，稳定命中「I need RAV4 / I buy Sienna」
+// 这类求购帖（首页推荐流不稳定）。postSearchKeywords 必填，每个关键词最多打开
+// maxPostsPerKeyword 张结果卡片。
+export const POST_SEARCH_KEYWORDS_MAX = 20;
+export const POST_SEARCH_KEYWORD_MAX_LENGTH = 80;
+export const MAX_POSTS_PER_KEYWORD_DEFAULT = 10;
+export const MAX_POSTS_PER_KEYWORD_MIN = 1;
+export const MAX_POSTS_PER_KEYWORD_MAX = 30;
+
 /**
  * 内置近似汇率：rates[X] = 1 USD 折合多少 X（与 vehicle.normalize 的 exchangeRates 同语义）。
  * 数值为 approximate（2025 年量级，仅用于同一批次内的价格比较），可由入参 exchangeRates 整体覆盖；
@@ -207,11 +216,16 @@ export const COMMENT_TEXT_MAX = 1000;
 // search = 指定主页直扫（pageUrls / profileUrls），不读关注/好友名单。
 // feed = 首页推荐信息流 / 相关帖子，只保留命中车辆术语的帖子，不读名单。
 // reels = Reels 信息流 / 直链，按正文判在售与求购。
-export const SOURCE_MODES = Object.freeze(['following', 'friends', 'both', 'group', 'search', 'feed', 'reels']);
+// search_posts = Facebook 帖子搜索（关键词），直接找求购帖，不读名单。
+export const SOURCE_MODES = Object.freeze([
+  'following', 'friends', 'both', 'group', 'search', 'feed', 'reels', 'search_posts',
+]);
 // dealer = 车商/经销商；exporter = 中国二手车出口商（供货方，单独筛选）。
 export const CUSTOMER_TYPES = Object.freeze(['dealer', 'exporter', 'importer', 'procurement', 'buyer']);
 export const RELATION_TYPES = Object.freeze(['sell', 'buy_intent', 'procure_intent']);
-export const CUSTOMER_SOURCES = Object.freeze(['following', 'friends', 'group', 'search', 'comment', 'feed', 'reels']);
+export const CUSTOMER_SOURCES = Object.freeze([
+  'following', 'friends', 'group', 'search', 'comment', 'feed', 'reels', 'search_posts',
+]);
 // 报告顶层 sourceMode：单面用该面，多面用 mixed。
 export const REPORT_SOURCE_MODES = Object.freeze([...SOURCE_MODES, 'mixed']);
 
@@ -662,6 +676,20 @@ export function buildListUrl(profileUrl, kind) {
   return `${profile.profileUrl}/${listKind}`;
 }
 
+const POST_SEARCH_URL_BASE = 'https://www.facebook.com/search/posts/';
+
+/**
+ * 由关键词构造 Facebook 帖子搜索结果页地址：
+ *   https://www.facebook.com/search/posts/?q=<encodeURIComponent(keyword)>
+ * 空字符串、纯空白或非字符串返回 null。
+ */
+export function buildPostSearchUrl(keyword) {
+  if (typeof keyword !== 'string') return null;
+  const text = keyword.trim();
+  if (!text) return null;
+  return `${POST_SEARCH_URL_BASE}?q=${encodeURIComponent(text)}`;
+}
+
 const PROFILE_UI_LABELS = /^(?:follow|following|unfollow|add friend|friends|message|more|see all|see more|like|comment|share|reply|关注|已关注|加好友|发消息|更多|全部|点赞|评论|分享|回复)$/i;
 const PROFILE_UI_SUFFIX = /\s*(?:follow|following|unfollow|add friend|message|关注|已关注|加好友|发消息)$/i;
 
@@ -832,6 +860,7 @@ export function convertPriceToUsd(price, currency, exchangeRates = DEFAULT_EXCHA
  *   includeComments=true, maxCommentsPerPost=15(1..30),
  *   minComments=0(0..10000)，source=feed 时默认 3；
  *   includeOwnPages=false, pageUrls=[], groupUrls=[],
+ *   postSearchKeywords=[], maxPostsPerKeyword=10(1..30)，
  *   dryRun=true, headless=false,
  *   timeoutMs=1800000（60000..1800000）。
  * 节奏参数见 RHYTHM_DEFAULTS / RHYTHM_LIMITS。
@@ -854,7 +883,7 @@ export function normalizeParams(raw) {
   if (input.source !== undefined && input.source !== null) {
     source = String(input.source).trim().toLowerCase();
     if (!SOURCE_MODES.includes(source)) {
-      throw invalid('source must be following / friends / both / group / search / feed / reels');
+      throw invalid('source must be following / friends / both / group / search / feed / reels / search_posts');
     }
   }
 
@@ -864,7 +893,7 @@ export function normalizeParams(raw) {
   for (const item of parseStringList(input.sources, 'sources', 6)) {
     const surface = item.toLowerCase();
     if (!SOURCE_MODES.includes(surface)) {
-      throw invalid('sources entries must be following / friends / both / group / search / feed / reels');
+      throw invalid('sources entries must be following / friends / both / group / search / feed / reels / search_posts');
     }
     if (!sources.includes(surface)) sources.push(surface);
   }
@@ -961,6 +990,28 @@ export function normalizeParams(raw) {
   }
   const maxReels = asBoundedInteger(input.maxReels, MAX_REELS_DEFAULT, MAX_REELS_MIN, MAX_REELS_MAX, 'maxReels');
 
+  // 帖子搜索：1–20 个关键词，每个 ≤80 字符；sources 含 search_posts 时必填。
+  const postSearchKeywords = parseStringList(
+    input.postSearchKeywords,
+    'postSearchKeywords',
+    POST_SEARCH_KEYWORDS_MAX,
+  );
+  for (const keyword of postSearchKeywords) {
+    if (keyword.length > POST_SEARCH_KEYWORD_MAX_LENGTH) {
+      throw invalid(`postSearchKeywords item must be at most ${POST_SEARCH_KEYWORD_MAX_LENGTH} characters`);
+    }
+  }
+  if (postSearchKeywords.length === 0 && surfaces.includes('search_posts')) {
+    throw invalid('postSearchKeywords is required (1–20 keywords) when sources includes search_posts');
+  }
+  const maxPostsPerKeyword = asBoundedInteger(
+    input.maxPostsPerKeyword,
+    MAX_POSTS_PER_KEYWORD_DEFAULT,
+    MAX_POSTS_PER_KEYWORD_MIN,
+    MAX_POSTS_PER_KEYWORD_MAX,
+    'maxPostsPerKeyword',
+  );
+
   const exchangeRates = normalizeExchangeRates(input.exchangeRates);
 
   const timeoutMs = Math.min(
@@ -999,6 +1050,9 @@ export function normalizeParams(raw) {
     reelsUrl,
     reelUrls,
     maxReels,
+    // 帖子搜索：关键词列表 / 每个关键词最多分析的结果卡片数。
+    postSearchKeywords,
+    maxPostsPerKeyword,
     includeComments: asBoolean(input.includeComments, true, 'includeComments'),
     // 服务端配置了大模型时注入：评论不再用词典硬过滤，交给服务端 AI 读原帖+回复判定。
     aiClassify: asBoolean(input.aiClassify, false, 'aiClassify'),
@@ -1760,7 +1814,9 @@ export function looksLikeChinaExporter({ countryCode = '', texts = [] } = {}) {
 }
 
 const TYPE_RANK = Object.freeze({ exporter: 0, importer: 1, dealer: 2, procurement: 3, buyer: 4 });
-const SOURCE_RANK = Object.freeze({ following: 0, friends: 1, group: 2, search: 3, comment: 4 });
+const SOURCE_RANK = Object.freeze({
+  following: 0, friends: 1, group: 2, search: 3, comment: 4, search_posts: 5, feed: 6, reels: 7,
+});
 
 /** 潜客评分与 A/B/C 分级（确定性；无随机、无模型）。 */
 export function scoreCustomer({ customerType, vehicles = [], recentPosts = 0, contact = null } = {}) {

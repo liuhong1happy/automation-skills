@@ -56,7 +56,7 @@ import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs
 import { normalizeReelUrl, pickReelAuthorHref } from './reels.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.2.3';
+export const version = '0.2.4';
 
 /** 未指定群组地址时，source=group 遍历账号自己的群组信息流。 */
 const GROUP_FEED_URL = 'https://www.facebook.com/groups/feed/';
@@ -1733,8 +1733,13 @@ async function analyzeSearchPost(page, ctx, deadline, raw, { terms, options, fil
       result.skipped.push({ stage: 'search_posts', target: raw.url, reason: 'exporter_filtered' });
       return result;
     }
+    // 求购帖/采购帖的作者国家常常推不出来；这类帖子本身就是要找的车，
+    // 不能因为 countryCode=null 就被目标国家过滤掉（与评论买家同规则）。
+    const buyerSeeking = parsed.kind === 'procure_intent' || parsed.kind === 'buy_intent'
+      || classified.customerType === 'procurement' || classified.customerType === 'buyer';
     const authorMatches = classified.customerType === 'exporter'
-      || matchesCountryFilters(country, filters);
+      || matchesCountryFilters(country, filters)
+      || (buyerSeeking && !country.countryCode);
     if (!authorMatches) {
       result.skipped.push({ stage: 'search_posts', target: raw.url, reason: 'country_unmatched' });
       return result;
@@ -2537,8 +2542,11 @@ async function scanReels(page, ctx, deadline, {
         skipped.push({ stage: 'reels', target: reelUrl, reason: 'exporter_filtered' });
         continue;
       }
+      const buyerSeeking = parsed.kind === 'procure_intent' || parsed.kind === 'buy_intent'
+        || classified.customerType === 'procurement' || classified.customerType === 'buyer';
       const authorMatches = classified.customerType === 'exporter'
-        || matchesCountryFilters(country, filters);
+        || matchesCountryFilters(country, filters)
+        || (buyerSeeking && !country.countryCode);
       if (!authorMatches) {
         skipped.push({ stage: 'reels', target: reelUrl, reason: 'country_unmatched' });
         continue;
@@ -3606,8 +3614,13 @@ export async function execute({ params, ctx }) {
               skipped.push({ stage: target.kind, target: raw.url, reason: 'exporter_filtered' });
               continue;
             }
+            // 求购/采购帖作者国家未知时保留：这类帖子本身就是需求信号，
+            // 与评论买家同一规则，不能被目标国家过滤误杀。
+            const buyerSeeking = parsed.kind === 'procure_intent' || parsed.kind === 'buy_intent'
+              || classified.customerType === 'procurement' || classified.customerType === 'buyer';
             const authorMatches = classified.customerType === 'exporter'
-              || matchesCountryFilters(country, filters);
+              || matchesCountryFilters(country, filters)
+              || (buyerSeeking && !country.countryCode);
             if (!authorMatches && target.kind !== 'page') {
               skipped.push({ stage: target.kind, target: raw.url, reason: 'country_unmatched' });
               continue;

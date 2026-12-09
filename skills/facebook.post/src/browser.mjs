@@ -123,6 +123,72 @@ async function sleepAbortable(ctx, ms) {
   await ctx.sdk.abortable(ctx.sdk.sleep(ms), ctx.signal);
 }
 
+/**
+ * Wait until a page-side predicate becomes truthy.
+ *
+ * Returns the JSHandle on success and null on timeout. Timeouts are normal
+ * control flow here (the caller falls back), so they are not thrown; only
+ * aborts propagate.
+ */
+async function waitInPage(page, ctx, fn, { timeout = 15000, polling = 300, arg = null } = {}) {
+  try {
+    return await ctx.sdk.abortable(
+      page.waitForFunction(fn, arg, { timeout, polling }),
+      ctx.signal,
+    );
+  } catch (error) {
+    if (isAbort(error, ctx.sdk)) throw error;
+    return null;
+  }
+}
+
+/** Wait for an element to be visible; returns its locator or null. */
+async function waitVisible(page, ctx, selector, timeout = 15000) {
+  const locator = page.locator(selector).first();
+  try {
+    await ctx.sdk.abortable(locator.waitFor({ state: 'visible', timeout }), ctx.signal);
+    return locator;
+  } catch (error) {
+    if (isAbort(error, ctx.sdk)) throw error;
+    return null;
+  }
+}
+
+/** Wait until the composer placeholder shows the given identity name. */
+async function waitComposerIdentity(page, ctx, name, timeout = 45000) {
+  const handle = await waitInPage(page, ctx, (needle) => {
+    const labels = [...document.querySelectorAll('[contenteditable="true"], div[role="button"]')]
+      .map((el) => (el.getAttribute('aria-label') || el.innerText || '').replace(/\s+/g, ' ').trim());
+    return labels.some((text) => /分享.*新鲜事|What's on your mind/.test(text) && text.includes(needle));
+  }, { timeout, polling: 500, arg: name });
+  return Boolean(handle);
+}
+
+/** Read the current composer identity ("<name>，分享你的新鲜事吧！"). */
+async function composerIdentity(page, ctx) {
+  return ctx.sdk.abortable(
+    page.evaluate(() => {
+      const trigger = [...document.querySelectorAll('div[role="button"], [contenteditable="true"]')]
+        .map((el) => (el.getAttribute('aria-label') || el.innerText || '').replace(/\s+/g, ' ').trim())
+        .find((text) => /分享.*新鲜事|What's on your mind/.test(text)) || '';
+      return trigger;
+    }),
+    ctx.signal,
+  ).catch(() => '');
+}
+
+/** Placeholder text that means the feed composer is painted and ready. */
+function feedComposerReady() {
+  if (document.querySelector(
+    'div[role="dialog"] div[contenteditable="true"], '
+      + 'div[contenteditable="true"][role="textbox"]',
+  )) return true;
+  return [...document.querySelectorAll('div[role="button"]')].some((el) => {
+    const text = `${el.getAttribute('aria-label') || ''} ${el.innerText || ''}`;
+    return /分享.*新鲜事|分享新鲜事|分享你的想法|What's on your mind|Create post|Write something|发帖|写点什么/.test(text);
+  });
+}
+
 async function navigate(page, url, ctx, deadline) {
   try {
     await ctx.sdk.abortable(
@@ -311,6 +377,25 @@ async function resolvePersonal(page, ctx, deadline, accountRef) {
   }
 }
 
+/** Page-side predicate: a page-shaped anchor is rendered outside the nav chrome. */
+function hasPageAnchorCandidates() {
+  const scope = document.querySelector('div[role="main"]') || document.body;
+  for (const anchor of scope.querySelectorAll('a[href]')) {
+    if (anchor.closest('nav, [role="navigation"], [role="banner"], [role="contentinfo"]')) continue;
+    let url;
+    try {
+      url = new URL(anchor.getAttribute('href'), location.href);
+    } catch {
+      continue;
+    }
+    if (url.hostname !== location.hostname) continue;
+    if (url.pathname === '/profile.php' && /^\d{3,}$/.test(url.searchParams.get('id') || '')) return true;
+    if (/^\/\d{3,}\/?$/.test(url.pathname)) return true;
+    if (url.pathname.startsWith('/pages/') && /\d{3,}/.test(url.pathname)) return true;
+  }
+  return false;
+}
+
 async function resolvePages(page, ctx, deadline, accountRef, excludePageIds = []) {
   let sawNoPages = false;
   let lastError = null;
@@ -332,32 +417,29 @@ async function resolvePages(page, ctx, deadline, accountRef, excludePageIds = []
       // profile 冷启动后首页要 20 秒以上才画出列表，15 秒的太短会把主页目标
       // 全部漏掉（2026-12-09 t_01a25b8f 事故）。首个入口给 45 秒，中途没结果
       // 再刷新一次；备用入口保持 15 秒，避免把总超时耗光。
-      let items = [];
-      let extracted = null;
       const settleMs = index === 0 ? 45000 : 15000;
-      const reloadAfterMs = 15000;
-      let reloaded = false;
-      const settleEnd = Math.min(deadline, Date.now() + settleMs);
       const startedAt = Date.now();
-      while (true) {
-        extracted = await ctx.sdk.abortable(page.evaluate(extractPageCandidates), ctx.signal);
-        items = filterPageCandidates(extracted?.anchors ?? [], undefined, { excludePageIds });
+      const settleEnd = Math.min(deadline, Date.now() + settleMs);
+      let reloaded = false;
+
+      while (Date.now() < settleEnd) {
+        // The list is client-rendered: wait on the DOM predicate instead of
+        // sleeping, then run the exact Node-side filter. A reload is only a
+        // fallback for a stuck first paint.
+        await waitInPage(page, ctx, hasPageAnchorCandidates, {
+          timeout: Math.min(5000, settleEnd - Date.now()),
+          polling: 500,
+        });
+        const extracted = await ctx.sdk.abortable(page.evaluate(extractPageCandidates), ctx.signal);
+        const items = filterPageCandidates(extracted?.anchors ?? [], undefined, { excludePageIds });
         if (items.length > 0) return { status: 'ok', items, errorCode: null };
         if (saysNoPages(extracted?.bodyText ?? '')) { sawNoPages = true; break; }
-        if (!reloaded && index === 0 && Date.now() - startedAt >= reloadAfterMs) {
+        if (!reloaded && index === 0 && Date.now() - startedAt >= 15000) {
           reloaded = true;
           log(ctx, 'info', `no page links yet on ${url}; reloading once`);
-          try {
-            await ctx.sdk.abortable(
-              page.reload({ waitUntil: 'domcontentloaded', timeout: timeoutFor(deadline) }),
-              ctx.signal,
-            );
-          } catch (error) {
-            if (isAbort(error, ctx.sdk)) throw error;
-          }
+          await page.reload({ waitUntil: 'domcontentloaded', timeout: timeoutFor(deadline) })
+            .catch(() => {});
         }
-        if (Date.now() >= settleEnd) break;
-        await sleepAbortable(ctx, 1200);
       }
       log(ctx, 'info', `no page links on ${url}; trying the next pages entry`);
     } catch (error) {
@@ -428,12 +510,16 @@ async function editorVisible(page) {
 }
 
 async function waitForEditor(page, ctx, deadline, maxMs) {
-  const end = Math.min(deadline, Date.now() + maxMs);
-  while (Date.now() < end) {
-    if (await editorVisible(page)) return true;
-    await sleepAbortable(ctx, 500);
-  }
-  return false;
+  const timeout = Math.max(1000, Math.min(maxMs, deadline - Date.now()));
+  const handle = await waitInPage(page, ctx, () => {
+    const editor = document.querySelector(
+      'div[role="dialog"] div[contenteditable="true"][role="textbox"], '
+        + 'div[role="dialog"] div[contenteditable="true"], '
+        + 'div[contenteditable="true"][role="textbox"]',
+    );
+    return Boolean(editor && editor.offsetParent !== null);
+  }, { timeout, polling: 300 });
+  return Boolean(handle);
 }
 
 async function firstVisible(page, selectors) {
@@ -457,14 +543,16 @@ async function openCreateMenuComposer(page, ctx, deadline) {
       const button = page.locator(selector).first();
       if (!(await button.count()) || !(await button.isVisible())) continue;
       await ctx.sdk.abortable(button.click({ timeout: timeoutFor(deadline, 8000) }), ctx.signal);
-      await sleepAbortable(ctx, 800);
-      const item = page.locator(
+      const item = await waitVisible(
+        page,
+        ctx,
         'div[role="dialog"] div[role="menuitem"]:has-text("帖子"), '
-        + 'div[role="dialog"] div[role="button"]:has-text("帖子"), '
-        + 'div[role="dialog"] div[role="menuitem"]:has-text("Post"), '
-        + 'div[role="dialog"] div[role="button"]:has-text("Post")',
-      ).first();
-      if (!(await item.count()) || !(await item.isVisible())) continue;
+          + 'div[role="dialog"] div[role="button"]:has-text("帖子"), '
+          + 'div[role="dialog"] div[role="menuitem"]:has-text("Post"), '
+          + 'div[role="dialog"] div[role="button"]:has-text("Post")',
+        8000,
+      );
+      if (!item) continue;
       await ctx.sdk.abortable(item.click({ timeout: timeoutFor(deadline, 8000) }), ctx.signal);
       if (await waitForEditor(page, ctx, deadline, COMPOSER_WAIT_MS)) return true;
     } catch (error) {
@@ -476,22 +564,14 @@ async function openCreateMenuComposer(page, ctx, deadline) {
 
 /** 等首页真正渲染出「发帖框/发帖入口」；切换身份后 FB 可能还是空白启动页。 */
 async function waitForFeedReady(page, ctx, deadline) {
-  const end = Math.min(deadline, Date.now() + FEED_READY_WAIT_MS);
-  let reloaded = false;
-  while (Date.now() < end) {
-    if (await editorVisible(page)) return true;
-    if (await firstVisible(page, COMPOSER_TRIGGERS)) return true;
-    if (!reloaded && Date.now() > end - 25000) {
-      reloaded = true;
-      log(ctx, 'warn', 'feed still blank; reloading once before opening the composer');
-      await ctx.sdk.abortable(
-        page.reload({ waitUntil: 'domcontentloaded', timeout: 60000 }),
-        ctx.signal,
-      ).catch(() => {});
-    }
-    await sleepAbortable(ctx, 2000);
-  }
-  return false;
+  const total = Math.max(1000, Math.min(FEED_READY_WAIT_MS, deadline - Date.now()));
+  const first = await waitInPage(page, ctx, feedComposerReady, { timeout: total, polling: 500 });
+  if (first) return true;
+  log(ctx, 'warn', 'feed still blank; reloading once before opening the composer');
+  await page.reload({ waitUntil: 'domcontentloaded', timeout: timeoutFor(deadline, 60000) })
+    .catch(() => {});
+  const rest = Math.max(1000, Math.min(20000, deadline - Date.now()));
+  return Boolean(await waitInPage(page, ctx, feedComposerReady, { timeout: rest, polling: 500 }));
 }
 
 async function openComposer(page, ctx, deadline) {
@@ -529,8 +609,7 @@ async function openComposer(page, ctx, deadline) {
       if (await waitForEditor(page, ctx, deadline, COMPOSER_WAIT_MS)) return;
     }
     await ctx.sdk.abortable(page.evaluate(() => window.scrollTo(0, 0)), ctx.signal);
-    await sleepAbortable(ctx, 1500);
-    if (await editorVisible(page)) return;
+    if (await waitForEditor(page, ctx, deadline, 5000)) return;
   }
 
   // 2026 layout fallback: the inline composer can be absent (e.g. while acting
@@ -1024,14 +1103,119 @@ async function confirmPosted(page, ctx, deadline, beforeUrls, beforePageUrl, tex
 /* 主页身份切换（FB 2026-11 新版：账户菜单 → 查看所有主页 → 选择主页）  */
 /* ------------------------------------------------------------------ */
 
-/** 读当前个人主页的显示名（/me 的 h1）。 */
+const ACCOUNT_MENU_SELECTORS = [
+  '[aria-label="账户，你的主页"]',
+  '[aria-label*="账户"]',
+  '[aria-label*="Account"]',
+];
+
+const SWITCH_ENTRY_SELECTOR =
+  'div[role="button"][aria-label^="切换到"], div[role="button"][aria-label^="Switch to"]';
+
+/** 打开右上角账户菜单，等到「切换到 X」或「查看所有主页」出现。 */
+async function openAccountMenu(page, ctx) {
+  for (const selector of ACCOUNT_MENU_SELECTORS) {
+    const trigger = await waitVisible(page, ctx, selector, 4000);
+    if (!trigger) continue;
+    await ctx.sdk.abortable(trigger.click({ timeout: 8000 }), ctx.signal).catch(() => {});
+    const ready = await waitInPage(page, ctx, () => {
+      if (document.querySelector(
+        '[role="button"][aria-label^="切换到"], [role="button"][aria-label^="Switch to"]',
+      )) return true;
+      return [...document.querySelectorAll('div, span, [role="button"]')]
+        .some((el) => ['查看所有主页', 'See all profiles'].includes((el.innerText || '').trim()));
+    }, { timeout: 8000, polling: 250 });
+    if (ready) return true;
+  }
+  return false;
+}
+
+/** 在已打开的账户菜单里找到目标主页的入口（含「查看所有主页」弹窗回退）。 */
+async function findSwitchEntry(page, ctx, name) {
+  const direct = await waitVisible(
+    page,
+    ctx,
+    `div[role="button"][aria-label*="切换到${name}"], div[role="button"][aria-label*="Switch to ${name}"]`,
+    5000,
+  );
+  if (direct) return direct;
+
+  const all = await waitVisible(page, ctx, 'text=查看所有主页', 2500)
+    || await waitVisible(page, ctx, 'text=See all profiles', 2500);
+  if (!all) return null;
+  await ctx.sdk.abortable(all.click({ timeout: 8000 }), ctx.signal).catch(() => {});
+  await waitVisible(page, ctx, 'div[role="dialog"]', 8000);
+
+  const byLabel = await waitVisible(
+    page,
+    ctx,
+    `div[role="dialog"] div[role="button"][aria-label*="${name}"]`,
+    8000,
+  );
+  if (byLabel) return byLabel;
+  const byText = page.locator('div[role="dialog"] div[role="button"]').filter({ hasText: name }).first();
+  return byText.waitFor({ state: 'visible', timeout: 8000 }).then(() => byText).catch(() => null);
+}
+
+/** 按名字切换身份；等发帖框真的显示该名字才算成功。 */
+async function switchProfileByName(page, ctx, name) {
+  if (await waitComposerIdentity(page, ctx, name, 1500)) return true;
+
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    await page.keyboard.press('Escape').catch(() => {});
+    if (!(await openAccountMenu(page, ctx))) {
+      log(ctx, 'warn', `account menu did not open while switching to "${name}"`);
+      continue;
+    }
+    const entry = await findSwitchEntry(page, ctx, name);
+    if (!entry) {
+      await page.keyboard.press('Escape').catch(() => {});
+      log(ctx, 'warn', `no switch entry for "${name}" in the account menu`);
+      continue;
+    }
+    await ctx.sdk.abortable(entry.click({ timeout: 8000 }), ctx.signal).catch(() => {});
+    // Optional confirmation dialog; it is only rendered briefly.
+    const confirm = await waitVisible(
+      page,
+      ctx,
+      'div[role="dialog"] div[role="button"]:has-text("切换"), div[role="dialog"] button:has-text("切换")',
+      3000,
+    );
+    if (confirm) await ctx.sdk.abortable(confirm.click({ timeout: 8000 }), ctx.signal).catch(() => {});
+    await page.waitForLoadState('domcontentloaded', { timeout: 15000 }).catch(() => {});
+    if (await waitComposerIdentity(page, ctx, name, 45000)) return true;
+    log(ctx, 'warn', `switch to "${name}" did not take effect within 45s; retrying`);
+  }
+  return false;
+}
+
+/** 从账户菜单的「切换到 X」项反推个人主页名；只认唯一解。 */
+async function personalNameFromMenu(page, ctx, knownPages) {
+  if (!(await openAccountMenu(page, ctx))) return null;
+  try {
+    const labels = await ctx.sdk.abortable(
+      page.evaluate(() => [...document.querySelectorAll('[role="button"][aria-label^="切换到"]')]
+        .map((el) => (el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim())),
+      ctx.signal,
+    );
+    const candidates = labels
+      .map((label) => label.replace(/^切换到/, '').trim())
+      .filter((name) => name !== '' && !knownPages.has(name));
+    return candidates.length === 1 ? candidates[0] : null;
+  } catch {
+    return null;
+  } finally {
+    await page.keyboard.press('Escape').catch(() => {});
+  }
+}
+
+/** 读当前发帖框显示的身份名；读不到返回 null。 */
 async function currentPersonalName(page, ctx, pageNames = []) {
   const knownPages = new Set(pageNames.map((name) => String(name ?? '').trim()).filter(Boolean));
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
       await page.goto('https://www.facebook.com/', { waitUntil: 'domcontentloaded', timeout: 45000 });
-      await sleepAbortable(ctx, 5000);
-      const name = await page.evaluate(() => {
+      const handle = await waitInPage(page, ctx, () => {
         // 发帖框占位文案是「<名字>，分享你的新鲜事吧！」，比 h1 可靠
         // （h1 常被消息面板的「聊天」抢走）。
         const labels = [...document.querySelectorAll('[contenteditable="true"], div[role="button"]')]
@@ -1041,136 +1225,21 @@ async function currentPersonalName(page, ctx, pageNames = []) {
           if (match) return match[1];
         }
         return null;
-      });
+      }, { timeout: 20000, polling: 500 });
+      const name = handle ? String(await handle.jsonValue().catch(() => '') ?? '') : '';
       if (name && !knownPages.has(name)) return name;
       if (name) {
         // 当前会话停在某个公共主页身份上：发帖框显示的是主页名，不能当个人名
         // 用来切回。账户菜单里只剩「切换到<个人名>」和别的主页，扣掉已知主页名
         // 后唯一剩下的就是个人名。
-        const personal = await personalNameFromAccountMenu(page, ctx, knownPages);
+        const personal = await personalNameFromMenu(page, ctx, knownPages);
         if (personal) return personal;
       }
     } catch {
       // try again
     }
-    await sleepAbortable(ctx, 2000);
   }
   return null;
-}
-
-/** 从账户菜单的「切换到 X」项里反推个人主页名；只认唯一解。 */
-async function personalNameFromAccountMenu(page, ctx, knownPages) {
-  try {
-    await page.locator('[aria-label="账户，你的主页"]').first().click({ timeout: 10000 }).catch(() => {});
-    await sleepAbortable(ctx, 2000);
-    const labels = await page.evaluate(() => [...document.querySelectorAll('[role="button"][aria-label^="切换到"]')]
-      .map((el) => (el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim())
-      .filter((text) => text.startsWith('切换到')));
-    await page.keyboard.press('Escape').catch(() => {});
-    const candidates = labels
-      .map((label) => label.replace(/^切换到/, '').trim())
-      .filter((name) => name !== '' && !knownPages.has(name));
-    return candidates.length === 1 ? candidates[0] : null;
-  } catch {
-    return null;
-  }
-}
-
-/** 打开「选择主页」对话框，返回对话框 locator。 */
-async function openProfileSwitcher(page, ctx) {
-  await page.locator('[aria-label="账户，你的主页"]').first().click({ timeout: 10000 });
-  await sleepAbortable(ctx, 2000);
-  const seeAll = page.getByText('查看所有主页', { exact: true }).first();
-  if (await seeAll.count().catch(() => 0)) {
-    await seeAll.click({ timeout: 8000 }).catch(() => {});
-    await sleepAbortable(ctx, 2500);
-  }
-  return page.locator('div[role="dialog"]').last();
-}
-
-/** 按名字切换身份；成功返回 true。 */
-async function clickSwitchEntry(page, ctx, name) {
-  // 1) 账户菜单里通常直接有「切换到 <主页名>」入口，最快也最稳。
-  await page.locator('[aria-label="账户，你的主页"]').first().click({ timeout: 10000 }).catch(() => {});
-  await sleepAbortable(ctx, 2000);
-  const direct = page.locator(`div[role="button"][aria-label*="切换到${name}"]`).first();
-  if ((await direct.count().catch(() => 0)) && await direct.isVisible().catch(() => true)) {
-    const clicked = await direct.click({ timeout: 8000 }).then(() => true).catch(() => false);
-    if (clicked) {
-      await page.waitForLoadState('domcontentloaded', { timeout: 45000 }).catch(() => {});
-      await sleepAbortable(ctx, 6000);
-      const confirm = page.locator('div[role="dialog"] div[role="button"]:has-text("切换"), div[role="dialog"] button:has-text("切换")').first();
-      if (await confirm.count().catch(() => 0)) {
-        await confirm.click({ timeout: 8000 }).catch(() => {});
-        await sleepAbortable(ctx, 7000);
-      }
-      return true;
-    }
-  }
-
-  // 2) 回退：查看所有主页 → 选择主页。
-  let item = null;
-  for (let attempt = 0; attempt < 2 && !item; attempt += 1) {
-    const dialog = await openProfileSwitcher(page, ctx);
-    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    for (let wait = 0; wait < 10; wait += 1) {
-      const byLabel = dialog.locator(`div[role="button"][aria-label*="${name}"]`).first();
-      if (await byLabel.count().catch(() => 0)) { item = byLabel; break; }
-      const byText = dialog.locator('div[role="button"]').filter({ hasText: new RegExp(escaped) }).first();
-      if (await byText.count().catch(() => 0)) { item = byText; break; }
-      await sleepAbortable(ctx, 700);
-    }
-    if (!item) {
-      await page.keyboard.press('Escape').catch(() => {});
-      await sleepAbortable(ctx, 1200);
-    }
-  }
-  if (!item) return false;
-  const clicked = await item.click({ timeout: 8000 }).then(() => true).catch(() => false);
-  if (!clicked) return false;
-  await page.waitForLoadState('domcontentloaded', { timeout: 45000 }).catch(() => {});
-  await sleepAbortable(ctx, 6000);
-  const confirm = page.locator('div[role="dialog"] div[role="button"]:has-text("切换"), div[role="dialog"] button:has-text("切换")').first();
-  if (await confirm.count().catch(() => 0)) {
-    await confirm.click({ timeout: 8000 }).catch(() => {});
-    await sleepAbortable(ctx, 7000);
-  }
-  return true;
-}
-
-async function switchProfileByName(page, ctx, name) {
-  const matches = (identity) => typeof identity === 'string' && identity !== '' && identity.includes(name);
-  // FB 的身份切换是异步的，点击成功不等于切换成功；每次点击后都回首页用发帖框
-  // 占位文案核对身份，失败再重试一次，避免第二台主页静默留在个人身份。
-  for (let attempt = 1; attempt <= 2; attempt += 1) {
-    if (matches(await composerIdentity(page, ctx))) return true;
-    await page.keyboard.press('Escape').catch(() => {});
-    await sleepAbortable(ctx, 800);
-    if (!(await clickSwitchEntry(page, ctx, name))) continue;
-    await page.waitForLoadState('domcontentloaded', { timeout: 45000 }).catch(() => {});
-    // 切换后 FB 会跳到 /?_ps=1，发帖框要等首页渲染完才出现；固定等 6 秒
-    // 偶尔读到空身份，误判成没切换成功，所以轮询到 12 秒。
-    let identity = '';
-    const settleEnd = Date.now() + 12000;
-    while (true) {
-      await sleepAbortable(ctx, 1500);
-      identity = await composerIdentity(page, ctx);
-      if (matches(identity)) return true;
-      if (Date.now() >= settleEnd) break;
-    }
-    log(ctx, 'warn', `switch to "${name}" did not take effect (identity="${identity}"); retrying`);
-  }
-  return false;
-}
-
-/** 当前发帖框的身份名；用于切换后校验，避免把主页帖子发到个人主页。 */
-async function composerIdentity(page, ctx) {
-  return page.evaluate(() => {
-    const trigger = [...document.querySelectorAll('div[role="button"], [contenteditable="true"]')]
-      .map((el) => (el.getAttribute('aria-label') || el.innerText || '').replace(/\s+/g, ' ').trim())
-      .find((text) => /分享.*新鲜事|What's on your mind/.test(text)) || '';
-    return trigger;
-  }).catch(() => '');
 }
 
 /** 主页身份的发帖向导会先出「下一页」，没有就直接找发布按钮。 */
@@ -1188,10 +1257,24 @@ async function advancePageComposer(page, ctx, deadline) {
     const ariaDisabled = await next.getAttribute('aria-disabled').catch(() => null);
     if (!disabled && ariaDisabled !== 'true') {
       await ctx.sdk.abortable(next.click({ timeout: 8000 }), ctx.signal).catch(() => {});
-      await sleepAbortable(ctx, 4000);
+      // The page wizard swaps to its final step; wait for the publish button
+      // to become enabled rather than assuming a fixed transition time.
+      await waitInPage(page, ctx, (labels) => {
+        const buttons = [...document.querySelectorAll(
+          'div[role="dialog"] div[role="button"], div[role="dialog"] button',
+        )];
+        return buttons.some((button) => {
+          const text = (button.innerText || button.getAttribute('aria-label') || '').trim();
+          return labels.includes(text) && button.getAttribute('aria-disabled') !== 'true';
+        });
+      }, { timeout: 20000, polling: 400, arg: PUBLISH_LABELS });
       return;
     }
-    await sleepAbortable(ctx, 1000);
+    await waitInPage(page, ctx, () => {
+      const nextButton = [...document.querySelectorAll('div[role="dialog"] div[role="button"], div[role="dialog"] button')]
+        .find((button) => /下一页|Next/.test(button.innerText || ''));
+      return Boolean(nextButton && nextButton.getAttribute('aria-disabled') !== 'true');
+    }, { timeout: 3000, polling: 300 });
   }
 }
 
@@ -1211,7 +1294,15 @@ async function resolvePageSwitchName(page, ctx, target, deadline) {
   const url = target.url || pageUrlForId(rawId);
   try {
     await navigate(page, url, ctx, deadline);
-    await sleepAbortable(ctx, 2500);
+    // The "切换到 X 的公共主页" hint is client-rendered; wait for it instead
+    // of guessing a fixed settle time.
+    await waitInPage(page, ctx, () => {
+      if (/切换到\s*.+?\s*的公共主页/.test(document.body?.innerText || '')) return true;
+      return [...document.querySelectorAll('[role="button"],[role="link"]')].some((el) => {
+        const text = `${el.getAttribute('aria-label') || ''} ${el.innerText || ''}`;
+        return /切换到.+的公共主页/.test(text);
+      });
+    }, { timeout: 10000, polling: 400 });
     const resolved = await ctx.sdk.abortable(
       page.evaluate(() => {
         const body = document.body?.innerText || '';
@@ -1275,52 +1366,33 @@ export async function publishTarget(page, ctx, {
     }
     // 失败时全屏发帖向导可能还开着，先关掉再点账户菜单。
     await page.keyboard.press('Escape').catch(() => {});
-    await sleepAbortable(ctx, 1200);
     const now = await composerIdentity(page, ctx);
     if (now && now.includes(personalName)) return;
     for (let attempt = 1; attempt <= 2; attempt += 1) {
-      const name = personalName ?? '';
-      const ok = await switchProfileByName(page, ctx, name).catch(() => false);
+      const ok = await switchProfileByName(page, ctx, personalName).catch(() => false);
       await navigate(page, 'https://www.facebook.com/', ctx, deadline).catch(() => {});
-      await sleepAbortable(ctx, 3000);
-      const identity = await composerIdentity(page, ctx);
-      if (identity && personalName && identity.includes(personalName)) return;
-      if (identity && !personalName && !identity.includes(switchName)) return;
+      if (await waitComposerIdentity(page, ctx, personalName, 20000)) return;
       if (!ok) break;
-      log(ctx, 'warn', `identity is still "${identity}" after switch back; retrying`);
+      log(ctx, 'warn', 'identity is still not personal after switch back; retrying');
     }
-    log(ctx, 'warn', `could not switch back to ${personalName ?? 'personal profile'}; session may stay as page`);
+    log(ctx, 'warn', `could not switch back to ${personalName}; session may stay as page`);
   };
 
   if (switchPage) {
-    // 切换身份后 FB 自己会跳回首页（通常是 /?_ps=1）；等它落稳，不要并发 goto，
-    // 否则会报 "interrupted by another navigation"。
-    await page.waitForLoadState('domcontentloaded', { timeout: 45000 }).catch(() => {});
-    await sleepAbortable(ctx, 2500);
-    let pathname = '';
-    try {
-      pathname = new URL(page.url()).pathname;
-    } catch {
-      pathname = '';
-    }
-    if (pathname !== '/') {
-      try {
-        await navigate(page, 'https://www.facebook.com/', ctx, deadline);
-        await sleepAbortable(ctx, 4000);
-      } catch (error) {
-        if (isAbort(error, ctx.sdk)) throw error;
-        await restoreIdentity();
-        return {
-          status: 'failed',
-          errorCode: 'post_failed',
-          message: `failed to return to the home feed after switching: ${error?.message ?? error}`,
-        };
-      }
+    // 切换身份后 FB 自己会跳回首页（通常是 /?_ps=1）；等发帖框渲染出来，
+    // 不要并发 goto，否则会报 "interrupted by another navigation"。
+    if (!await waitForFeedReady(page, ctx, deadline)) {
+      await restoreIdentity();
+      return {
+        status: 'failed',
+        errorCode: 'post_failed',
+        message: 'home feed did not render after switching identity; nothing submitted',
+      };
     }
     const identity = await composerIdentity(page, ctx);
     if (identity && !identity.includes(switchName)) {
       log(ctx, 'warn', `identity check failed for ${switchName}: "${identity}"; switching back`);
-      await switchProfileByName(page, ctx, personalName ?? '刘红').catch(() => {});
+      if (personalName) await switchProfileByName(page, ctx, personalName).catch(() => {});
       return {
         status: 'failed',
         errorCode: 'page_switch_failed',

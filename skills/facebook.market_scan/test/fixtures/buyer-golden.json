@@ -379,6 +379,11 @@
       "lang": "vi",
       "text": "Toyota Camry đang bán, giá tốt",
       "expectedKind": "sell"
+    },
+    {
+      "id": "sell-distress-money-needed",
+      "text": "Fast Deal Money needed today Toyota Camry Pencil Engine Gear Ac need attention Price:1.4m Settlement150k Whatapp/Calling 09056668766 Location ibadan",
+      "expectedKind": "sell"
     }
   ]
 }

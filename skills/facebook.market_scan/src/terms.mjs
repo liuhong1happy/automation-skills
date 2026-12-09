@@ -393,6 +393,9 @@ const BUYER_REQUEST_PATTERNS = Object.freeze([
   /\bdey\s+find\b/,
   // “把你有货发来”：send what you have / drop pictures
   /\b(?:send|drop|show)\s+(?:me\s+)?(?:what\s+you\s+have|pictures?|photos?|pics?)\b/,
+  // 让卖家把价格发来：inbox me with price / send your price
+  /\binbox\s+me\s+with\s+(?:the\s+)?price\b/,
+  /\bsend\s+(?:me\s+)?(?:your|ur)\s+price\b/,
   // 宽泛的 wanted / needed；"URGENT FUNDS NEEDED" 是卖家噪音，排除。
   /\bwanted\b/,
   /(?<!funds\s)(?<!fund\s)(?<!money\s)\bneeded\b/,
@@ -442,6 +445,24 @@ function hasPriceAmount(text) {
     || /\b(?:price|asking)\b\s*[:=]?\s*[^\d\n]{0,4}\d/i.test(text);
 }
 
+/**
+ * 评论区常见的「只回一个价」：1.2m / 1,300,000 / ₦4.5m / 800k。
+ * 这不是询价句，但在车源帖下是明确还价，应算买家意向。
+ * 返回金额原文或 null；带 "available/location/dm" 等额外词的卖家回复不算。
+ */
+export function matchPriceOffer(rawText) {
+  const text = String(rawText ?? '')
+    .replace(/(\d),(?=\d)/g, '$1')
+    .replace(/[₦$]/g, ' ')
+    .replace(/\b(?:ngn|usd|naira)\b/gi, ' ')
+    .replace(/\b(?:last|final|offer|take|price)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!text) return null;
+  const match = /^(\d+(?:\.\d+)?)\s*(m|million|k|thousand)?\.?$/i.exec(text);
+  return match ? `${match[1]}${match[2] ? match[2].toLowerCase() : ''}` : null;
+}
+
 /** 卖家常用 "Call/WhatsApp + 数字号码" 的成交方式。 */
 function hasContactCTA(text) {
   return CONTACT_RE.test(text) && PHONE_RE.test(text);
@@ -489,8 +510,9 @@ export function classifyPostText(rawText, terms) {
   // “URGENT FUNDS NEEDED”“Gear needs attention”“buy and drive”。
   const noisyIntent = new Set(['need', 'needs', 'needed', 'buy', 'buying', 'purchase', 'purchasing']);
   const buyerIntentHits = buyer.strong.intent.filter((term) => !noisyIntent.has(String(term).toLowerCase()));
-  // 只有明确的第一人称/请求式求购才算买家意图。
-  const buyRequest = /\b(?:i|we)\s+(?:need|want|am looking for|are looking for|am searching for|are searching for)\b|\b(?:looking for|searching for|wanted|who has|anyone selling|anybody selling|client wants|customer wants|needed\s+(?:today|now|asap|urgently)|inbox me with (?:the )?price|send (?:your|ur|me your) price)\b/i.test(text);
+  // 只有明确的求购/找车句式才算买家意图；统一用 hasBuyerRequestSignal，
+  // 避免旧正则把卖家“Money needed today”当成求购。
+  const buyRequest = hasBuyerRequestSignal(text);
   const procurementHits = buyer.strong.procurement
     .filter((term) => !noisyIntent.has(String(term).toLowerCase()));
   const isProcure = procurementHits.length > 0;
@@ -508,7 +530,7 @@ export function classifyPostText(rawText, terms) {
   const strongBuyerIntent = buyerIntentHits.length > 0 || buyRequest;
   // “找车帖”句式（I buy … / Who get … / my client needs …）是唯一事实源，
   // 优先于句子里的 for sale 或结尾问号：这些是买家在问卖家，不是挂牌。
-  const buyerRequest = hasBuyerRequestSignal(text);
+  const buyerRequest = buyRequest;
   const numericPrice = hasPriceAmount(text);
   const phoneCTA = hasContactCTA(text);
   // 求购帖（"I need sienna bus to buy ... for sale"、"Anyone Selling His Car"）
@@ -621,6 +643,22 @@ export function classifyInquiryText(rawText, terms, context = {}) {
     }
     return [];
   })();
+
+  // 车源帖下只回一个金额（1.2m / 1,300,000 / ₦4.5m）是明确还价，
+  // 必须借原帖车辆上下文才成立，避免把别处聊价格当买家。
+  const priceOffer = matchPriceOffer(text);
+  if (priceOffer && contextVehicleHits.length > 0) {
+    return { valid: true, intent: 'price_ask', matchedTerms: [priceOffer], reason: 'price_offer' };
+  }
+  // “1.2m available in Abuja / 4.5M dm to carry”：金额 + 地点/联系方式
+  // 是卖家在报价，不是买家；买家说金额通常带 budget/my last。
+  const sellerOffer = contextVehicleHits.length > 0
+    && hasPriceAmount(text)
+    && !/\bbudget\b/i.test(text)
+    && /(?:\bavailable\b|\blocation\b|\bdm to carry\b|whatsapp|call\b|\+\d|\b0[789]\d{9}\b)/i.test(text);
+  if (sellerOffer) {
+    return { ...empty, reason: 'seller_listing' };
+  }
 
   // 车商在求购帖下的“我有货/我私信你了/for sale”是卖家回复，不是意向买家。
   const sellerReply = /(?:\bi\s+(?:have|sent|am selling|sell)\b|\bi've sent\b|check your dm i sent|\bfor\s+sale\b|\bforsale\b|\bprice is\b|\bmy price\b|\bavailable for\b|\bi can offer\b)/i;

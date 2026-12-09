@@ -454,3 +454,33 @@ test('classifyInquiryText: weak-only comments borrow the post context', async ()
   const price = classifyInquiryText('wetin be the price', terms, { postVehicles: ['Toyota RAV4'] });
   assert.equal(price.intent, 'price_ask');
 });
+
+test('classifyInquiryText: budget/quote requests are buyer inquiries', async () => {
+  const { terms } = await loadTerms();
+  for (const text of [
+    'Send quote',
+    'Quote?',
+    'Kindly send quotation',
+    'What is your budget?',
+    'Pls what is your budget',
+    '报价',
+    '给个报价',
+  ]) {
+    const result = classifyInquiryText(text, terms);
+    assert.equal(result.valid, true, text);
+    assert.ok(['buy', 'price_ask', 'contact'].includes(result.intent), `${text} -> ${result.intent}`);
+  }
+});
+
+test('classifyInquiryText: bare counter-offers on a car post are buyer price offers', async () => {
+  const { terms } = await loadTerms();
+  const context = { postText: 'Toyota Camry 2010 for sale, price 1.4m', postVehicles: [{ brand: 'Toyota', model: 'Camry' }] };
+  for (const text of ['1.2m', '1.3m', '1,200,000', '₦1.2m last', '1.3M']) {
+    const result = classifyInquiryText(text, terms, context);
+    assert.equal(result.valid, true, text);
+    assert.equal(result.intent, 'price_ask', text);
+    assert.equal(result.reason, 'price_offer', text);
+  }
+  assert.equal(classifyInquiryText('1.2m', terms).valid, false);
+  assert.equal(classifyInquiryText('1.2m available in Abuja', terms, context).valid, false);
+});

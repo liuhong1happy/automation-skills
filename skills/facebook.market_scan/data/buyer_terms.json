@@ -304,7 +304,16 @@
         "i dey find",
         "dey find",
         "send what you have",
-        "send me what you have"
+        "send me what you have",
+        "quote",
+        "quotation",
+        "send quote",
+        "send me quote",
+        "send your quote",
+        "your quote",
+        "price quote",
+        "send quotation",
+        "what is your quote"
       ],
       "fr": [
         "intéressé",
@@ -436,7 +445,10 @@
         "预算",
         "诚心买",
         "订车",
-        "预订"
+        "预订",
+        "报价",
+        "报个价",
+        "给个报价"
       ]
     },
     "procurement": {

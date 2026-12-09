@@ -31,7 +31,7 @@ import {
 } from './state.mjs';
 
 export const id = 'facebook.post';
-export const version = '0.1.27';
+export const version = '0.1.28';
 
 const UPLOAD_MAX_TOTAL_BYTES = 80 * 1024 * 1024;
 const DEADLINE_RESERVE_MS = 15000;

@@ -315,7 +315,7 @@ async function resolvePages(page, ctx, deadline, accountRef, excludePageIds = []
   let sawNoPages = false;
   let lastError = null;
 
-  for (const url of PAGES_URLS) {
+  for (const [index, url] of PAGES_URLS.entries()) {
     try {
       await navigate(page, url, ctx, deadline);
       const { state, notice } = await assertAccess(page, ctx, accountRef, 'pages list');
@@ -328,15 +328,34 @@ async function resolvePages(page, ctx, deadline, accountRef, excludePageIds = []
       if (state.unavailable) continue;
 
       // 主页列表是客户端渲染的（切到主页身份后更慢），domcontentloaded 时卡片
-      // 往往还没出现；轮询最多 15 秒再下结论。
+      // 往往还没出现。夜间锁屏 / 窗口被遮挡时 Chrome 还会节流渲染，实测同一
+      // profile 冷启动后首页要 20 秒以上才画出列表，15 秒的太短会把主页目标
+      // 全部漏掉（2026-12-09 t_01a25b8f 事故）。首个入口给 45 秒，中途没结果
+      // 再刷新一次；备用入口保持 15 秒，避免把总超时耗光。
       let items = [];
       let extracted = null;
-      const settleEnd = Math.min(deadline, Date.now() + 15000);
+      const settleMs = index === 0 ? 45000 : 15000;
+      const reloadAfterMs = 15000;
+      let reloaded = false;
+      const settleEnd = Math.min(deadline, Date.now() + settleMs);
+      const startedAt = Date.now();
       while (true) {
         extracted = await ctx.sdk.abortable(page.evaluate(extractPageCandidates), ctx.signal);
         items = filterPageCandidates(extracted?.anchors ?? [], undefined, { excludePageIds });
         if (items.length > 0) return { status: 'ok', items, errorCode: null };
         if (saysNoPages(extracted?.bodyText ?? '')) { sawNoPages = true; break; }
+        if (!reloaded && index === 0 && Date.now() - startedAt >= reloadAfterMs) {
+          reloaded = true;
+          log(ctx, 'info', `no page links yet on ${url}; reloading once`);
+          try {
+            await ctx.sdk.abortable(
+              page.reload({ waitUntil: 'domcontentloaded', timeout: timeoutFor(deadline) }),
+              ctx.signal,
+            );
+          } catch (error) {
+            if (isAbort(error, ctx.sdk)) throw error;
+          }
+        }
         if (Date.now() >= settleEnd) break;
         await sleepAbortable(ctx, 1200);
       }

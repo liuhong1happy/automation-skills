@@ -165,6 +165,12 @@ function normalizeCount(value) {
   return Math.round(number);
 }
 
+/** Facebook 是 SPA，goto 期间经常再发一次重定向；这不算失败。 */
+function isNavigationRace(error) {
+  const text = String(error?.message ?? error ?? '');
+  return /interrupted by another navigation|Execution context was destroyed|frame was detached|has been closed|Target closed/i.test(text);
+}
+
 async function navigate(page, url, ctx, deadline, label = 'page') {
   try {
     await ctx.sdk.abortable(
@@ -173,6 +179,21 @@ async function navigate(page, url, ctx, deadline, label = 'page') {
     );
   } catch (error) {
     if (isAbort(error, ctx.sdk)) throw error;
+    // /groups/feed 等入口会被 FB 二次重定向（例如跳到 /groups/joins），
+    // goto 因此报 interrupted by another navigation。等新页面落稳后继续，
+    // 真正的失败（登录墙/网络）交给后面的 assertSession 判定。
+    if (isNavigationRace(error)) {
+      try {
+        await ctx.sdk.abortable(
+          page.waitForLoadState('domcontentloaded', { timeout: timeoutFor(deadline, 15000) }),
+          ctx.signal,
+        );
+      } catch (waitError) {
+        if (isAbort(waitError, ctx.sdk)) throw waitError;
+      }
+      await sleepAbortable(ctx, 600);
+      return;
+    }
     throw new ctx.sdk.SkillError(
       'page_load_timeout',
       `failed to open ${label}: ${scrubMessage(error)}`,
@@ -1176,7 +1197,38 @@ async function assertSession(page, ctx, accountRef, headless, label) {
 /* 滚动采集                                                             */
 /* ------------------------------------------------------------------ */
 
-async function scrollCollect(page, ctx, deadline, { extract, args, merge, done, scrollWaitMs, beforeExtract = null }) {
+/**
+ * 首页/群组信息流的可滚动容器高度。2026 版首页是虚拟化滚动容器，
+ * document.body 高度不变时 window.scrollBy 不会加载新卡片；取最大的
+ * overflowY=auto/scroll 元素，找不到再退回 body。
+ */
+function feedScrollHeight() {
+  let best = null;
+  for (const element of document.querySelectorAll('div')) {
+    if (element.scrollHeight <= element.clientHeight + 200) continue;
+    const style = getComputedStyle(element);
+    if (!/(auto|scroll)/.test(style.overflowY)) continue;
+    if (!best || element.scrollHeight > best.scrollHeight) best = element;
+  }
+  return (best ?? document.body)?.scrollHeight || 0;
+}
+
+/** 滚动信息流容器；body 也滚一点，兼容非虚拟化布局。 */
+function feedScrollStep() {
+  let best = null;
+  for (const element of document.querySelectorAll('div')) {
+    if (element.scrollHeight <= element.clientHeight + 200) continue;
+    const style = getComputedStyle(element);
+    if (!/(auto|scroll)/.test(style.overflowY)) continue;
+    if (!best || element.scrollHeight > best.scrollHeight) best = element;
+  }
+  if (best) best.scrollBy(0, Math.max(window.innerHeight * 1.2, 900));
+  window.scrollBy(0, Math.max(window.innerHeight * 0.8, 600));
+}
+
+async function scrollCollect(page, ctx, deadline, {
+  extract, args, merge, done, scrollWaitMs, beforeExtract = null, scroll = null,
+}) {
   let idle = 0;
   let rounds = 0;
 
@@ -1200,27 +1252,46 @@ async function scrollCollect(page, ctx, deadline, { extract, args, merge, done, 
       data = await ctx.sdk.abortable(page.evaluate(extract, args), ctx.signal);
     } catch (error) {
       if (isAbort(error, ctx.sdk)) throw error;
-      throw new ctx.sdk.SkillError('page_load_timeout', `failed to read page: ${scrubMessage(error)}`);
+      // 重定向刚好发生在抽取时：执行上下文被销毁，等新页面渲染后再试一次。
+      if (isNavigationRace(error)) {
+        await sleepAbortable(ctx, 800);
+        try {
+          data = await ctx.sdk.abortable(page.evaluate(extract, args), ctx.signal);
+        } catch (retryError) {
+          if (isAbort(retryError, ctx.sdk)) throw retryError;
+          throw new ctx.sdk.SkillError('page_load_timeout', `failed to read page: ${scrubMessage(retryError)}`);
+        }
+      } else {
+        throw new ctx.sdk.SkillError('page_load_timeout', `failed to read page: ${scrubMessage(error)}`);
+      }
     }
 
     const added = merge(data);
     if (done()) return { deadlineReached: Date.now() >= deadline, stoppedBy: 'done' };
 
     const heightBefore = await ctx.sdk.abortable(
-      page.evaluate(() => document.body?.scrollHeight || 0),
+      page.evaluate(
+        scroll === 'feed' ? feedScrollHeight : () => document.body?.scrollHeight || 0,
+      ),
       ctx.signal,
     );
     if (Date.now() >= deadline) return { deadlineReached: true, stoppedBy: 'deadline' };
 
     await ctx.sdk.abortable(
-      page.evaluate(() => {
-        window.scrollBy(0, Math.max(window.innerHeight * 1.5, 1200));
-      }),
+      page.evaluate(
+        scroll === 'feed'
+          ? feedScrollStep
+          : () => {
+            window.scrollBy(0, Math.max(window.innerHeight * 1.5, 1200));
+          },
+      ),
       ctx.signal,
     );
     await sleepAbortable(ctx, scrollWaitMs);
     const heightAfter = await ctx.sdk.abortable(
-      page.evaluate(() => document.body?.scrollHeight || 0),
+      page.evaluate(
+        scroll === 'feed' ? feedScrollHeight : () => document.body?.scrollHeight || 0,
+      ),
       ctx.signal,
     );
 
@@ -2940,6 +3011,8 @@ export async function execute({ params, ctx }) {
           // 群组卡片正文默认折叠在「… 展开」后，先展开再抽取，否则价格/在售词
           // 读不到，所有帖子都会被误判为无关。
           beforeExtract: expandSeeMore,
+          // 首页/群组信息流是虚拟化滚动容器，必须滚容器而不是 window。
+          scroll: 'feed',
         });
         if (scrollOutcome.deadlineReached) {
           skipped.push({ stage: target.kind, target: target.url, reason: 'deadline_reached' });
@@ -2962,6 +3035,91 @@ export async function execute({ params, ctx }) {
             break;
           }
           if (!raw.url) {
+            // 首页推荐流里大量卡片只链到群/主页，没有单帖永久链接。求购帖的
+            // 正文本身已经足够成为线索，不能因为缺 permalink 整张丢掉。
+            if (target.kind === 'feed' && raw.text && looksLikeBuyerCard(raw.text) && raw.authorHref) {
+              const cardAuthor = parseProfileLink(raw.authorHref);
+              const cardDate = parseFacebookTime(raw.postedAt ?? raw.timeText, now);
+              if (cardAuthor && cardDate && isWithinWindow(cardDate, options.xDays, now)) {
+                const parsedCard = vehiclesFromPost(
+                  { text: raw.text, url: null, postedAt: cardDate.toISOString() },
+                  terms,
+                  options.exchangeRates,
+                );
+                const cardCountry = parsedCard.kind === 'ignore'
+                  ? null
+                  : inferCountry({
+                    profileUrl: cardAuthor.profileUrl,
+                    nameText: raw.authorName ?? '',
+                    bioText: '',
+                    postsText: [raw.text],
+                    groupText: '',
+                  });
+                if (parsedCard.kind !== 'ignore' && matchesCountryFilters(cardCountry, filters)) {
+                  let classified = classifyCustomerByTerms({
+                    headline: '',
+                    texts: [raw.text],
+                    vehicles: parsedCard.vehicles,
+                    terms,
+                  });
+                  if (!classified.customerType) {
+                    classified = parsedCard.kind === 'sell'
+                      ? { customerType: 'dealer', confidence: 0.66, segment: 'b2b', language: null }
+                      : { customerType: 'procurement', confidence: 0.68, segment: 'b2b', language: null };
+                  }
+                  const scoredCard = scoreCustomer({
+                    customerType: classified.customerType,
+                    vehicles: parsedCard.vehicles,
+                    recentPosts: 1,
+                  });
+                  customers.push({
+                    uid: cardAuthor.userId || cardAuthor.profileUrl,
+                    name: cleanInline(raw.authorName) || null,
+                    profileUrl: cardAuthor.profileUrl,
+                    pageUrl: null,
+                    // 没有单帖链接：不写 postUrl，避免把主页地址当成帖子做跨批次去重。
+                    postUrl: null,
+                    customerType: classified.customerType,
+                    segment: classified.segment,
+                    countryCode: cardCountry.countryCode,
+                    countryName: cardCountry.countryName,
+                    region: cardCountry.region,
+                    city: cardCountry.city,
+                    countrySource: cardCountry.countrySource,
+                    countryConfidence: cardCountry.countryConfidence,
+                    language: classified.language,
+                    confidence: classified.confidence,
+                    score: scoredCard.score,
+                    grade: scoredCard.grade,
+                    source: 'feed',
+                    socialAccounts: [{
+                      platform: 'facebook',
+                      uid: cardAuthor.userId || cardAuthor.profileUrl,
+                      url: cardAuthor.profileUrl,
+                      role: 'profile',
+                      isPrimary: true,
+                      source: 'auto',
+                    }],
+                    contact: extractContact([raw.text]),
+                    notes: '',
+                    tags: [],
+                    evidence: [{
+                      type: 'post',
+                      text: `[card] ${raw.text.slice(0, 200)}`,
+                      url: null,
+                      postedAt: cardDate.toISOString(),
+                    }],
+                    recentPosts: 1,
+                    ...aggregateCommentStats([{ commentCount: raw.commentCount }]),
+                    lastPostAt: cardDate.toISOString(),
+                    vehicles: parsedCard.vehicles,
+                  });
+                  feedCardsSeen += 1;
+                  feedCustomers += 1;
+                  continue;
+                }
+              }
+            }
             feedStats.noPermalink += 1;
             skipped.push({ stage: target.kind, target: hashRef(raw.text ?? target.url), reason: 'no_permalink' });
             continue;

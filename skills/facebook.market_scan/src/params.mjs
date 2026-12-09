@@ -521,6 +521,17 @@ export function parsePostPermalink(rawHref, baseUrl = 'https://www.facebook.com/
   }
 
   const pathname = url.pathname.replace(/\/+$/, '') || '/';
+  // 首页/群组信息流的卡片常用 /groups/<gid>/?multi_permalinks=<postId>
+  // 指向单帖；不认这个参数会把整张卡片当成「没有永久链接」丢掉。
+  if (pathname.startsWith('/groups/')) {
+    const segments = pathname.split('/').filter(Boolean);
+    if (segments.length === 2 && segments[0] === 'groups') {
+      const permalinkId = url.searchParams.get('multi_permalinks');
+      if (permalinkId && /^[A-Za-z0-9._-]{2,120}$/.test(permalinkId)) {
+        return `https://www.facebook.com/groups/${segments[1]}/posts/${permalinkId}`;
+      }
+    }
+  }
   // /watch/?v=<id> 与 /video.php?v=<id> 都归一成 watch 永久链接。
   if (pathname === '/watch' || pathname === '/video.php') {
     const v = url.searchParams.get('v');

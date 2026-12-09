@@ -20,6 +20,7 @@ import {
   normalizeParams,
   parseCommentPermalink,
   parseFacebookTime,
+  parseFeedPostPermalink,
   parsePostPermalink,
   parseProfileLink,
   pickFeedAuthorHref,
@@ -265,6 +266,19 @@ test('URL helpers: video/reel permalinks are kept as evidence links', () => {
     parsePostPermalink('https://www.facebook.com/watch/?v=1234567890&ref=x'),
     'https://www.facebook.com/watch/?v=1234567890',
   );
+});
+
+test('URL helpers: group feed multi_permalinks cards resolve to a post permalink', () => {
+  assert.equal(
+    parsePostPermalink('https://www.facebook.com/groups/123456/?multi_permalinks=789012&ref=share'),
+    'https://www.facebook.com/groups/123456/posts/789012',
+  );
+  assert.equal(
+    parseFeedPostPermalink('https://www.facebook.com/groups/123456/?multi_permalinks=789012'),
+    'https://www.facebook.com/groups/123456/posts/789012',
+  );
+  // 没有 multi_permalinks 的群首页不是帖子链接。
+  assert.equal(parsePostPermalink('https://www.facebook.com/groups/123456/'), null);
 });
 
 test('comment permalinks keep comment_id and drop tracking params', () => {

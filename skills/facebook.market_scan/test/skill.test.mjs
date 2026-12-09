@@ -566,6 +566,50 @@ test('execute: source=feed keeps only vehicle posts and carries postUrl/profileU
   assert.deepEqual(harness.writes, []);
 });
 
+test('execute: feed wanted card without permalink still becomes a procurement lead', async () => {
+  const homeUrl = 'https://www.facebook.com/';
+  const harness = makeHarness({
+    listCandidates: () => [],
+    feedPostsFor: (url) => (url === homeUrl
+      ? [
+        {
+          // 首页推荐流的群组卡片常常没有单帖 permalink，只链到群/主页。
+          text: 'I buy Toyota Sienna old model even if the engine, i will buy. send what you have',
+          hrefs: [],
+          authorHref: '/sienna.buyer',
+          authorName: 'Sienna Buyer',
+          postedAt: recentIso(),
+          commentCount: 12,
+        },
+        {
+          // 非求购卡片没有 permalink 时仍按原逻辑记 no_permalink。
+          text: 'We are hiring a cashier for our restaurant',
+          hrefs: [],
+          authorHref: '/carfan',
+          authorName: 'Car Fan',
+          postedAt: recentIso(),
+        },
+      ]
+      : []),
+  });
+
+  const report = await execute({
+    params: { source: 'feed', includeComments: false },
+    ctx: harness.ctx,
+  });
+
+  const buyer = report.customers.find((entry) => entry.customerType === 'procurement');
+  assert.ok(buyer);
+  assert.equal(buyer.source, 'feed');
+  assert.equal(buyer.profileUrl, 'https://www.facebook.com/sienna.buyer');
+  assert.equal(buyer.postUrl, null);
+  assert.match(buyer.evidence[0].text, /^\[card\] /);
+  assert.equal(buyer.vehicles[0].relationType, 'procure_intent');
+  assert.equal(typeof buyer.lastPostAt, 'string');
+  // 只对非求购卡片记 no_permalink。
+  assert.equal(report.skipped.filter((entry) => entry.reason === 'no_permalink').length, 1);
+});
+
 test('execute: feed with only non-vehicle posts returns an empty report instead of no_data_found', async () => {
   const homeUrl = 'https://www.facebook.com/';
   const harness = makeHarness({

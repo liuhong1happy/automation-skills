@@ -13,6 +13,7 @@ import {
   isFacebookHttpsUrl,
   looksLikeChinaExporter,
   isWithinWindow,
+  looksLikeBuyerCard,
   normalizeCustomer,
   normalizeGroupUrl,
   normalizePageUrl,
@@ -21,6 +22,7 @@ import {
   parseFacebookTime,
   parsePostPermalink,
   parseProfileLink,
+  pickFeedAuthorHref,
   sanitizeFacebookUrl,
   throttleDelayFor,
 } from '../src/params.mjs';
@@ -391,7 +393,7 @@ test('looksLikeChinaExporter: Chinese exporters are exempt from the blacklist', 
   assert.equal(looksLikeChinaExporter({ countryCode: 'NG', texts: ['import from china'] }), false);
 });
 
-test('normalizeCustomer: exporter is a first-class customer type', () => {
+test('normalizeParams: exporter is a first-class customer type', () => {
   const customer = normalizeCustomer({
     uid: 'exporter-1',
     profileUrl: 'https://www.facebook.com/AutoExportMei',
@@ -402,4 +404,94 @@ test('normalizeCustomer: exporter is a first-class customer type', () => {
   });
   assert.equal(customer.customerType, 'exporter');
   assert.equal(customer.segment, 'b2b');
+});
+
+test('normalizeParams: sources selects multiple surfaces, dedupes and validates', () => {
+  const multi = normalizeParams({ sources: ['feed', 'reels', 'FEED'] });
+  assert.deepEqual(multi.sources, ['feed', 'reels']);
+  assert.deepEqual(multi.surfaces, ['feed', 'reels']);
+  // 含 feed 面时沿用 feed 的 minComments 默认值。
+  assert.equal(multi.minComments, 3);
+  // 含任一名单面时才读关注/好友名单。
+  assert.equal(normalizeParams({ sources: ['following'] }).skipLists, false);
+  assert.equal(normalizeParams({ sources: ['group', 'feed'] }).skipLists, true);
+  // 空数组回退到 source；source 保持向后兼容。
+  assert.deepEqual(normalizeParams({ sources: [] }).surfaces, ['both']);
+  assert.deepEqual(normalizeParams({ source: 'friends' }).surfaces, ['friends']);
+  assert.deepEqual(normalizeParams({ source: 'FEED' }).surfaces, ['feed']);
+
+  expectInputError(() => normalizeParams({ sources: ['followers'] }));
+  expectInputError(() => normalizeParams({ sources: [1] }));
+  // 7 个面超过 1–6 上限（全为合法值）。
+  expectInputError(() => normalizeParams({
+    sources: ['following', 'friends', 'both', 'group', 'search', 'feed', 'reels'],
+  }));
+});
+
+test('normalizeParams: reels surface URL/limit params', () => {
+  const defaults = normalizeParams({ sources: ['reels'] });
+  assert.equal(defaults.reelsUrl, 'https://www.facebook.com/reels/');
+  assert.deepEqual(defaults.reelUrls, []);
+  assert.equal(defaults.maxReels, 30);
+
+  const params = normalizeParams({
+    reelsUrl: 'https://www.facebook.com/reel/999',
+    reelUrls: [
+      'https://www.facebook.com/reel/123',
+      'https://facebook.com/reels/456',
+      'https://www.facebook.com/reel/123/',
+    ],
+  });
+  assert.equal(params.reelsUrl, 'https://www.facebook.com/reel/999/');
+  assert.deepEqual(params.reelUrls, [
+    'https://www.facebook.com/reel/123/',
+    'https://www.facebook.com/reel/456/',
+  ]);
+
+  expectInputError(() => normalizeParams({ reelUrls: ['https://www.facebook.com/watch/?v=1'] }));
+  expectInputError(() => normalizeParams({ reelUrls: ['https://evil.example.com/reel/1'] }));
+  expectInputError(() => normalizeParams({ reelsUrl: 'https://www.facebook.com/watch/?v=1' }));
+  expectInputError(() => normalizeParams({ reelsUrl: 'http://www.facebook.com/reels/' }));
+  for (const maxReels of [0, 101, -1, 1.5]) expectInputError(() => normalizeParams({ maxReels }));
+});
+
+test('pickFeedAuthorHref: prefers a parseable card author, falls back to the post page', () => {
+  // 卡片是群链接、帖子页是群成员：用帖子页作者。
+  assert.equal(
+    pickFeedAuthorHref('/groups/123456', '/groups/123456/user/61555875674144/'),
+    'https://www.facebook.com/profile.php?id=61555875674144',
+  );
+  // 两者都是人：优先卡片作者。
+  assert.equal(pickFeedAuthorHref('/alice', '/bob'), 'https://www.facebook.com/alice');
+  // 都不可解析：null。
+  assert.equal(pickFeedAuthorHref('/groups/123456', '/pages/somepage'), null);
+  assert.equal(pickFeedAuthorHref(null, null), null);
+});
+
+test('looksLikeBuyerCard: recognizes short buyer cards without the term tables', () => {
+  for (const text of [
+    'I buy clean Toyota',
+    'We buy used cars',
+    'Urgent need of an SUV',
+    'Anybody with a Camry?',
+    'Anyone with a bus',
+    'Who has a Hilux',
+    'Who get Corolla',
+    'I dey find car',
+    'Looking for a Lexus',
+    'Searching for Toyota parts',
+    'My client needs 2 units',
+    'Send what you have',
+  ]) {
+    assert.equal(looksLikeBuyerCard(text), true, text);
+  }
+  for (const text of [
+    '2019 Toyota Camry for sale',
+    'Nice car, so clean',
+    'We are hiring a cashier',
+    '',
+    null,
+  ]) {
+    assert.equal(looksLikeBuyerCard(text), false, String(text));
+  }
 });

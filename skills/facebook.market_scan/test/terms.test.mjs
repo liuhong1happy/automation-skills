@@ -9,6 +9,7 @@ import {
   classifyInquiryText,
   classifyPostText,
 } from '../src/params.mjs';
+import { hasBuyerRequestSignal } from '../src/terms.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DATA = path.join(HERE, '..', 'data');
@@ -308,4 +309,148 @@ test('classification is deterministic and uses only local term tables', async ()
   const second = classifyPostText(...args, terms);
   assert.deepEqual(first, second);
   assert.ok(first.matchedTerms.length > 0);
+});
+
+test('hasBuyerRequestSignal: recognizes Nigerian English / pidgin buyer posts', () => {
+  for (const text of [
+    'I buy toyata Sienna old model even if the engine, i will buy',
+    'we buy used cars',
+    'I will buy Toyota Camry',
+    "I'll buy it today",
+    'I wan buy RAV4',
+    'I dey buy cars',
+    'I need a clean Toyota',
+    'I want Toyota Sienna',
+    'I need to buy a Toyota',
+    'I want to buy a Toyota RAV4',
+    'we need 10 units',
+    'we want Hilux',
+    'I am looking for RAV4',
+    "I'm looking for Camry",
+    'we are looking for Hilux',
+    'Urgent need Toyota RAV4',
+    'urgent want a Camry',
+    'urgent looking for Hilux',
+    'Am in need of a Camry',
+    'I am in need of a car',
+    'in need of Toyota parts',
+    'my client needs Hilux',
+    'my client wants Camry',
+    'our client needs 5 units',
+    'customer needs a car',
+    'Anybody with Toyota RAV4',
+    'Anyone with a Camry',
+    'Who has RAV4',
+    'Who have Lexus',
+    'who get Camry',
+    'who got Corolla',
+    'Abeg who get RAV4',
+    'who dey sell Hilux',
+    'Anyone selling Toyota RAV4',
+    'Anybody selling a clean Camry',
+    'Somebody selling RAV4',
+    'Who is selling Toyota RAV4',
+    "I'm looking to buy a Toyota RAV4",
+    'Looking to buy RAV4',
+    "I'm in the market for a Toyota RAV4",
+    'I need someone who has a Toyota RAV4',
+    'looking for a Camry',
+    'searching for Hilux',
+    'in search of RAV4',
+    'wanted Toyota Camry',
+    'needed Toyota Hilux',
+    'send what you have',
+    'send me what you have',
+  ]) {
+    assert.equal(hasBuyerRequestSignal(text), true, text);
+  }
+});
+
+test('hasBuyerRequestSignal: seller vocabulary and self-selling are not buyer signals', () => {
+  for (const text of [
+    'Toyota Camry for sale',
+    'Toyota Camry selling fast',
+    'price negotiable',
+    'available now',
+    'DM for details',
+    'inbox me',
+    'I am selling my Toyota Camry',
+    'I sell cars',
+    'we sell Toyota parts',
+    'we are selling this car',
+    'I want to sell my Camry',
+    'I need to sell my Hilux urgently',
+    'We need to sell our Hilux',
+    'we plan to sell our cars',
+    'URGENT FUNDS NEEDED',
+    'funds needed urgently',
+    'money needed today',
+  ]) {
+    assert.equal(hasBuyerRequestSignal(text), false, text);
+  }
+});
+
+test('classifyPostText: buyer request beats for sale and question marks', async () => {
+  const { terms } = await loadTerms();
+  for (const text of [
+    'Who has Toyota RAV4 for sale?',
+    'Abeg who get Toyota RAV4 for sale',
+    'Anyone selling Toyota RAV4?',
+    'Anybody selling a clean Camry',
+    'Somebody selling RAV4',
+    'Who is selling Toyota RAV4?',
+    "I'm looking to buy a Toyota RAV4",
+    'Looking to buy RAV4',
+    "I'm in the market for a Toyota RAV4",
+    'I need someone who has a Toyota RAV4',
+    'Anyone with Toyota Corolla should DM me',
+    'I dey find Toyota RAV4',
+    'My client needs Toyota Hilux 2015',
+    'I buy toyata Sienna old model even if the engine, i will buy. send what you have',
+    'Urgent need Toyota RAV4 2010 model foreign use, location Ibadan only 08032798373',
+  ]) {
+    const result = classifyPostText(text, terms);
+    assert.equal(result.kind, 'procure_intent', text);
+    assert.equal(result.isProcure, true, text);
+    assert.equal(result.isSale, false, text);
+  }
+});
+
+test('classifyPostText: seller listings with price/condition stay sell without buyer signal', async () => {
+  const { terms } = await loadTerms();
+  for (const text of [
+    'Toyota Sienna 2012 very clean, price 4.5m WhatsApp 0803',
+    'I am selling my Toyota Camry 2013, price 6m',
+    'I want to sell my Camry',
+    'I need to sell my Hilux urgently',
+    'We need to sell our Hilux',
+    'URGENT FUNDS NEEDED, Toyota Corolla 2010 going for 3.5m',
+  ]) {
+    assert.equal(classifyPostText(text, terms).kind, 'sell', text);
+  }
+});
+
+test('classifyInquiryText: weak-only comments borrow the post context', async () => {
+  const { terms } = await loadTerms();
+  // 没有原帖上下文时，只有弱词的评论仍不可判定。
+  for (const text of ['dm me', 'inbox me', 'chat me up', 'location', 'send pictures']) {
+    assert.equal(classifyInquiryText(text, terms).valid, false, text);
+  }
+  // 原帖带车型（postVehicles）或原帖文本命中车辆术语时，弱词判定为联系意向。
+  for (const text of ['dm me', 'inbox me', 'chat me up', 'location', 'send pictures']) {
+    const byVehicles = classifyInquiryText(text, terms, { postVehicles: ['Toyota RAV4'] });
+    assert.equal(byVehicles.valid, true, text);
+    assert.equal(byVehicles.intent, 'contact', text);
+    assert.ok(byVehicles.matchedTerms.length > 0, text);
+
+    const byPostText = classifyInquiryText(text, terms, { postText: 'Toyota Camry 2015 for sale' });
+    assert.equal(byPostText.valid, true, text);
+    assert.equal(byPostText.intent, 'contact', text);
+  }
+  // 原帖没有车辆线索时保持原行为。
+  const noVehicle = classifyInquiryText('dm me', terms, { postText: 'Nice weather today' });
+  assert.equal(noVehicle.valid, false);
+  // 强词询价不受 context 影响。
+  const price = classifyInquiryText('wetin be the price', terms, { postVehicles: ['Toyota RAV4'] });
+  assert.equal(price.intent, 'price_ask');
 });

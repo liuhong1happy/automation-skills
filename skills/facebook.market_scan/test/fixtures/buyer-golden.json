@@ -1,0 +1,384 @@
+{
+  "schemaVersion": 1,
+  "description": "人工标注的求购/卖车黄金集：覆盖尼日利亚英语找车帖、卖家挂牌、否定句与多语言样本。expectedKind 取自 classifyPostText。",
+  "samples": [
+    {
+      "id": "ng-buy-sienna-send-what-you-have",
+      "lang": "en",
+      "text": "I buy toyata Sienna old model even if the engine, i will buy. send what you have",
+      "expectedKind": "procure_intent"
+    },
+    {
+      "id": "ng-buy-rav4-budget-drop-pictures",
+      "lang": "en",
+      "text": "I need Toyota RAV4 2005 with lower budget, please drop Pictures Whatsapp 07070696246",
+      "expectedKind": "procure_intent"
+    },
+    {
+      "id": "ng-buy-camry-spider-ibadan",
+      "lang": "en",
+      "text": "I need register clean Toyota Camry spider 2012/13 toks standard pls?.......dealer market....@ Ibadan. 09138698984",
+      "expectedKind": "procure_intent"
+    },
+    {
+      "id": "ng-buy-urgent-rav4-ibadan",
+      "lang": "en",
+      "text": "Urgent need Toyota RAV4 2010 model foreign use, location Ibadan only 08032798373",
+      "expectedKind": "procure_intent"
+    },
+    {
+      "id": "ng-buy-hilux-on-sale-inbox",
+      "lang": "en",
+      "text": "AM LOOKING FOR CLEAN TOYOTA HILUX ON SALE INBOX 0716135338",
+      "expectedKind": "procure_intent"
+    },
+    {
+      "id": "ng-buy-anybody-with-rav4",
+      "lang": "en",
+      "text": "Anybody with Toyota RAV4 should inbox me",
+      "expectedKind": "procure_intent"
+    },
+    {
+      "id": "ng-buy-client-needs-hilux",
+      "lang": "en",
+      "text": "My client needs Toyota Hilux 2015",
+      "expectedKind": "procure_intent"
+    },
+    {
+      "id": "ng-buy-i-dey-find-rav4",
+      "lang": "en",
+      "text": "I dey find Toyota RAV4",
+      "expectedKind": "procure_intent"
+    },
+    {
+      "id": "ng-buy-who-has-rav4-for-sale",
+      "lang": "en",
+      "text": "Who has Toyota RAV4 for sale?",
+      "expectedKind": "procure_intent"
+    },
+    {
+      "id": "ng-buy-abeg-who-get",
+      "lang": "en",
+      "text": "Abeg who get Toyota RAV4 for sale",
+      "expectedKind": "procure_intent"
+    },
+    {
+      "id": "ng-buy-in-need-of-camry",
+      "lang": "en",
+      "text": "Am in need of a clean Toyota Camry, budget 5m",
+      "expectedKind": "procure_intent"
+    },
+    {
+      "id": "ng-buy-want-sienna-send-me",
+      "lang": "en",
+      "text": "I want Toyota Sienna 2015, send me what you have",
+      "expectedKind": "procure_intent"
+    },
+    {
+      "id": "ng-buy-anyone-with-corolla",
+      "lang": "en",
+      "text": "Anyone with Toyota Corolla should DM me",
+      "expectedKind": "procure_intent"
+    },
+    {
+      "id": "ng-buy-who-have-rx350",
+      "lang": "en",
+      "text": "Who have Lexus RX 350 for sale?",
+      "expectedKind": "procure_intent"
+    },
+    {
+      "id": "ng-buy-customer-needs-highlander",
+      "lang": "en",
+      "text": "Customer needs Toyota Highlander 2018, location Lagos",
+      "expectedKind": "procure_intent"
+    },
+    {
+      "id": "ng-buy-i-will-buy-camry",
+      "lang": "en",
+      "text": "I will buy Toyota Camry 2014 if price is okay",
+      "expectedKind": "procure_intent"
+    },
+    {
+      "id": "ng-buy-searching-for-hilux",
+      "lang": "en",
+      "text": "Searching for a Toyota Hilux 2016, budget 12m",
+      "expectedKind": "procure_intent"
+    },
+    {
+      "id": "ng-buy-in-search-of-rav4",
+      "lang": "en",
+      "text": "In search of Toyota RAV4 2012, please inbox",
+      "expectedKind": "procure_intent"
+    },
+    {
+      "id": "ng-buy-want-to-buy-camry",
+      "lang": "en",
+      "text": "I want to buy a Toyota Camry, budget 8m",
+      "expectedKind": "procure_intent"
+    },
+    {
+      "id": "ng-buy-who-got-corolla",
+      "lang": "en",
+      "text": "Who got Toyota Corolla for sale?",
+      "expectedKind": "procure_intent"
+    },
+    {
+      "id": "ng-buy-need-rav4-urgently-dm",
+      "lang": "en",
+      "text": "I need Toyota RAV4 urgently, DM me",
+      "expectedKind": "procure_intent"
+    },
+    {
+      "id": "ng-buy-sienna-bus-for-sale-urgent",
+      "lang": "en",
+      "text": "I need sienna bus to buy if you have sienna bus for sale post what you have very urgent Admin please approve it",
+      "expectedKind": "procure_intent"
+    },
+    {
+      "id": "ng-buy-we-need-hilux-units",
+      "lang": "en",
+      "text": "We need 10 units of Hilux, if you have them for sale send price",
+      "expectedKind": "procure_intent"
+    },
+    {
+      "id": "ng-sell-sienna-clean-price",
+      "lang": "en",
+      "text": "Toyota Sienna 2012 very clean, price 4.5m WhatsApp 0803...",
+      "expectedKind": "sell"
+    },
+    {
+      "id": "ng-sell-highlander-for-sale",
+      "lang": "en",
+      "text": "FOR SALE: 2015 Toyota Highlander, duty paid, 12m",
+      "expectedKind": "sell"
+    },
+    {
+      "id": "ng-sell-i-am-selling-camry",
+      "lang": "en",
+      "text": "I am selling my Toyota Camry 2013, price 6m",
+      "expectedKind": "sell"
+    },
+    {
+      "id": "ng-sell-urgent-funds-needed",
+      "lang": "en",
+      "text": "URGENT FUNDS NEEDED, Toyota Corolla 2010 going for 3.5m",
+      "expectedKind": "sell"
+    },
+    {
+      "id": "ng-sell-camry-for-sale-call",
+      "lang": "en",
+      "text": "Toyota Camry 2019 for sale, price 12m, call 0803",
+      "expectedKind": "sell"
+    },
+    {
+      "id": "ng-sell-highlander-available",
+      "lang": "en",
+      "text": "2018 Toyota Highlander available, WhatsApp for details",
+      "expectedKind": "sell"
+    },
+    {
+      "id": "ng-sell-corolla-tokunbo",
+      "lang": "en",
+      "text": "Clean Toyota Corolla 2016, tokunbo, price 7m",
+      "expectedKind": "sell"
+    },
+    {
+      "id": "ng-sell-wholesale-hilux",
+      "lang": "en",
+      "text": "Wholesale price: Toyota Hilux 2020, 20 units available",
+      "expectedKind": "sell"
+    },
+    {
+      "id": "ng-sell-rav4-gear-needs-attention",
+      "lang": "en",
+      "text": "Toyota RAV4 2008 engine gear needs attention, price 3.2m",
+      "expectedKind": "sell"
+    },
+    {
+      "id": "ng-sell-distress-camry-owner-need-money",
+      "lang": "en",
+      "text": "Distresse Toyota Camry 2010 4.5m owner need money",
+      "expectedKind": "sell"
+    },
+    {
+      "id": "ng-sell-camry-no-need-long-talk",
+      "lang": "en",
+      "text": "Toyota Camry for sale, no need for long talk, 5m",
+      "expectedKind": "sell"
+    },
+    {
+      "id": "ng-ignore-not-interested",
+      "lang": "en",
+      "text": "I am not interested in buying any car",
+      "expectedKind": "ignore"
+    },
+    {
+      "id": "ng-ignore-just-bought",
+      "lang": "en",
+      "text": "Nice Toyota Camry, just bought it today",
+      "expectedKind": "ignore"
+    },
+    {
+      "id": "ng-ignore-favourite-brand",
+      "lang": "en",
+      "text": "Toyota is my favourite brand",
+      "expectedKind": "ignore"
+    },
+    {
+      "id": "ng-ignore-car-at-mechanic",
+      "lang": "en",
+      "text": "My car is at the mechanic",
+      "expectedKind": "ignore"
+    },
+    {
+      "id": "ng-buy-intent-price-question",
+      "lang": "en",
+      "text": "Toyota Camry 2015 what price?",
+      "expectedKind": "buy_intent"
+    },
+    {
+      "id": "ng-buy-intent-available-question",
+      "lang": "en",
+      "text": "Toyota Camry 2015 still available?",
+      "expectedKind": "buy_intent"
+    },
+    {
+      "id": "ng-buy-anyone-selling-rav4",
+      "lang": "en",
+      "text": "Anyone selling Toyota RAV4?",
+      "expectedKind": "procure_intent"
+    },
+    {
+      "id": "ng-buy-anybody-selling-camry",
+      "lang": "en",
+      "text": "Anybody selling a clean Camry",
+      "expectedKind": "procure_intent"
+    },
+    {
+      "id": "ng-buy-somebody-selling-rav4",
+      "lang": "en",
+      "text": "Somebody selling RAV4",
+      "expectedKind": "procure_intent"
+    },
+    {
+      "id": "ng-buy-who-is-selling-rav4",
+      "lang": "en",
+      "text": "Who is selling Toyota RAV4?",
+      "expectedKind": "procure_intent"
+    },
+    {
+      "id": "ng-buy-im-looking-to-buy-rav4",
+      "lang": "en",
+      "text": "I'm looking to buy a Toyota RAV4",
+      "expectedKind": "procure_intent"
+    },
+    {
+      "id": "ng-buy-looking-to-buy-rav4",
+      "lang": "en",
+      "text": "Looking to buy RAV4",
+      "expectedKind": "procure_intent"
+    },
+    {
+      "id": "ng-buy-in-the-market-for-rav4",
+      "lang": "en",
+      "text": "I'm in the market for a Toyota RAV4",
+      "expectedKind": "procure_intent"
+    },
+    {
+      "id": "ng-buy-need-someone-who-has-rav4",
+      "lang": "en",
+      "text": "I need someone who has a Toyota RAV4",
+      "expectedKind": "procure_intent"
+    },
+    {
+      "id": "ng-sell-i-am-selling-camry-bare",
+      "lang": "en",
+      "text": "I am selling my Camry",
+      "expectedKind": "sell"
+    },
+    {
+      "id": "ng-sell-want-to-sell-camry",
+      "lang": "en",
+      "text": "I want to sell my Camry",
+      "expectedKind": "sell"
+    },
+    {
+      "id": "ng-sell-need-to-sell-hilux",
+      "lang": "en",
+      "text": "I need to sell my Hilux urgently",
+      "expectedKind": "sell"
+    },
+    {
+      "id": "ng-sell-we-need-to-sell-hilux",
+      "lang": "en",
+      "text": "We need to sell our Hilux",
+      "expectedKind": "sell"
+    },
+    {
+      "id": "ng-sell-toyota-camry-for-sale",
+      "lang": "en",
+      "text": "Toyota Camry for sale",
+      "expectedKind": "sell"
+    },
+    {
+      "id": "fr-buy-cherche-camry",
+      "lang": "fr",
+      "text": "Je cherche une Toyota Camry, budget 8m",
+      "expectedKind": "procure_intent"
+    },
+    {
+      "id": "fr-sell-a-vendre-camry",
+      "lang": "fr",
+      "text": "Toyota Camry à vendre, prix 8 500 000",
+      "expectedKind": "sell"
+    },
+    {
+      "id": "pt-buy-procuro-camry",
+      "lang": "pt",
+      "text": "Procuro uma Toyota Camry, orçamento 8m",
+      "expectedKind": "procure_intent"
+    },
+    {
+      "id": "pt-sell-a-venda-camry",
+      "lang": "pt",
+      "text": "Toyota Camry à venda, preço 8000000",
+      "expectedKind": "sell"
+    },
+    {
+      "id": "ar-buy-abhath-camry",
+      "lang": "ar",
+      "text": "أبحث عن سيارة تويوتا كامري",
+      "expectedKind": "procure_intent"
+    },
+    {
+      "id": "ar-sell-lilbai-camry",
+      "lang": "ar",
+      "text": "تويوتا كامري للبيع، السعر 8500000",
+      "expectedKind": "sell"
+    },
+    {
+      "id": "sw-buy-natafuta-gari",
+      "lang": "sw",
+      "text": "Natafuta gari Toyota Camry, bajeti 8m",
+      "expectedKind": "procure_intent"
+    },
+    {
+      "id": "sw-sell-inauzwa-camry",
+      "lang": "sw",
+      "text": "Toyota Camry inauzwa, bei nafuu",
+      "expectedKind": "sell"
+    },
+    {
+      "id": "vi-buy-dang-tim-xe",
+      "lang": "vi",
+      "text": "Tôi đang tìm xe Toyota Camry",
+      "expectedKind": "procure_intent"
+    },
+    {
+      "id": "vi-sell-dang-ban-camry",
+      "lang": "vi",
+      "text": "Toyota Camry đang bán, giá tốt",
+      "expectedKind": "sell"
+    }
+  ]
+}

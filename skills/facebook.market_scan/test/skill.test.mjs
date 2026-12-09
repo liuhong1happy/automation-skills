@@ -106,11 +106,28 @@ function makeHarness(opts = {}) {
           ?? cards.find((item) => Array.isArray(item.hrefs) && item.hrefs.some((href) => currentUrl.includes(href)));
         if (!card) return null;
         return {
-          text: card.text ?? null,
-          authorHref: card.authorHref ?? null,
+          text: card.pageText ?? card.text ?? null,
+          authorHref: card.pageAuthorHref ?? card.authorHref ?? null,
           authorName: card.authorName ?? null,
           postedAt: card.postedAt ?? null,
         };
+      }
+      if (name === 'extractReelLinks') {
+        return opts.reelLinksFor ? opts.reelLinksFor(currentUrl) : [];
+      }
+      if (name === 'extractReelPost') {
+        return opts.reelPostFor ? opts.reelPostFor(currentUrl) : null;
+      }
+      if (name === 'openReelComments') {
+        return opts.openReelComments ? opts.openReelComments(currentUrl) : true;
+      }
+      if (name === 'extractReelCommentThread') {
+        if (opts.reelCommentThreadFor) {
+          const thread = opts.reelCommentThreadFor(currentUrl);
+          if (thread) return thread;
+        }
+        const comments = opts.reelCommentsFor ? opts.reelCommentsFor(currentUrl) : [];
+        return { comments, visibleCount: comments.length };
       }
       if (name === 'extractSelfPageLinks') return opts.selfPages ?? [];
       if (name === 'extractGroupHeader') return opts.groupHeader ?? { name: null, text: '' };
@@ -359,7 +376,7 @@ test('execute: pure photo / repair ad is ignored, not skipped, no customer', asy
   assert.equal(report.ignoredCount, 2); // 1 post ignored + 1 无客户类型主页
 });
 
-test('execute: weak comment without vehicle/price context is ignored', async () => {
+test('execute: weak comment borrows the post vehicle context as a contact lead', async () => {
   const profile = dealerProfile('bravoautos', { name: 'Bravo Autos' });
   const harness = profileHarness(
     { bravoautos: profile },
@@ -371,9 +388,11 @@ test('execute: weak comment without vehicle/price context is ignored', async () 
     },
   );
   const report = await execute({ params: { source: 'following', maxPeople: 5 }, ctx: harness.ctx });
-  assert.equal(report.customers.filter((entry) => entry.customerType === 'buyer').length, 0);
-  assert.equal(report.counts.inquiries, 0);
-  assert.ok(report.ignoredCount >= 1);
+  // 原帖是 Toyota Camry 在售帖：弱词 "PM me" 借原帖车辆上下文判为联系意向。
+  const buyers = report.customers.filter((entry) => entry.customerType === 'buyer');
+  assert.equal(buyers.length, 1);
+  assert.equal(buyers[0].vehicles[0].commentText, 'PM me');
+  assert.equal(report.counts.inquiries, 1);
 });
 
 test('execute: seller self-reply and negative comment are ignored', async () => {
@@ -804,6 +823,144 @@ test('execute: visible comment count with zero extracted records comments_unavai
   assert.ok(report.skipped.some((entry) => entry.reason === 'comments_unavailable'));
 });
 
+test('execute: feed author falls back from a group card link to the post page author', async () => {
+  const homeUrl = 'https://www.facebook.com/';
+  const postUrl = 'https://www.facebook.com/groups/123456/posts/8001';
+  const card = {
+    text: '2019 Toyota Camry for sale, price N8,500,000',
+    hrefs: [postUrl],
+    authorHref: '/groups/123456',
+    pageAuthorHref: '/groups/123456/user/61555875674144/',
+    authorName: 'Group Member',
+    postedAt: recentIso(),
+  };
+  const harness = makeHarness({
+    listCandidates: () => [],
+    feedPostsFor: (url) => (url === homeUrl || url === postUrl ? [card] : []),
+  });
+
+  const report = await execute({ params: { source: 'feed', includeComments: false }, ctx: harness.ctx });
+  const dealer = report.customers.find((entry) => entry.customerType === 'dealer');
+  assert.ok(dealer);
+  // 卡片作者是群链接（parseProfileLink 返回 null），必须回退到帖子页作者。
+  assert.equal(dealer.profileUrl, 'https://www.facebook.com/profile.php?id=61555875674144');
+});
+
+test('execute: short buyer card opens the permalink even without vehicle terms', async () => {
+  const homeUrl = 'https://www.facebook.com/';
+  const postUrl = 'https://www.facebook.com/buyerpage/posts/8101';
+  const card = {
+    text: 'Send what you have',
+    pageText: 'I buy Toyota Camry, budget N9,000,000',
+    hrefs: [postUrl],
+    authorHref: '/buyerpage',
+    authorName: 'Buyer Page',
+    postedAt: recentIso(),
+  };
+  const harness = makeHarness({
+    listCandidates: () => [],
+    feedPostsFor: (url) => (url === homeUrl || url === postUrl ? [card] : []),
+  });
+
+  const report = await execute({ params: { source: 'feed', includeComments: false }, ctx: harness.ctx });
+  assert.ok(harness.calls.some((call) => call.kind === 'goto' && call.url === postUrl));
+  // 打开全文后 "I buy …" 判为 procurement：作者作为求购方入客户表。
+  const lead = report.customers.find((entry) => entry.profileUrl === 'https://www.facebook.com/buyerpage');
+  assert.ok(lead);
+  assert.equal(lead.customerType, 'procurement');
+});
+
+test('execute: sources combines feed and reels, marks sourceMode mixed, and reads reel comments', async () => {
+  const homeUrl = 'https://www.facebook.com/';
+  const reelsUrl = 'https://www.facebook.com/reels/';
+  const reelUrl = 'https://www.facebook.com/reel/111/';
+  const feedUrl = 'https://www.facebook.com/feeddealer/posts/8201';
+  const harness = makeHarness({
+    listCandidates: () => [],
+    feedPostsFor: (url) => (url === homeUrl || url === feedUrl
+      ? [{
+        text: '2019 Toyota Camry for sale, price N8,500,000',
+        hrefs: [feedUrl],
+        authorHref: '/feeddealer',
+        authorName: 'Feed Dealer',
+        postedAt: recentIso(),
+      }]
+      : []),
+    reelLinksFor: (url) => (url === reelsUrl ? [reelUrl] : []),
+    reelPostFor: (url) => (url === reelUrl
+      ? {
+        authorHref: '/reelguy',
+        authorName: 'Reel Guy',
+        caption: '2020 Toyota Camry for sale, price N8,000,000',
+        // Reels 常取不到时间：应使用观测时间并标 [observed-time]。
+        postedAt: null,
+        commentCount: 2,
+      }
+      : null),
+    openReelComments: () => true,
+    reelCommentsFor: (url) => (url === reelUrl
+      ? [comment('reel.buyer', '9901', 'Reel Buyer', 'How much is this car?')]
+      : []),
+  });
+
+  const report = await execute({
+    params: { sources: ['feed', 'reels'], includeComments: true },
+    ctx: harness.ctx,
+  });
+
+  assert.equal(report.sourceMode, 'mixed');
+  const feedDealer = report.customers.find((entry) => entry.profileUrl === 'https://www.facebook.com/feeddealer');
+  assert.equal(feedDealer.source, 'feed');
+  const reelDealer = report.customers.find((entry) => entry.profileUrl === 'https://www.facebook.com/reelguy');
+  assert.ok(reelDealer);
+  assert.equal(reelDealer.source, 'reels');
+  assert.equal(reelDealer.postUrl, reelUrl);
+  assert.match(reelDealer.evidence[0].text, /^\[observed-time\] /);
+  // 时间取不到时 lastPostAt 用观测时间兜底（否则服务端线索闸门会丢掉 Reels 客户），
+  // 但 evidence 明确标 [observed-time]，不冒充发帖时间。
+  assert.equal(typeof reelDealer.lastPostAt, 'string');
+  assert.ok(Number.isFinite(Date.parse(reelDealer.lastPostAt)));
+  const reelBuyer = report.customers.find((entry) => entry.customerType === 'buyer');
+  assert.ok(reelBuyer);
+  assert.equal(reelBuyer.source, 'comment');
+  assert.equal(reelBuyer.postUrl, reelUrl);
+  assert.equal(typeof reelBuyer.lastPostAt, 'string');
+  assert.deepEqual(harness.writes, []);
+});
+
+test('execute: reels distinguishes unavailable reel and unreadable comments', async () => {
+  const missingUrl = 'https://www.facebook.com/reel/222/';
+  const hardUrl = 'https://www.facebook.com/reel/333/';
+  const harness = makeHarness({
+    listCandidates: () => [],
+    reelPostFor: (url) => {
+      if (url === missingUrl) return null;
+      if (url === hardUrl) {
+        return {
+          authorHref: '/harddealer',
+          authorName: 'Hard Dealer',
+          caption: '2018 Honda Accord for sale, price N9,000,000',
+          postedAt: recentIso(),
+          commentCount: 5,
+        };
+      }
+      return null;
+    },
+    openReelComments: () => false,
+  });
+
+  const report = await execute({
+    params: { sources: ['reels'], reelUrls: [missingUrl, hardUrl], includeComments: true },
+    ctx: harness.ctx,
+  });
+
+  assert.equal(report.sourceMode, 'reels');
+  assert.ok(report.skipped.some((entry) => entry.reason === 'reel_unavailable'));
+  // 页面显示 5 条评论但打不开评论区：记 comments_unavailable，不伪装成 0。
+  assert.ok(report.skipped.some((entry) => entry.reason === 'comments_unavailable'));
+  assert.equal(report.customers.filter((entry) => entry.profileUrl === 'https://www.facebook.com/harddealer').length, 1);
+});
+
 test('static: the only click in the skill is the read-only comment expander', async () => {
   const source = await readFile(SKILL_SOURCE, 'utf8');
   for (const pattern of [
@@ -817,11 +974,11 @@ test('static: the only click in the skill is the read-only comment expander', as
   ]) {
     assert.equal(pattern.test(source), false, `skill.mjs contains a write-capable call: ${pattern}`);
   }
-  // 允许的点击只有两处只读展开：评论「查看更多评论」与正文「… 展开」。
+  // 允许的点击只有只读展开：评论「查看更多评论」、正文「… 展开」与 Reels 评论弹窗。
   const clicks = source.match(/\.click\s*\(/g) ?? [];
-  assert.equal(clicks.length, 2);
+  assert.equal(clicks.length, 3);
   assert.match(source, /element\.click\(\)/);
-  for (const fn of ['expandMoreComments', 'expandSeeMore']) {
+  for (const fn of ['expandMoreComments', 'expandSeeMore', 'openReelComments']) {
     assert.ok(source.includes(`function ${fn}()`), `${fn} must exist`);
   }
 });

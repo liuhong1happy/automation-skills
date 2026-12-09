@@ -347,6 +347,74 @@ export function hasMeaningfulText(rawText) {
 }
 
 /* ------------------------------------------------------------------ */
+/* 求购信号                                                             */
+/* ------------------------------------------------------------------ */
+
+// 尼日利亚英语 / pidgin 的找车帖大多不写 "looking for"：常见
+// "I buy Sienna … send what you have"、"Urgent need RAV4"、"Who get Camry"、
+// "My client needs Hilux"。这里集中识别求购/找车句式，供
+// classifyPostText 与 classifyInquiryText 共用（不要在多处重复正则）。
+//
+// 刻意不算求购：单独的 for sale / selling / price / available / DM / inbox；
+// 自述在卖（i am selling / i sell / we sell / we are selling）由
+// SELF_SELLING_RE 整体排除。
+const BUYER_REQUEST_PATTERNS = Object.freeze([
+  // 第一人称/请求式买卖：I buy / I will buy / I'll buy / I wan buy / I dey buy
+  /\b(?:i|we)\s+(?:will\s+|would\s+|shall\s+|wan\s+|dey\s+)?buy\b/,
+  /\bi['’]ll\s+buy\b/,
+  // I need / I want / we need / we want
+  /\b(?:i|we)\s+(?:really\s+)?(?:need|want)\b/,
+  // I am looking for / I'm looking for / we are looking for
+  /\b(?:i|we)\s+(?:am|are|'m|'re)\s+(?:looking|searching)\s+for\b/,
+  /\b(?:am|are|dey|wan)\s+(?:looking|searching)\s+for\b/,
+  // I'm looking to buy / Looking to buy
+  /\blooking\s+to\s+buy\b/,
+  // I'm in the market for a car
+  /\bin\s+the\s+market\s+for\b/,
+  // 泛找车：looking for / searching for / in search of
+  /\b(?:looking|searching)\s+for\b/,
+  /\bin\s+search\s+of\b/,
+  // 问“谁在卖 / 有没有人在卖”：买家求购，不是卖家挂牌
+  /\b(?:anybody|anyone|somebody|someone)\s+(?:is\s+)?selling\b/,
+  /\bwho\s+(?:is\s+|be\s+|dey\s+)?selling\b/,
+  // 紧急式：urgent need / urgent want / urgent looking for
+  /\burgent(?:ly)?\s+(?:need|want|looking)\b/,
+  // 缺货式：am in need of / i am in need of / in need of
+  /\b(?:am\s+)?in\s+need\s+of\b/,
+  // 代客求购：my client needs / customer needs
+  /\b(?:my|our|the|a)\s+client\s+(?:needs|wants)\b/,
+  /\bcustomer\s+(?:needs|wants)\b/,
+  // 问“谁有车”：语义是求购，即使句尾带 for sale
+  /\b(?:anybody|anyone|somebody|someone)\s+with\b/,
+  /\bwho\s+(?:has|have|get|got|dey\s+sell)\b/,
+  /\babeg\b[^.\n]{0,30}\b(?:who|get|has|want|need)\b/,
+  // pidgin“我在找”：i dey find / dey find
+  /\bi\s+dey\s+(?:find|look)\b/,
+  /\bdey\s+find\b/,
+  // “把你有货发来”：send what you have / drop pictures
+  /\b(?:send|drop|show)\s+(?:me\s+)?(?:what\s+you\s+have|pictures?|photos?|pics?)\b/,
+  // 宽泛的 wanted / needed；"URGENT FUNDS NEEDED" 是卖家噪音，排除。
+  /\bwanted\b/,
+  /(?<!funds\s)(?<!fund\s)(?<!money\s)\bneeded\b/,
+]);
+
+// 自述在卖：i/we + 最多 3 个词 + sell/selling/sold
+// （I am selling、I want to sell、I need to sell、we plan to sell）。
+// 只认卖，不误伤 "I need to buy" / "I want to buy"。
+const SELF_SELLING_RE = /\b(?:i|we)(?:['’](?:m|re|ll|ve|d))?\b(?:\s+\S+){0,3}\s+(?:selling|sell|sold)\b/i;
+
+/**
+ * 是否含有求购/找车信号（大小写不敏感）。
+ * 只做句式识别，不判断车辆上下文；调用方仍需 containsVehicle / 否定 / 卖家自述。
+ */
+export function hasBuyerRequestSignal(rawText) {
+  const text = normalizeForMatch(rawText);
+  if (!text) return false;
+  if (SELF_SELLING_RE.test(text)) return false;
+  return BUYER_REQUEST_PATTERNS.some((pattern) => pattern.test(text));
+}
+
+/* ------------------------------------------------------------------ */
 /* 发帖判定                                                             */
 /* ------------------------------------------------------------------ */
 
@@ -438,12 +506,14 @@ export function classifyPostText(rawText, terms) {
   const questionLike = /[?？]/.test(text);
   const multiVehicle = buyerStrong.length === 0 && looksLikeMultiVehicleList(text, terms);
   const strongBuyerIntent = buyerIntentHits.length > 0 || buyRequest;
+  // “找车帖”句式（I buy … / Who get … / my client needs …）是唯一事实源，
+  // 优先于句子里的 for sale 或结尾问号：这些是买家在问卖家，不是挂牌。
+  const buyerRequest = hasBuyerRequestSignal(text);
   const numericPrice = hasPriceAmount(text);
   const phoneCTA = hasContactCTA(text);
   // 求购帖（"I need sienna bus to buy ... for sale"、"Anyone Selling His Car"）
   // 里常夹带 for sale/selling；这是买家在问卖家，不是卖家挂牌。
-  const firstPersonBuy = !questionLike && buyRequest
-    && !/\b(?:i am|i'm|we are|we're|we)\s+(?:selling|sell)\b/i.test(text);
+  const firstPersonBuy = !questionLike && buyRequest && !SELF_SELLING_RE.test(text);
   // 带金额且自称 owner/distress/tokunbo 的帖子是车源挂牌，哪怕句子里有
   // “need money”；否则 "Distresse GL450 5.5m Owner need money" 会被当成求购。
   const sellerDistress = !questionLike
@@ -461,6 +531,10 @@ export function classifyPostText(rawText, terms) {
   const reason = 'no_signal';
   if (sellerDistress) {
     kind = 'sell';
+  } else if (buyerRequest) {
+    // 求购/找车句式压过 for sale 与问号（"Who has RAV4 for sale?"、
+    // "Abeg who get RAV4" 都是买家在找车）；自述在卖已被 hasBuyerRequestSignal 排除。
+    kind = 'procure_intent';
   } else if (explicitSaleHits.length > 0 && !firstPersonBuy) {
     // 明确的在售词优先于“采购/批发”这类词典词：车商挂牌常写
     // “Wholesale price: 60,000 RMB”“批发价”，不能反向判成采购商。
@@ -513,9 +587,11 @@ export function classifyPostText(rawText, terms) {
  *   - 命中 buyer_terms 强词（价格/可售/购买意图/采购）→ 有效；
  *   - 弱词（DM/详情/位置/车况/WhatsApp）必须与车辆词或价格词同现；
  *   - 否定句、纯表情、无车辆上下文 → ignore。
+ * context 可带原帖信息：{ postText, postVehicles }，用于给只有
+ * "dm me / inbox me / chat me up / location" 的评论补足车辆上下文。
  * 返回 { valid, intent: buy|price_ask|availability|contact|other, matchedTerms }。
  */
-export function classifyInquiryText(rawText, terms) {
+export function classifyInquiryText(rawText, terms, context = {}) {
   const text = String(rawText ?? '');
   const empty = {
     valid: false,
@@ -535,6 +611,16 @@ export function classifyInquiryText(rawText, terms) {
 
   const buyer = matchBuyerTerms(text, terms);
   const vehicleHits = matchVehicleTerms(text, terms);
+  // 评论自身没有车型时，用原帖的车辆上下文判定“弱词是否在谈车”。
+  const contextVehicleHits = (() => {
+    if (Array.isArray(context?.postVehicles) && context.postVehicles.length > 0) {
+      return context.postVehicles;
+    }
+    if (typeof context?.postText === 'string' && context.postText.trim()) {
+      return matchVehicleTerms(context.postText, terms);
+    }
+    return [];
+  })();
 
   // 车商在求购帖下的“我有货/我私信你了/for sale”是卖家回复，不是意向买家。
   const sellerReply = /(?:\bi\s+(?:have|sent|am selling|sell)\b|\bi've sent\b|check your dm i sent|\bfor\s+sale\b|\bforsale\b|\bprice is\b|\bmy price\b|\bavailable for\b|\bi can offer\b)/i;
@@ -570,7 +656,9 @@ export function classifyInquiryText(rawText, terms) {
     matchedTerms = buyer.strong.availability;
   } else {
     const weak = [...buyer.weak.contact, ...buyer.weak.tradeMethod, ...buyer.weak.generic];
-    if (weak.length > 0 && vehicleHits.length > 0) {
+    // 只有弱词（dm me / inbox me / chat me up / location / send pictures）
+    // 时，评论自身没有车型也可以借原帖上下文判定为联系意向。
+    if (weak.length > 0 && (vehicleHits.length > 0 || contextVehicleHits.length > 0)) {
       intent = 'contact';
       matchedTerms = weak;
     }

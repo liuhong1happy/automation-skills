@@ -44,6 +44,8 @@ import {
   matchTermList,
   matchVehicleTerms,
 } from './terms.mjs';
+// Reels 采集面的 URL 归一纯函数（reels.mjs 再 import 本文件的 parseProfileLink）。
+import { normalizeReelUrl, normalizeReelsUrl } from './reels.mjs';
 
 export {
   COUNTRY_TABLE,
@@ -116,6 +118,14 @@ export const MIN_COMMENTS_MIN = 0;
 export const MIN_COMMENTS_MAX = 10000;
 
 export const PROFILE_URLS_MAX = 200;
+
+// Reels 采集面：默认从 /reels/ 信息流取，也可直接给 0–50 条 reel 直链；
+// maxReels 限制单次实际打开的条数。
+export const REELS_URL_DEFAULT = 'https://www.facebook.com/reels/';
+export const REEL_URLS_MAX = 50;
+export const MAX_REELS_DEFAULT = 30;
+export const MAX_REELS_MIN = 1;
+export const MAX_REELS_MAX = 100;
 
 /**
  * 内置近似汇率：rates[X] = 1 USD 折合多少 X（与 vehicle.normalize 的 exchangeRates 同语义）。
@@ -196,11 +206,14 @@ export const COMMENT_TEXT_MAX = 1000;
 // 并列，方便运营直接按入口类型创建任务并在报告里区分 sourceMode。
 // search = 指定主页直扫（pageUrls / profileUrls），不读关注/好友名单。
 // feed = 首页推荐信息流 / 相关帖子，只保留命中车辆术语的帖子，不读名单。
-export const SOURCE_MODES = Object.freeze(['following', 'friends', 'both', 'group', 'search', 'feed']);
+// reels = Reels 信息流 / 直链，按正文判在售与求购。
+export const SOURCE_MODES = Object.freeze(['following', 'friends', 'both', 'group', 'search', 'feed', 'reels']);
 // dealer = 车商/经销商；exporter = 中国二手车出口商（供货方，单独筛选）。
 export const CUSTOMER_TYPES = Object.freeze(['dealer', 'exporter', 'importer', 'procurement', 'buyer']);
 export const RELATION_TYPES = Object.freeze(['sell', 'buy_intent', 'procure_intent']);
-export const CUSTOMER_SOURCES = Object.freeze(['following', 'friends', 'group', 'search', 'comment', 'feed']);
+export const CUSTOMER_SOURCES = Object.freeze(['following', 'friends', 'group', 'search', 'comment', 'feed', 'reels']);
+// 报告顶层 sourceMode：单面用该面，多面用 mixed。
+export const REPORT_SOURCE_MODES = Object.freeze([...SOURCE_MODES, 'mixed']);
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const FUTURE_TOLERANCE_MS = 60 * 60 * 1000;
@@ -462,6 +475,19 @@ export function parseProfileLink(rawHref, baseUrl = 'https://www.facebook.com/')
   return { profileUrl: `https://www.facebook.com/${slug}`, userId: slug };
 }
 
+/**
+ * 首页推荐流/信息流帖子的作者择优：
+ *   1) 卡片头部作者能解析成个人主页时优先用它（结构化，最贴近发帖人）；
+ *   2) 否则用帖子详情页作者（群组帖常是 /groups/<gid>/user/<uid>/，parseProfileLink 已支持）；
+ *   3) 两者都是群/Page/不可解析链接时返回 null，由调用方记 author_unavailable。
+ * 群组卡片作者常被解析成群链接，不能因为卡片有链接就丢掉整帖。
+ */
+export function pickFeedAuthorHref(cardHref, pageHref) {
+  const card = parseProfileLink(cardHref)?.profileUrl ?? null;
+  if (card) return card;
+  return parseProfileLink(pageHref)?.profileUrl ?? null;
+}
+
 const POST_PATH_PATTERNS = Object.freeze([
   /^\/[^/]+\/posts\/[^/]+$/,
   /^\/posts\/[^/]+$/,
@@ -669,6 +695,32 @@ export function shouldReportCommentsUnavailable(visibleCount, extractedCount) {
   return Number.isFinite(visible) && visible > 0 && Number.isFinite(extracted) && extracted === 0;
 }
 
+// 求购卡片的精简判定：不依赖 terms.mjs / data/*.json，只认明确的求购口吻。
+// 首页推荐流里正文很短、没写车型的「send what you have」类卡片也要打开读全文。
+const BUYER_CARD_PATTERNS = Object.freeze([
+  /\bi\s+buy\b/i,
+  /\bi\s+will\s+buy\b/i,
+  /\bwe\s+buy\b/i,
+  /\burgent(?:ly)?\s+need\b/i,
+  /\bin\s+need\s+of\b/i,
+  /\banybody\s+with\b/i,
+  /\banyone\s+with\b/i,
+  /\bwho\s+has\b/i,
+  /\bwho\s+get\b/i,
+  /\bi\s+dey\s+find\b/i,
+  /\blooking\s+for\b/i,
+  /\bsearching\s+for\b/i,
+  /\bmy\s+client\s+needs?\b/i,
+  /\bsend\s+(?:me\s+)?what\s+you\s+have\b/i,
+]);
+
+/** 卡片正文是否像求购/采购需求（只做线索筛选，不替代正式术语判定）。 */
+export function looksLikeBuyerCard(text) {
+  const value = cleanText(text);
+  if (!value) return false;
+  return BUYER_CARD_PATTERNS.some((pattern) => pattern.test(value));
+}
+
 /** 日志/跳过项用的稳定短哈希，绝不输出姓名或主页 URL。 */
 export function refHash(value) {
   try {
@@ -791,9 +843,24 @@ export function normalizeParams(raw) {
   if (input.source !== undefined && input.source !== null) {
     source = String(input.source).trim().toLowerCase();
     if (!SOURCE_MODES.includes(source)) {
-      throw invalid('source must be following / friends / both / group / search / feed');
+      throw invalid('source must be following / friends / both / group / search / feed / reels');
     }
   }
+
+  // 多采集面：sources 可同时给出 1–6 个面，去重后 surfaces 决定实际执行哪几段。
+  // 不传（或空数组）时回退到旧的单面 source，保持向后兼容。
+  const sources = [];
+  for (const item of parseStringList(input.sources, 'sources', 6)) {
+    const surface = item.toLowerCase();
+    if (!SOURCE_MODES.includes(surface)) {
+      throw invalid('sources entries must be following / friends / both / group / search / feed / reels');
+    }
+    if (!sources.includes(surface)) sources.push(surface);
+  }
+  const surfaces = sources.length > 0 ? sources : [source];
+  const hasListSurface = surfaces.some((surface) => (
+    surface === 'following' || surface === 'friends' || surface === 'both'
+  ));
 
   let feedKind = 'home';
   if (input.feedKind !== undefined && input.feedKind !== null) {
@@ -831,8 +898,8 @@ export function normalizeParams(raw) {
   );
   const minComments = asBoundedInteger(
     input.minComments,
-    // 首页推荐流噪音大：feed 默认只展开评论数 >= 3 的在售帖。
-    source === 'feed' ? FEED_MIN_COMMENTS_DEFAULT : MIN_COMMENTS_DEFAULT,
+    // 首页推荐流噪音大：含 feed 面时默认只展开评论数 >= 3 的在售帖。
+    surfaces.includes('feed') ? FEED_MIN_COMMENTS_DEFAULT : MIN_COMMENTS_DEFAULT,
     MIN_COMMENTS_MIN,
     MIN_COMMENTS_MAX,
     'minComments',
@@ -868,6 +935,21 @@ export function normalizeParams(raw) {
     if (!profileUrls.includes(normalized)) profileUrls.push(normalized);
   }
 
+  // Reels：信息流入口默认 /reels/，也可直接给 0–50 条 reel 直链（优先于信息流）。
+  let reelsUrl = REELS_URL_DEFAULT;
+  if (input.reelsUrl !== undefined && input.reelsUrl !== null && input.reelsUrl !== '') {
+    const normalized = normalizeReelsUrl(String(input.reelsUrl));
+    if (!normalized) throw invalid('reelsUrl must be https://www.facebook.com/reels/ or a /reel/<id> URL');
+    reelsUrl = normalized;
+  }
+  const reelUrls = [];
+  for (const item of parseStringList(input.reelUrls, 'reelUrls', REEL_URLS_MAX)) {
+    const normalized = normalizeReelUrl(item);
+    if (!normalized) throw invalid('reelUrls must be https://www.facebook.com/reel/<id> URLs');
+    if (!reelUrls.includes(normalized)) reelUrls.push(normalized);
+  }
+  const maxReels = asBoundedInteger(input.maxReels, MAX_REELS_DEFAULT, MAX_REELS_MIN, MAX_REELS_MAX, 'maxReels');
+
   const exchangeRates = normalizeExchangeRates(input.exchangeRates);
 
   const timeoutMs = Math.min(
@@ -887,6 +969,9 @@ export function normalizeParams(raw) {
   return {
     accountRef,
     source,
+    // sources 为去重后的原始多面列表（可能为空）；surfaces 是真正执行的面。
+    sources,
+    surfaces,
     regions,
     countries,
     exporterCountries,
@@ -899,6 +984,10 @@ export function normalizeParams(raw) {
     // source=feed 专用：单次最多分析的推荐帖数与入口类型（home/related）。
     maxPosts,
     feedKind,
+    // Reels：信息流入口 / 直链 / 单次最多打开条数。
+    reelsUrl,
+    reelUrls,
+    maxReels,
     includeComments: asBoolean(input.includeComments, true, 'includeComments'),
     // 服务端配置了大模型时注入：评论不再用词典硬过滤，交给服务端 AI 读原帖+回复判定。
     aiClassify: asBoolean(input.aiClassify, false, 'aiClassify'),
@@ -906,10 +995,8 @@ export function normalizeParams(raw) {
     minComments,
     includeOwnPages: asBoolean(input.includeOwnPages, false, 'includeOwnPages'),
     // 只扫 groupUrls / pageUrls / profileUrls 时跳过关注/好友名单，避免新版 DOM
-    // 下空名单白等一整轮滚动。source=group/search/feed 天然只看入口信息流。
-    skipLists: source === 'group' || source === 'search' || source === 'feed'
-      ? true
-      : asBoolean(input.skipLists, false, 'skipLists'),
+    // 下空名单白等一整轮滚动。含 following/friends/both 面时才默认读名单。
+    skipLists: hasListSurface ? asBoolean(input.skipLists, false, 'skipLists') : true,
     pageUrls,
     groupUrls,
     blacklistUrls,
@@ -2249,7 +2336,7 @@ export function buildMarketReport({
 
   const report = {
     site: SITE,
-    sourceMode: SOURCE_MODES.includes(sourceMode) ? sourceMode : 'both',
+    sourceMode: REPORT_SOURCE_MODES.includes(sourceMode) ? sourceMode : 'both',
     xDays: Math.max(0, Math.round(Number(xDays) || X_DAYS_DEFAULT)),
     regions: [...new Set((Array.isArray(regions) ? regions : []).map(canonicalRegion).filter(Boolean))],
     countries: [...new Set((Array.isArray(countries) ? countries : [])

@@ -17,6 +17,10 @@ test('isReelUrl: accepts /reel/<id> and /reels/<id>, rejects /watch and profile 
   assert.equal(isReelUrl('https://www.facebook.com/watch/?v=1234567890'), false);
   assert.equal(isReelUrl('https://www.facebook.com/videos/1234567890'), false);
   assert.equal(isReelUrl('https://www.facebook.com/alice'), false);
+  // Reels 顶部导航也是 /reel/xxx，但不是单条 reel。
+  assert.equal(isReelUrl('https://www.facebook.com/reel/following/'), false);
+  assert.equal(isReelUrl('https://www.facebook.com/reel/profile/'), false);
+  assert.equal(normalizeReelUrl('https://www.facebook.com/reel/following/'), null);
   assert.equal(isReelUrl('http://www.facebook.com/reel/123'), false);
   assert.equal(isReelUrl('https://evil.example.com/reel/123'), false);
   assert.equal(isReelUrl(null), false);

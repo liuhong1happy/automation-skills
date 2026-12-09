@@ -334,6 +334,11 @@ test('profile/list helpers: canonical profile URLs and list fallbacks', () => {
     userId: '61555875674144',
   });
   assert.equal(parseProfileLink('/groups/837314968022775/user/not-a-number/'), null);
+  // Reels 作者链接带 sk=reels_tab：sk 只是标签页，不能因此丢掉作者。
+  assert.deepEqual(
+    parseProfileLink('/profile.php?id=100070843990037&sk=reels_tab&__cft__[0]=abc'),
+    { profileUrl: 'https://www.facebook.com/profile.php?id=100070843990037', userId: '100070843990037' },
+  );
   assert.equal(defaultListUrl('following'), 'https://www.facebook.com/me/following');
   assert.equal(defaultListUrl('friends'), 'https://www.facebook.com/me/friends');
   assert.equal(buildListUrl('https://www.facebook.com/profile.php?id=100012345', 'friends'),

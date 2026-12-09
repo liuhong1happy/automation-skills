@@ -453,7 +453,9 @@ export function parseProfileLink(rawHref, baseUrl = 'https://www.facebook.com/')
   if (segments.length === 0) return null;
 
   if (segments[0] === 'profile.php') {
-    if (url.searchParams.get('sk')) return null;
+    // 以前看到 sk 参数就拒绝，结果 Reels 作者链接
+    // /profile.php?id=N&sk=reels_tab 全部被当成非主页，整条 Reel 丢弃。
+    // sk 只是当前标签页（following/friends/reels_tab 等），归一成带 id 的主页即可。
     const id = url.searchParams.get('id');
     if (id && /^\d{3,}$/.test(id)) {
       return { profileUrl: `https://www.facebook.com/profile.php?id=${id}`, userId: id };

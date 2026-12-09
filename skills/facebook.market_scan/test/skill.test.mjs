@@ -153,7 +153,11 @@ function makeHarness(opts = {}) {
     page[method] = (...args) => writes.push({ method, args });
   }
   page.keyboard = {
-    press: (...args) => writes.push({ method: 'keyboard.press', args }),
+    // ArrowDown 只是 Reels 翻页，不是输入；其它按键仍按写操作记录。
+    press: (...args) => {
+      if (args[0] === 'ArrowDown') calls.push({ kind: 'key', key: 'ArrowDown' });
+      else writes.push({ method: 'keyboard.press', args });
+    },
     down: (...args) => writes.push({ method: 'keyboard.down', args }),
     up: (...args) => writes.push({ method: 'keyboard.up', args }),
   };
@@ -1011,13 +1015,15 @@ test('static: the only click in the skill is the read-only comment expander', as
     /\.dblclick\s*\(/,
     /\.fill\s*\(/,
     /\.type\s*\(/,
-    /\.press\s*\(/,
     /\.submit\s*\(/,
-    /keyboard\./,
     /page\.click\s*\(/,
   ]) {
     assert.equal(pattern.test(source), false, `skill.mjs contains a write-capable call: ${pattern}`);
   }
+  // 键盘只允许 Reels 的只读翻页 ArrowDown；不能输入文本、不能按回车提交。
+  const presses = source.match(/\.press\s*\(/g) ?? [];
+  assert.equal(presses.length, 1);
+  assert.match(source, /keyboard\.press\('ArrowDown'\)/);
   // 允许的点击只有只读展开：评论「查看更多评论」、正文「… 展开」与 Reels 评论弹窗。
   const clicks = source.match(/\.click\s*\(/g) ?? [];
   assert.equal(clicks.length, 3);

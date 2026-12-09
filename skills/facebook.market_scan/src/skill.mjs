@@ -2346,12 +2346,23 @@ async function scanReels(page, ctx, deadline, {
         idle = targets.length === before ? idle + 1 : 0;
         if (idle >= IDLE_ROUNDS) break;
         try {
-          await ctx.sdk.abortable(page.evaluate(() => window.scrollBy(0, 1200)), ctx.signal);
+          // Reels 是整屏 snap 的播放器：window.scrollBy / 滚轮都不换条，
+          // 实测 ArrowDown 会推进到下一条并更新地址栏（/reel/<id>）。
+          // 这是只读翻页，不输入任何内容。
+          if (page.keyboard?.press) {
+            await ctx.sdk.abortable(page.keyboard.press('ArrowDown'), ctx.signal);
+          }
+          await ctx.sdk.abortable(
+            page.evaluate(() => window.scrollBy(0, window.innerHeight)),
+            ctx.signal,
+          );
         } catch (error) {
           if (isAbort(error, ctx.sdk)) throw error;
           break;
         }
         await sleepAbortable(ctx, jitter(postPauseMs));
+        const nextReel = normalizeReelUrl(page.url());
+        if (nextReel && addTarget(nextReel)) idle = 0;
       }
     } catch (error) {
       if (isAbort(error, ctx.sdk)) throw error;

@@ -12,7 +12,8 @@ import { parseProfileLink } from './params.mjs';
 
 const BASE_URL = 'https://www.facebook.com/';
 const FACEBOOK_HOST = /^(?:[a-z0-9-]+\.)?facebook\.com$/i;
-const REEL_PATH = /^\/(?:reels?)\/([A-Za-z0-9._-]+)\/?$/i;
+// Reel id 是纯数字；/reel/following、/reel/profile 是导航链接，不能当单条 reel。
+const REEL_PATH = /^\/(?:reels?)\/(\d+)\/?$/i;
 
 /** 解析成 URL 并校验 facebook.com https；失败返回 null。 */
 function facebookUrl(value, baseUrl = BASE_URL) {

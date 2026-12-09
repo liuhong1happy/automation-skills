@@ -168,7 +168,7 @@ function normalizeCount(value) {
 /** Facebook 是 SPA，goto 期间经常再发一次重定向；这不算失败。 */
 function isNavigationRace(error) {
   const text = String(error?.message ?? error ?? '');
-  return /interrupted by another navigation|Execution context was destroyed|frame was detached|has been closed|Target closed/i.test(text);
+  return /interrupted by another navigation|Execution context was destroyed|frame was detached/i.test(text);
 }
 
 async function navigate(page, url, ctx, deadline, label = 'page') {

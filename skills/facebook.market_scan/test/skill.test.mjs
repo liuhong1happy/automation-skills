@@ -1055,7 +1055,15 @@ test('exporterAllowed honours includeExporters and exporterCountries', () => {
 });
 
 test('execute: search_posts finds buyer posts, card leads and dedupes postUrl across keywords', async () => {
-  const searchUrl = (keyword) => `https://www.facebook.com/search/posts/?q=${encodeURIComponent(keyword)}`;
+  const searchKeywordOf = (url) => {
+    try {
+      const parsed = new URL(url);
+      if (parsed.pathname !== '/search/posts/') return null;
+      return parsed.searchParams.get('q');
+    } catch {
+      return null;
+    }
+  };
   const buyerPostUrl = 'https://www.facebook.com/buyer1/posts/101';
   const noisePostUrl = 'https://www.facebook.com/noise/posts/103';
 
@@ -1087,10 +1095,11 @@ test('execute: search_posts finds buyer posts, card leads and dedupes postUrl ac
   const navCard = { text: null, hrefs: [] };
 
   const cardsByUrl = (url) => {
-    if (url === searchUrl('RAV4')) return [buyerPost, buyerCardNoPermalink, noiseCard, navCard];
-    if (url === searchUrl('Sienna')) return [buyerPost, buyerCardNoPermalink];
     if (url === buyerPostUrl) return [buyerPost];
     if (url === noisePostUrl) return [noiseCard];
+    const keyword = searchKeywordOf(url);
+    if (keyword === 'RAV4') return [buyerPost, buyerCardNoPermalink, noiseCard, navCard];
+    if (keyword === 'Sienna') return [buyerPost, buyerCardNoPermalink];
     return [];
   };
   const harness = makeHarness({ listCandidates: () => [], feedPostsFor: cardsByUrl });
@@ -1134,6 +1143,17 @@ test('execute: search_posts finds buyer posts, card leads and dedupes postUrl ac
     call.kind === 'goto' && /\/(?:me\/)?(?:following|friends)(?:[?#/]|$)/.test(call.url)
   )), false);
   assert.deepEqual(harness.writes, []);
+
+  // 每个关键词都带时间过滤器（默认跟随 xDays=30），避免搜索结果返回旧帖。
+  const searchGotos = harness.calls.filter((call) => (
+    call.kind === 'goto' && call.url.startsWith('https://www.facebook.com/search/posts/')
+  ));
+  assert.equal(searchGotos.length, 2);
+  for (const call of searchGotos) {
+    const url = new URL(call.url);
+    assert.equal(url.searchParams.get('epa'), 'FILTERS');
+    assert.ok(url.searchParams.get('filters'));
+  }
 });
 
 

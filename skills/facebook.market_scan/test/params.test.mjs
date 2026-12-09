@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   InputError,
   MAX_REPORT_BYTES,
+  buildPostSearchFilters,
   buildPostSearchUrl,
   canonicalRegion,
   computeDeadline,
@@ -570,6 +571,46 @@ test('normalizeParams: search_posts surface requires and validates keywords', ()
   for (const maxPostsPerKeyword of [0, 31, -1, 1.5]) {
     expectInputError(() => normalizeParams({ maxPostsPerKeyword }));
   }
+
+  // postSearchSinceDays 默认跟随 xDays，边界 1–90。
+  const defaults = normalizeParams({ sources: ['search_posts'], postSearchKeywords: ['a'] });
+  assert.equal(defaults.postSearchSinceDays, defaults.xDays);
+  assert.equal(defaults.postSearchSinceDays, 30);
+  assert.equal(normalizeParams({ xDays: 14, sources: ['search_posts'], postSearchKeywords: ['a'] })
+    .postSearchSinceDays, 14);
+  assert.equal(normalizeParams({ sources: ['search_posts'], postSearchKeywords: ['a'], postSearchSinceDays: 7 })
+    .postSearchSinceDays, 7);
+  assert.equal(normalizeParams({ sources: ['search_posts'], postSearchKeywords: ['a'], postSearchSinceDays: 1 })
+    .postSearchSinceDays, 1);
+  assert.equal(normalizeParams({ sources: ['search_posts'], postSearchKeywords: ['a'], postSearchSinceDays: 90 })
+    .postSearchSinceDays, 90);
+  for (const postSearchSinceDays of [0, 91, -1, 1.5, 'week']) {
+    expectInputError(() => normalizeParams({ postSearchSinceDays }));
+  }
+});
+
+test('buildPostSearchFilters: encodes last N days as rp_creation_time Base64', () => {
+  const now = new Date('2026-12-10T12:00:00Z');
+  const filters = buildPostSearchFilters({ sinceDays: 7, now });
+  assert.equal(typeof filters, 'string');
+  assert.ok(filters.length > 0);
+  assert.doesNotMatch(filters, /=/);
+
+  const outer = JSON.parse(Buffer.from(filters, 'base64').toString('utf8'));
+  const envelope = JSON.parse(outer.rp_creation_time);
+  assert.equal(envelope.name, 'creation_time');
+  const args = JSON.parse(envelope.args);
+  assert.equal(args.end_day, '2026-12-10');
+  assert.equal(args.start_day, '2026-12-03');
+  assert.equal(args.start_year, '2026');
+  assert.equal(args.end_year, '2026');
+  assert.equal(args.start_month, '2026-12');
+  assert.equal(args.end_month, '2026-12');
+
+  // sinceDays 缺失/非法时不生成过滤器。
+  for (const sinceDays of [undefined, null, 0, -1, 1.5, 'week']) {
+    assert.equal(buildPostSearchFilters({ sinceDays, now }), null);
+  }
 });
 
 test('buildPostSearchUrl: encodes spaces, Chinese and Arabic keywords', () => {
@@ -594,4 +635,22 @@ test('buildPostSearchUrl: encodes spaces, Chinese and Arabic keywords', () => {
   for (const value of ['', '   ', null, undefined, 42, {}, []]) {
     assert.equal(buildPostSearchUrl(value), null);
   }
+});
+
+test('buildPostSearchUrl: sinceDays adds epa=FILTERS and filters, omitted keeps old URL', () => {
+  const now = new Date('2026-12-10T12:00:00Z');
+
+  // 不传 sinceDays：保持旧行为，不带 filters。
+  assert.equal(
+    buildPostSearchUrl('I need Toyota'),
+    'https://www.facebook.com/search/posts/?q=I%20need%20Toyota',
+  );
+
+  // 传 sinceDays：追加 epa=FILTERS 与 filters，关键词仍正确编码。
+  const url = buildPostSearchUrl('I need Toyota', { sinceDays: 7, now });
+  assert.ok(url.startsWith('https://www.facebook.com/search/posts/?q=I%20need%20Toyota&'));
+  assert.match(url, /[?&]epa=FILTERS(?:&|$)/);
+  assert.match(url, /[?&]filters=[A-Za-z0-9+/]+/);
+  const filters = new URL(url).searchParams.get('filters');
+  assert.equal(filters, buildPostSearchFilters({ sinceDays: 7, now }));
 });

@@ -135,6 +135,10 @@ export const POST_SEARCH_KEYWORD_MAX_LENGTH = 80;
 export const MAX_POSTS_PER_KEYWORD_DEFAULT = 10;
 export const MAX_POSTS_PER_KEYWORD_MIN = 1;
 export const MAX_POSTS_PER_KEYWORD_MAX = 30;
+// search_posts 的时间过滤器：只看最近 N 天，默认跟随 xDays；Facebook 搜索默认
+// 按相关性返回旧帖，实测 23 条候选里 14 条超过 30 天。
+export const POST_SEARCH_SINCE_DAYS_MIN = 1;
+export const POST_SEARCH_SINCE_DAYS_MAX = 90;
 
 /**
  * 内置近似汇率：rates[X] = 1 USD 折合多少 X（与 vehicle.normalize 的 exchangeRates 同语义）。
@@ -680,16 +684,65 @@ export function buildListUrl(profileUrl, kind) {
 
 const POST_SEARCH_URL_BASE = 'https://www.facebook.com/search/posts/';
 
+function pad2(value) {
+  return String(value).padStart(2, '0');
+}
+
+function localDayStamp(date) {
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+}
+
+function localMonthStamp(date) {
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}`;
+}
+
+/**
+ * Facebook 搜索结果的时间过滤器（URL 里的 filters=Base64(JSON)）。
+ * Facebook 帖子搜索默认按「最相关」返回旧帖，加上 rp_creation_time 后只返回
+ * [now - sinceDays, now] 区间内的帖子。日期按本地时区补零写成 `YYYY-MM-DD` / `YYYY-MM`
+ * （例如 2026-12-03 / 2026-12）。
+ * sinceDays 缺失/非正整数或 now 非法时返回 null（不生成过滤器）。
+ */
+export function buildPostSearchFilters({ sinceDays, now = new Date() } = {}) {
+  const days = Number(sinceDays);
+  if (!Number.isFinite(days) || !Number.isInteger(days) || days <= 0) return null;
+  const end = now instanceof Date ? now : new Date(now);
+  if (Number.isNaN(end.getTime())) return null;
+  const start = new Date(end.getTime() - days * DAY_MS);
+
+  const args = {
+    start_day: localDayStamp(start),
+    end_day: localDayStamp(end),
+    start_year: String(start.getFullYear()),
+    start_month: localMonthStamp(start),
+    end_year: String(end.getFullYear()),
+    end_month: localMonthStamp(end),
+  };
+  const payload = {
+    rp_creation_time: JSON.stringify({
+      name: 'creation_time',
+      args: JSON.stringify(args),
+    }),
+  };
+  // 末尾的 `=` 填充可以去掉，URL 里看起来更短。
+  return Buffer.from(JSON.stringify(payload), 'utf8').toString('base64').replace(/=+$/, '');
+}
+
 /**
  * 由关键词构造 Facebook 帖子搜索结果页地址：
  *   https://www.facebook.com/search/posts/?q=<encodeURIComponent(keyword)>
+ * 传 sinceDays 时追加 epa=FILTERS&filters=<Base64>，把结果限制在最近 N 天；
+ * 不传时保持旧 URL（不带 filters），向后兼容。
  * 空字符串、纯空白或非字符串返回 null。
  */
-export function buildPostSearchUrl(keyword) {
+export function buildPostSearchUrl(keyword, options = {}) {
   if (typeof keyword !== 'string') return null;
   const text = keyword.trim();
   if (!text) return null;
-  return `${POST_SEARCH_URL_BASE}?q=${encodeURIComponent(text)}`;
+  const base = `${POST_SEARCH_URL_BASE}?q=${encodeURIComponent(text)}`;
+  const filters = buildPostSearchFilters(options);
+  if (!filters) return base;
+  return `${base}&epa=FILTERS&filters=${encodeURIComponent(filters)}`;
 }
 
 const PROFILE_UI_LABELS = /^(?:follow|following|unfollow|add friend|friends|message|more|see all|see more|like|comment|share|reply|关注|已关注|加好友|发消息|更多|全部|点赞|评论|分享|回复)$/i;
@@ -1013,6 +1066,14 @@ export function normalizeParams(raw) {
     MAX_POSTS_PER_KEYWORD_MAX,
     'maxPostsPerKeyword',
   );
+  // 搜索结果只看最近 N 天；默认跟随 xDays，仅在 search_posts 面生效（其它面忽略）。
+  const postSearchSinceDays = asBoundedInteger(
+    input.postSearchSinceDays,
+    xDays,
+    POST_SEARCH_SINCE_DAYS_MIN,
+    POST_SEARCH_SINCE_DAYS_MAX,
+    'postSearchSinceDays',
+  );
 
   const exchangeRates = normalizeExchangeRates(input.exchangeRates);
 
@@ -1052,9 +1113,10 @@ export function normalizeParams(raw) {
     reelsUrl,
     reelUrls,
     maxReels,
-    // 帖子搜索：关键词列表 / 每个关键词最多分析的结果卡片数。
+    // 帖子搜索：关键词列表 / 每个关键词最多分析的结果卡片数 / 时间过滤器天数。
     postSearchKeywords,
     maxPostsPerKeyword,
+    postSearchSinceDays,
     includeComments: asBoolean(input.includeComments, true, 'includeComments'),
     // 服务端配置了大模型时注入：评论不再用词典硬过滤，交给服务端 AI 读原帖+回复判定。
     aiClassify: asBoolean(input.aiClassify, false, 'aiClassify'),

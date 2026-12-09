@@ -56,7 +56,7 @@ import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs
 import { normalizeReelUrl, pickReelAuthorHref } from './reels.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.2.4';
+export const version = '0.2.5';
 
 /** 未指定群组地址时，source=group 遍历账号自己的群组信息流。 */
 const GROUP_FEED_URL = 'https://www.facebook.com/groups/feed/';
@@ -3779,7 +3779,7 @@ export async function execute({ params, ctx }) {
           skipped.push({ stage: 'search_posts', target: hashRef(keyword), reason: 'deadline_reached' });
           break;
         }
-        const searchUrl = buildPostSearchUrl(keyword);
+        const searchUrl = buildPostSearchUrl(keyword, { sinceDays: options.postSearchSinceDays });
         if (!searchUrl) {
           skipped.push({ stage: 'search_posts', target: hashRef(keyword), reason: 'invalid_keyword' });
           continue;

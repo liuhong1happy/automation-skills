@@ -540,7 +540,10 @@ export function classifyPostText(rawText, terms) {
   // “need money”；否则 "Distresse GL450 5.5m Owner need money" 会被当成求购。
   const sellerDistress = !questionLike
     && ((numericPrice
-      && /\b(?:owner|distress|distressed|tokunbo|duty paid|cleared|direct toks?|urv|accidented)\b/i.test(text))
+      && (/\b(?:owner|distress|distressed|tokunbo|duty paid|cleared|direct toks?|urv|accidented)\b/i.test(text)
+        // “Money is needed … 8m”: 买家不会报卖价再喊缺钱，这是卖家急售。
+        || /\b(?:money|funds?|cash)\s+(?:is\s+|are\s+)?(?:needed|required)\b/i.test(text)
+        || /\bneed(?:s|ed)?\s+(?:money|funds?|cash)\b/i.test(text)))
       // “buy and travel/drive from owner, all car documents” 是卖家的成交话术。
       || (/\bowner\b/i.test(text) && /\bbuy and (?:travel|drive)\b/i.test(text)));
   const sellerContext = explicitSaleHits.length > 0

@@ -6,7 +6,7 @@
   "summary": "在页面上按 selector 填充文本、下拉与复选框，只填不提交；submit=true 直接拒绝，提交交给站点专属 publish skill。",
   "description": "只读式的表单预填 skill：打开 url，按 fields[] 的 selector / value / type 依次填写文本（page.fill）、下拉（selectOption）与复选框（check/uncheck），返回成功数量 filled 与未找到/未填成功的 selector 列表 missing；单个字段失败只记 missing，不中断其余字段。硬约束：本 skill 永不提交——不按 Enter、不点按钮、不调用 form.submit()；submit=true 在参数校验阶段直接抛 invalid_params（浏览器不会启动），提交属于各站点自己的 publish skill。sideEffects 固定为 false。fields 最多 100 个；type 默认 text；checkbox 的 value 接受 boolean 或 true/1/yes/on/checked 字符串。accountRef 可选：提供时复用该持久 profile，否则用匿名 web-form-fill profile。URL 先做协议/凭据校验，再经 ctx.sdk.assertPublicHttpUrl 做公网与 SSRF 校验。注意：站点自身的 change/blur 脚本仍可能触发跳转，本 skill 无法也不应该阻止。错误码：invalid_params（参数校验失败、submit=true、字段结构非法）、url_not_allowed（非 http/https、带凭据或非公网地址）、page_load_timeout（页面打不开）、browser_launch_failed（Chrome 启动失败）。",
   "icon": "icon.svg",
-  "category": "automation",
+  "category": "diagnostics",
   "tags": [
     "表单",
     "填充",

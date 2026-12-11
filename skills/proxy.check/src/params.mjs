@@ -2,7 +2,7 @@
 // 不 import 浏览器 / sidecar 内部模块，`node --test` 可直接跑。
 
 export const SKILL_ID = 'proxy.check';
-export const DEFAULT_PROBE_URL = 'https://ipapi.co/json/';
+export const DEFAULT_PROBE_URL = 'https://ifconfig.co/json/';
 
 export const TIMEOUT_DEFAULT_MS = 20000;
 export const TIMEOUT_MIN_MS = 5000;
@@ -62,7 +62,7 @@ function asOptionalAbsoluteDir(value, name) {
 /**
  * 参数归一：
  *   expectedCountry  可选 ISO-2，大小写不敏感，统一转大写
- *   probeUrl         默认 https://ipapi.co/json/
+ *   probeUrl         默认 https://ifconfig.co/json/
  *   timeoutMs        默认 20000，5000..60000
  */
 export function normalizeParams(raw) {
@@ -125,7 +125,7 @@ export function parseProbeBody(body) {
   }
 
   const ip = stringOrNull(data.ip ?? data.query);
-  let country = stringOrNull(data.country ?? data.country_code ?? data.countryCode);
+  let country = stringOrNull(data.country ?? data.country_code ?? data.countryCode ?? data.country_iso);
   if (country !== null && !/^[A-Za-z]{2}$/.test(country)) {
     country = null;
   }

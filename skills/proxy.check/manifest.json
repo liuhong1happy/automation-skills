@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
   "id": "proxy.check",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "name": "代理出口检查",
   "summary": "在浏览器上下文里请求 IP 探针页，报告出口 IP 与国家，并可按 expectedCountry 判断是否匹配；只读。",
-  "description": "诊断用只读 skill：用无头 Chrome 打开 probeUrl（默认 https://ipapi.co/json/），在浏览器上下文里读取响应，解析 ip 与 country；给了 expectedCountry（ISO-2）时返回 matches 布尔值，没给时 matches=null（只报告不判定）。IP 是探测目的本身，会原样返回；不记录到日志，也不读取任何账号凭据。主路径读取页面正文，正文不是 JSON 时回退到同一浏览器上下文的 request.get 再取一次；空正文或解析不出 ip/country 抛 probe_parse_failed，不静默返回空结果。探针地址先做协议/凭据校验，再经 ctx.sdk.assertPublicHttpUrl 做公网与 SSRF 校验（拒绝 localhost、内网、.local 等）。错误码：invalid_params（参数校验失败）、url_not_allowed（非 http/https、带凭据或非公网地址）、probe_parse_failed（探针响应不是可解析的 JSON 或缺少 ip/country）、page_load_timeout（探针页打不开）、browser_launch_failed（Chrome 启动失败）。",
+  "description": "诊断用只读 skill：用无头 Chrome 打开 probeUrl（默认 https://ifconfig.co/json/），在浏览器上下文里读取响应，解析 ip 与 country；给了 expectedCountry（ISO-2）时返回 matches 布尔值，没给时 matches=null（只报告不判定）。IP 是探测目的本身，会原样返回；不记录到日志，也不读取任何账号凭据。主路径读取页面正文，正文不是 JSON 时回退到同一浏览器上下文的 request.get 再取一次；空正文或解析不出 ip/country 抛 probe_parse_failed，不静默返回空结果。探针地址先做协议/凭据校验，再经 ctx.sdk.assertPublicHttpUrl 做公网与 SSRF 校验（拒绝 localhost、内网、.local 等）。错误码：invalid_params（参数校验失败）、url_not_allowed（非 http/https、带凭据或非公网地址）、probe_parse_failed（探针响应不是可解析的 JSON 或缺少 ip/country）、page_load_timeout（探针页打不开）、browser_launch_failed（Chrome 启动失败）。",
   "icon": "icon.svg",
   "category": "diagnostics",
   "tags": [
@@ -44,8 +44,8 @@
       "name": "probeUrl",
       "type": "string(uri)",
       "required": false,
-      "default": "https://ipapi.co/json/",
-      "description": "返回 JSON 的 IP 探针地址；默认 https://ipapi.co/json/"
+      "default": "https://ifconfig.co/json/",
+      "description": "返回 JSON 的 IP 探针地址；默认 https://ifconfig.co/json/"
     },
     {
       "name": "timeoutMs",

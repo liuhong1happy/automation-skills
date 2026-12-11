@@ -1,7 +1,7 @@
 // skill: proxy.check@0.1.0
 //
 // 在浏览器上下文里请求 IP 探针页，报告出口 IP 与国家，用于确认代理/出口地区。
-//   - 探针地址默认 https://ipinfo.io/json，可换；
+//   - 探针地址默认 https://ipapi.co/json/，可换；
 //   - 先过 parseHttpUrl + ctx.sdk.assertPublicHttpUrl（防 SSRF）；
 //   - 只读：不登录、不点击、不提交。
 //
@@ -16,7 +16,7 @@ import {
 } from './params.mjs';
 
 export const id = 'proxy.check';
-export const version = '0.1.0';
+export const version = '0.1.1';
 
 const NAV_TIMEOUT_CAP_MS = 20000;
 const SETTLE_MS = 600;

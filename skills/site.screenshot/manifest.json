@@ -1,0 +1,113 @@
+{
+  "schemaVersion": 1,
+  "id": "site.screenshot",
+  "version": "0.1.0",
+  "name": "站点截图",
+  "summary": "用真实 Chrome 打开页面并截图到本次任务产物目录；可整页或视口，可选复用账号 profile，不点击、不提交。",
+  "description": "诊断用截图 skill：无头打开 url，按 waitMs 等待后截 PNG 到 runner 注入的 artifactDir/screenshot.png，只回路径、像素宽高与标题，不内联图片。fullPage 默认 true（按整页高度），false 时按 1440×900 视口。accountRef 可选：提供时复用该持久 profile（可截登录后页面），不提供时使用匿名 web-guest profile；本 skill 不登录、不输入、不点击、不提交，只读页面。URL 先做协议/凭据校验，再经 ctx.sdk.assertPublicHttpUrl 做公网与 SSRF 校验（拒绝 localhost、内网、.local 等）。错误码：invalid_params（参数校验失败）、url_not_allowed（非 http/https、带凭据或非公网地址）、page_load_timeout（导航失败）、browser_launch_failed（Chrome 启动失败）、artifact_write_failed（产物目录或 PNG 写入失败）。",
+  "icon": "icon.svg",
+  "category": "diagnostics",
+  "tags": [
+    "截图",
+    "网页",
+    "只读",
+    "诊断"
+  ],
+  "author": "ops-platform",
+  "homepage": null,
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": false,
+  "accountRef": "",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 60000,
+    "maxMs": 120000
+  },
+  "params": [
+    {
+      "name": "url",
+      "type": "string(uri)",
+      "required": true,
+      "description": "要截图的公网 http/https 页面地址"
+    },
+    {
+      "name": "accountRef",
+      "type": "string",
+      "required": false,
+      "description": "可选；复用该持久 profile（A-Za-z0-9_-），用于截登录后页面"
+    },
+    {
+      "name": "fullPage",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "是否截整页，默认 true；false 时只截 1440×900 视口"
+    },
+    {
+      "name": "waitMs",
+      "type": "integer",
+      "required": false,
+      "default": 1500,
+      "description": "导航后等待时间，默认 1500，范围 0–15000"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 60000,
+      "description": "执行预算，默认 60000，范围 5000–120000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "path",
+      "type": "string",
+      "description": "PNG 的绝对路径（artifactDir/screenshot.png）"
+    },
+    {
+      "name": "width",
+      "type": "integer",
+      "description": "截图像素宽度"
+    },
+    {
+      "name": "height",
+      "type": "integer",
+      "description": "截图像素高度；整页截图时是页面总高度"
+    },
+    {
+      "name": "title",
+      "type": "string",
+      "description": "页面标题"
+    }
+  ],
+  "permissions": [
+    "network:public",
+    "disk:artifact",
+    "account:*"
+  ],
+  "sites": [
+    "*"
+  ],
+  "install": {
+    "source": "market",
+    "verified": true,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  },
+  "files": [
+    "icon.svg",
+    "src/params.mjs",
+    "src/skill.mjs"
+  ]
+}

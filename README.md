@@ -59,6 +59,9 @@ skills/<skill-id>/
 | `facebook.group_collect` | collect | 否 | Facebook 群组帖子采集（含可选评论） |
 | `facebook.group_post` | publish | **是** | Facebook 群组发帖（默认只预览） |
 | `facebook.lead_monitor` | collect | 否 | 关注用户的汽车销售帖与回复线索采集（含购买意向识别） |
+| `instagram.collect` | collect | 否 | Instagram 个人主页/话题页帖子与评论采集（只读，输出 people 证据） |
+| `tiktok.collect` | collect | 否 | TikTok 个人主页/单条视频与评论采集（只读，输出 people 证据） |
+| `youtube.collect` | collect | 否 | YouTube 频道视频或单条视频评论采集（只读，输出 people 证据） |
 | `jiji.listing_collect` | collect | 否 | Jiji 车源/询价线索采集 |
 | `jiji.listing_publish` | publish | **是** | Jiji 车源发布（默认只预览） |
 | `nairaland.thread_collect` | collect | 否 | Nairaland 单帖正文与回复采集 |

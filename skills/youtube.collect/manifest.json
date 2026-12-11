@@ -1,0 +1,175 @@
+{
+  "schemaVersion": 1,
+  "id": "youtube.collect",
+  "version": "0.1.0",
+  "name": "YouTube 视频采集",
+  "summary": "只读采集 YouTube 频道或单条视频：频道视频 URL、标题、发布时间；视频 target 可选读取前 N 条评论；输出视频与频道/评论者 people 证据，最多 50 条。",
+  "description": "用持久 Chrome profile 打开 YouTube：频道目标先归一为 /@handle（或 /channel/<id>、/c/<name>、/user/<name>）并打开 /videos 页，在有界轮次内滚动收集视频 URL、标题与相对发布时间；单条视频目标打开 watch 页读取标题、发布时间、频道，includeComments=true 时滚动评论区读取前 maxComments 条评论。只读：不点赞、不评论、不订阅、不登录。\n\nchannel 目标不支持 includeComments：不会为每条频道视频额外打开 watch 页，返回时在 skipped 记 comments_require_video_target；需要评论请把 target 换成具体 watch URL。\n\nxDays 只过滤发布时间可解析的视频；时间缺失的视频保留并计入 stats.timeUnknown。按视频 URL 去重，超过 limit 的条目记 limit_reached；0 条视频是有效结果（count=0），页面完全找不到视频容器才是 selector_timeout。\n\npeople[] 按频道作者/评论者的频道 URL（退回 uid/name）合并，evidence[] 固定为 {type,text,url}，type 取 post / comment / profile，最多 5 条、每条文本截断 500 字符，可直接交给线索入库流程。\n\n同意页（Before you continue to YouTube）、年龄门、\"Sign in to confirm you're not a bot\" 一律抛 need_human，不自动登录、不绕过验证。\n\n错误码：url_not_allowed（非 https / 非 YouTube 主机 / 非频道或视频页）、invalid_params（参数校验失败）、page_load_timeout（导航超时或页面读取失败）、selector_timeout（页面可访问但找不到视频容器）、browser_launch_failed（Chrome 启动失败）、need_human（同意页/年龄门/机器人验证）。",
+  "icon": "icon.svg",
+  "category": "collect",
+  "tags": [
+    "youtube",
+    "频道",
+    "视频",
+    "评论",
+    "采集",
+    "只读",
+    "people",
+    "线索"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://www.youtube.com/",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": false,
+  "accountRef": "youtube-main",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 900000,
+    "maxMs": 1800000
+  },
+  "params": [
+    {
+      "name": "target",
+      "type": "string(uri)",
+      "required": true,
+      "description": "频道 https://www.youtube.com/@<handle>（也接受 /channel/<id>、/c/<name>、/user/<name>，可带 /videos）或视频 https://www.youtube.com/watch?v=<id> / youtu.be/<id> / /shorts/<id>"
+    },
+    {
+      "name": "accountRef",
+      "type": "string",
+      "required": false,
+      "default": "youtube-main",
+      "description": "持久 Chrome profile 名称，默认 youtube-main；公开内容不需要登录，同意页/年龄门仍由人工处理"
+    },
+    {
+      "name": "limit",
+      "type": "integer",
+      "required": false,
+      "default": 20,
+      "description": "最多保留视频数，默认 20，范围 1–50"
+    },
+    {
+      "name": "xDays",
+      "type": "integer",
+      "required": false,
+      "default": 30,
+      "description": "只保留最近多少天内可解析发布时间的视频，默认 30，范围 1–365；时间缺失的视频保留并计入 stats.timeUnknown"
+    },
+    {
+      "name": "includeComments",
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "是否读取视频前 maxComments 条评论，默认 false；仅 target=video 生效，频道目标会记 comments_require_video_target"
+    },
+    {
+      "name": "maxComments",
+      "type": "integer",
+      "required": false,
+      "default": 10,
+      "description": "每条视频最多读取的评论数，默认 10，范围 1–30；仅 includeComments=true 且 target=video 时生效"
+    },
+    {
+      "name": "headless",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "默认 true；遇到同意页/年龄门需要人工处理时可改为 false 复用同一 profile"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 900000,
+      "description": "执行预算，默认 900000，范围 60000–1800000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "site",
+      "type": "string",
+      "description": "固定 youtube.com"
+    },
+    {
+      "name": "accountRef",
+      "type": "string",
+      "description": "本次使用的持久 profile 名称"
+    },
+    {
+      "name": "target",
+      "type": "object<{kind,url,handle}>",
+      "description": "归一后的采集目标；kind=channel|video，channel 的 handle 为 @handle（不含 @）/频道 ID / 自定义名，video 的 handle 为视频 ID"
+    },
+    {
+      "name": "profile",
+      "type": "object<{name,bio,profileUrl}>",
+      "description": "频道元信息（视频 target 时为该视频所属频道）；抽不到为 null"
+    },
+    {
+      "name": "posts",
+      "type": "array<{url,text,postedAt,authorUid,authorName,authorProfileUrl,comments?}>",
+      "description": "视频列表，最多 limit 条；text 为视频标题，comments 仅在 target=video 且 includeComments=true 时出现，每条为 {authorUid,authorName,authorProfileUrl,text,postedAt,url}"
+    },
+    {
+      "name": "people",
+      "type": "array<{uid,profileUrl,name,evidence}>",
+      "description": "频道作者与评论者聚合；evidence[] 为 {type,text,url}，type=post|comment|profile，最多 5 条"
+    },
+    {
+      "name": "count",
+      "type": "integer",
+      "description": "实际保留的视频数；0 表示没有窗口内视频，不是失败"
+    },
+    {
+      "name": "peopleCount",
+      "type": "integer",
+      "description": "people 条数"
+    },
+    {
+      "name": "skipped",
+      "type": "array<{stage,target,reason}>",
+      "description": "跳过项：outside_window / duplicate / limit_reached / video_unavailable / channel_unavailable / empty_video / comments_disabled / comments_require_video_target，去重后最多 200 条"
+    },
+    {
+      "name": "stats",
+      "type": "object<{postsSeen,duplicates,outsideWindow,timeUnknown,commentsRead,limitReached}>",
+      "description": "采集统计；timeUnknown 为发布时间无法解析的保留视频数"
+    },
+    {
+      "name": "tookMs",
+      "type": "integer",
+      "description": "总耗时（毫秒）"
+    }
+  ],
+  "permissions": [
+    "network:youtube.com",
+    "network:youtu.be",
+    "account:youtube-main"
+  ],
+  "sites": [
+    "youtube.com",
+    "youtu.be"
+  ],
+  "install": {
+    "source": "market",
+    "verified": false,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  },
+  "files": [
+    "icon.svg",
+    "src/params.mjs",
+    "src/skill.mjs"
+  ]
+}

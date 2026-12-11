@@ -1,0 +1,109 @@
+{
+  "schemaVersion": 1,
+  "id": "account.check",
+  "version": "0.1.0",
+  "name": "账号登录态检查",
+  "summary": "用账号的持久 Chrome profile 打开站点，只读判断是否已登录并读取页头显示的账号名；不输入凭据，登录墙直接返回 loggedIn=false。",
+  "description": "轻量诊断 skill：用 accountRef 对应的持久 profile 无头打开 siteUrl（默认与 sidecar account.probe 一致的 Nairaland 首页），等待 DOM 就绪后只读判断登录态。判定顺序：验证挑战 / 登录墙 / 登录表单 → loggedIn=false；页头有退出链接 → true（signal=logout_link）；页头有账号/个人主页链接 → true（signal=account_link）；仅存在 cookie 且页面有页头 → true（signal=cookie_only，弱信号）；否则 false（signal=anonymous）。只读且不落盘：不输入、不读取、不回传用户名、密码、cookie 名或 cookie 值，不点击、不滚动、不提交。登录墙与验证挑战是正常结果（loggedIn=false），不是 need_human；不会尝试自动登录或绕过验证。输出固定为 accountRef/siteUrl/loggedIn/accountLabel/checkedAt/signal，保持很小。错误码：invalid_params（参数校验失败）、url_not_allowed（非 http/https、带凭据或非公网地址）、page_load_timeout（导航或读页失败）、browser_launch_failed（Chrome 启动失败）。",
+  "icon": "icon.svg",
+  "category": "account",
+  "tags": [
+    "账号",
+    "登录态",
+    "只读",
+    "诊断"
+  ],
+  "author": "ops-platform",
+  "homepage": null,
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": false,
+  "accountRef": "",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 30000,
+    "maxMs": 60000
+  },
+  "params": [
+    {
+      "name": "accountRef",
+      "type": "string",
+      "required": true,
+      "description": "持久 profile 名称，仅允许 A-Za-z0-9_-（最长 128），例如 facebook-main"
+    },
+    {
+      "name": "siteUrl",
+      "type": "string(uri)",
+      "required": false,
+      "default": "https://www.nairaland.com/",
+      "description": "要检查的站点地址；默认 Nairaland 首页（与 sidecar account.probe 一致）"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 30000,
+      "description": "执行预算，默认 30000，范围 5000–60000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "accountRef",
+      "type": "string",
+      "description": "本次检查使用的 profile 名称"
+    },
+    {
+      "name": "siteUrl",
+      "type": "string(uri)",
+      "description": "实际打开的页面地址"
+    },
+    {
+      "name": "loggedIn",
+      "type": "boolean",
+      "description": "是否已登录；登录墙/验证挑战时为 false"
+    },
+    {
+      "name": "accountLabel",
+      "type": "string",
+      "description": "页头显示的账号名；读不到为 null"
+    },
+    {
+      "name": "checkedAt",
+      "type": "string(datetime)",
+      "description": "检查时间（ISO 8601）"
+    },
+    {
+      "name": "signal",
+      "type": "enum(logout_link,account_link,cookie_only,login_wall,challenge,anonymous)",
+      "description": "判定依据；cookie_only 是弱信号，建议结合 loggedIn 使用"
+    }
+  ],
+  "permissions": [
+    "network:public",
+    "account:*"
+  ],
+  "sites": [
+    "*"
+  ],
+  "install": {
+    "source": "market",
+    "verified": true,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  },
+  "files": [
+    "icon.svg",
+    "src/params.mjs",
+    "src/skill.mjs"
+  ]
+}

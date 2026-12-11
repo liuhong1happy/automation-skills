@@ -1,0 +1,172 @@
+{
+  "schemaVersion": 1,
+  "id": "instagram.collect",
+  "version": "0.1.0",
+  "name": "Instagram 帖子采集",
+  "summary": "只读采集 Instagram 个人主页或话题页的近期帖子：帖子 URL、正文、发布时间，可选读取每条帖子前 N 条一级评论；输出帖子与作者/评论者 people 证据，最多 50 条。",
+  "description": "用持久 Chrome profile 打开 Instagram 个人主页（https://www.instagram.com/<username>/）或话题页（https://www.instagram.com/explore/tags/<tag>/），先在有界轮次内滚动收集 /p/<code> 与 /reel/<code> 链接，再逐条打开帖子页读取正文、发布时间、作者，includeComments=true 时读取帖子页已渲染的前 maxComments 条一级评论。只读：不点赞、不评论、不关注、不发消息、不登录。\n\nxDays 只过滤发布时间可解析的帖子；时间缺失的帖子保留并计入 stats.timeUnknown，避免页面时间文案改版时误丢全部结果。按帖子 URL 去重，超过 limit 的条目记 limit_reached；0 条帖子是有效结果（count=0），页面完全找不到帖子容器才是 selector_timeout。\n\npeople[] 按作者/评论者的 profileUrl（退回 uid/name）合并，evidence[] 固定为 {type,text,url}，type 取 post / comment / profile，最多 5 条、每条文本截断 500 字符，可直接交给线索入库流程。\n\n登录墙、检查点、验证码、限流/活动限制提示一律抛 need_human，不自动登录、不绕过验证。\n\n错误码：url_not_allowed（非 https / 非 Instagram 主机 / 非主页或话题页）、invalid_params（参数校验失败）、page_load_timeout（导航超时或页面读取失败）、selector_timeout（页面可访问但找不到帖子容器）、browser_launch_failed（Chrome 启动失败）、need_human（登录墙/检查点/风控）。",
+  "icon": "icon.svg",
+  "category": "collect",
+  "tags": [
+    "instagram",
+    "帖子",
+    "评论",
+    "采集",
+    "只读",
+    "people",
+    "线索"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://www.instagram.com/",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": false,
+  "accountRef": "instagram-main",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 900000,
+    "maxMs": 1800000
+  },
+  "params": [
+    {
+      "name": "target",
+      "type": "string(uri)",
+      "required": true,
+      "description": "个人主页 https://www.instagram.com/<username>/ 或话题页 https://www.instagram.com/explore/tags/<tag>/；只允许 https 与 instagram.com / www.instagram.com / m.instagram.com"
+    },
+    {
+      "name": "accountRef",
+      "type": "string",
+      "required": false,
+      "default": "instagram-main",
+      "description": "持久 Chrome profile 名称，默认 instagram-main；登录态由 profile 提供，skill 不登录"
+    },
+    {
+      "name": "limit",
+      "type": "integer",
+      "required": false,
+      "default": 20,
+      "description": "最多保留帖子数，默认 20，范围 1–50"
+    },
+    {
+      "name": "xDays",
+      "type": "integer",
+      "required": false,
+      "default": 30,
+      "description": "只保留最近多少天内可解析发布时间的帖子，默认 30，范围 1–365；时间缺失的帖子保留并计入 stats.timeUnknown"
+    },
+    {
+      "name": "includeComments",
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "是否打开每条帖子读取前 maxComments 条已渲染的一级评论，默认 false"
+    },
+    {
+      "name": "maxComments",
+      "type": "integer",
+      "required": false,
+      "default": 10,
+      "description": "每条帖子最多读取的评论数，默认 10，范围 1–30；仅 includeComments=true 时生效"
+    },
+    {
+      "name": "headless",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "默认 true；遇到登录墙需要人工处理时可改为 false 复用同一 profile"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 900000,
+      "description": "执行预算，默认 900000，范围 60000–1800000；逐条打开帖子时请留足预算"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "site",
+      "type": "string",
+      "description": "固定 instagram.com"
+    },
+    {
+      "name": "accountRef",
+      "type": "string",
+      "description": "本次使用的持久 profile 名称"
+    },
+    {
+      "name": "target",
+      "type": "object<{kind,url,handle}>",
+      "description": "归一后的采集目标；kind=profile|hashtag，handle 为用户名或话题标签"
+    },
+    {
+      "name": "profile",
+      "type": "object<{name,bio,profileUrl}>",
+      "description": "target=profile 时的主页元信息；话题页为 null，抽不到为 null"
+    },
+    {
+      "name": "posts",
+      "type": "array<{url,text,postedAt,authorUid,authorName,authorProfileUrl,comments?}>",
+      "description": "帖子列表，最多 limit 条；comments 仅在 includeComments=true 时出现，每条为 {authorUid,authorName,authorProfileUrl,text,postedAt,url}"
+    },
+    {
+      "name": "people",
+      "type": "array<{uid,profileUrl,name,evidence}>",
+      "description": "帖子作者与评论者聚合；evidence[] 为 {type,text,url}，type=post|comment|profile，最多 5 条"
+    },
+    {
+      "name": "count",
+      "type": "integer",
+      "description": "实际保留的帖子数；0 表示没有窗口内帖子，不是失败"
+    },
+    {
+      "name": "peopleCount",
+      "type": "integer",
+      "description": "people 条数"
+    },
+    {
+      "name": "skipped",
+      "type": "array<{stage,target,reason}>",
+      "description": "跳过项：outside_window / duplicate / limit_reached / post_unavailable / empty_post，去重后最多 200 条"
+    },
+    {
+      "name": "stats",
+      "type": "object<{postsSeen,duplicates,outsideWindow,timeUnknown,commentsRead,limitReached}>",
+      "description": "采集统计；timeUnknown 为发布时间无法解析的保留帖子数"
+    },
+    {
+      "name": "tookMs",
+      "type": "integer",
+      "description": "总耗时（毫秒）"
+    }
+  ],
+  "permissions": [
+    "network:instagram.com",
+    "account:instagram-main"
+  ],
+  "sites": [
+    "instagram.com"
+  ],
+  "install": {
+    "source": "market",
+    "verified": false,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  },
+  "files": [
+    "icon.svg",
+    "src/params.mjs",
+    "src/skill.mjs"
+  ]
+}

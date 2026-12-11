@@ -1,0 +1,106 @@
+{
+  "schemaVersion": 1,
+  "id": "web.form_fill",
+  "version": "0.1.0",
+  "name": "表单字段填充",
+  "summary": "在页面上按 selector 填充文本、下拉与复选框，只填不提交；submit=true 直接拒绝，提交交给站点专属 publish skill。",
+  "description": "只读式的表单预填 skill：打开 url，按 fields[] 的 selector / value / type 依次填写文本（page.fill）、下拉（selectOption）与复选框（check/uncheck），返回成功数量 filled 与未找到/未填成功的 selector 列表 missing；单个字段失败只记 missing，不中断其余字段。硬约束：本 skill 永不提交——不按 Enter、不点按钮、不调用 form.submit()；submit=true 在参数校验阶段直接抛 invalid_params（浏览器不会启动），提交属于各站点自己的 publish skill。sideEffects 固定为 false。fields 最多 100 个；type 默认 text；checkbox 的 value 接受 boolean 或 true/1/yes/on/checked 字符串。accountRef 可选：提供时复用该持久 profile，否则用匿名 web-form-fill profile。URL 先做协议/凭据校验，再经 ctx.sdk.assertPublicHttpUrl 做公网与 SSRF 校验。注意：站点自身的 change/blur 脚本仍可能触发跳转，本 skill 无法也不应该阻止。错误码：invalid_params（参数校验失败、submit=true、字段结构非法）、url_not_allowed（非 http/https、带凭据或非公网地址）、page_load_timeout（页面打不开）、browser_launch_failed（Chrome 启动失败）。",
+  "icon": "icon.svg",
+  "category": "automation",
+  "tags": [
+    "表单",
+    "填充",
+    "不提交",
+    "自动化"
+  ],
+  "author": "ops-platform",
+  "homepage": null,
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": false,
+  "accountRef": "",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 60000,
+    "maxMs": 120000
+  },
+  "params": [
+    {
+      "name": "url",
+      "type": "string(uri)",
+      "required": true,
+      "description": "包含目标表单的公网 http/https 页面地址"
+    },
+    {
+      "name": "fields",
+      "type": "array<{selector,value,type?}>",
+      "required": true,
+      "description": "要填的字段，1–100 个；type 为 text/select/checkbox，默认 text"
+    },
+    {
+      "name": "accountRef",
+      "type": "string",
+      "required": false,
+      "description": "可选；复用该持久 profile（A-Za-z0-9_-），用于需要登录的表单"
+    },
+    {
+      "name": "submit",
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "只接受缺省或 false；true 会被 invalid_params 硬拒绝"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 60000,
+      "description": "执行预算，默认 60000，范围 5000–120000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "url",
+      "type": "string(uri)",
+      "description": "填写所在的页面地址"
+    },
+    {
+      "name": "filled",
+      "type": "integer",
+      "description": "成功填写的字段数"
+    },
+    {
+      "name": "missing",
+      "type": "array<string>",
+      "description": "未找到或未能填写的 selector 列表；按输入顺序"
+    }
+  ],
+  "permissions": [
+    "network:public",
+    "account:*"
+  ],
+  "sites": [
+    "*"
+  ],
+  "install": {
+    "source": "market",
+    "verified": true,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  },
+  "files": [
+    "icon.svg",
+    "src/params.mjs",
+    "src/skill.mjs"
+  ]
+}

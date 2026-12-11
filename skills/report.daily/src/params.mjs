@@ -69,7 +69,15 @@ function metricNumber(metrics, key) {
 }
 
 export function normalizeMetrics(raw) {
-  if (raw === undefined || raw === null) return null;
+  if (raw === undefined || raw === null || raw === '') return null;
+  // Task params travel as strings; accept a JSON object string too.
+  if (typeof raw === 'string') {
+    try {
+      raw = JSON.parse(raw);
+    } catch {
+      throw new ParamError('invalid_params', 'metrics 必须是 JSON 对象');
+    }
+  }
   if (typeof raw !== 'object' || Array.isArray(raw)) {
     throw new ParamError('invalid_params', 'metrics 必须是对象');
   }

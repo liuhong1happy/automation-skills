@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "report.daily",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "name": "运营日报",
   "summary": "把调度/agent 传入的运营指标渲染成一份中文日报文本，可直接交给消息通知推送；缺指标时明确返回 missing_metrics。",
   "description": "纯计算 skill：不开浏览器、不访问网络、不读取远端数据。参数 date（默认 Asia/Shanghai 当天）、metrics（任务跑量/成功/失败/待复核/新增线索/线索批次/求购者/登录态异常/备注）和 format（text/json）。只渲染实际传入的字段，不补零、不编造；metrics 缺失时 text 明确说明缺少指标并标记 missingMetrics=true。",

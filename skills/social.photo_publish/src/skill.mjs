@@ -1,4 +1,4 @@
-// skill: social.photo_publish@0.1.0
+// skill: social.photo_publish@0.1.5
 //
 // 用 runner 注入的持久 Chrome profile，把 1–10 张本地图片作为一条图文帖
 // （Instagram 信息流，不是 Reel）发布出去。
@@ -35,7 +35,7 @@ import {
 } from './params.mjs';
 
 export const id = 'social.photo_publish';
-export const version = '0.1.3';
+export const version = '0.1.5';
 
 const HOME_URL = 'https://www.instagram.com/';
 const NAV_TIMEOUT_MAX = 45000;
@@ -50,11 +50,31 @@ const SELECTORS = {
     'a[aria-label="New post"]',
     'div[role="button"]:has-text("创建")',
     'div[role="button"]:has-text("Create")',
+    'a[href*="/create/select"]',
+  ],
+  // 桌面版点「创建」先弹菜单（帖子 / Reel / Live），要再点一次「帖子」才进选图弹窗。
+  postMenuItem: [
+    '[role="menuitem"]:has-text("帖子")',
+    '[role="menuitem"]:has-text("Post")',
+    'div[role="button"]:has-text("帖子")',
+    'div[role="button"]:has-text("Post")',
+    'div[role="dialog"] div[role="button"]:has-text("帖子")',
+    'div[role="dialog"] div[role="button"]:has-text("Post")',
+  ],
+  // 部分版本先给出「从计算机选择」按钮，点击后才创建隐藏的 file input。
+  selectFromComputer: [
+    'div[role="dialog"] div[role="button"]:has-text("从计算机选择")',
+    'div[role="dialog"] button:has-text("从计算机选择")',
+    'div[role="dialog"] div[role="button"]:has-text("Select from computer")',
+    'div[role="dialog"] button:has-text("Select from computer")',
   ],
   fileInput: [
     'div[role="dialog"] input[type="file"][accept*="image"]',
     'div[role="dialog"] input[type="file"]',
     'input[type="file"][accept*="image"]',
+    'input[type="file"][accept*="video"]',
+    // 兜底：部分版本 input 不带 accept。
+    'input[type="file"]',
   ],
   next: [
     // 2026-11 的 Instagram 向导用「继续」：裁剪 → 编辑 → 配文 → 分享。
@@ -154,6 +174,18 @@ async function firstAttached(page, selectors) {
     } catch {
       // 继续下一个。
     }
+  }
+  return null;
+}
+
+/** 选图弹窗是异步挂载的：file input 可能比对话框晚 1–10 秒出现。 */
+async function waitForAttached(page, selectors, timeoutMs, ctx) {
+  const end = Date.now() + timeoutMs;
+  while (Date.now() < end) {
+    if (ctx.signal?.aborted) throw new ctx.sdk.AbortError();
+    const locator = await firstAttached(page, selectors);
+    if (locator) return locator;
+    await sleepAbortable(ctx, 500);
   }
   return null;
 }
@@ -340,11 +372,63 @@ async function openCreateDialog(page, ctx) {
   }
   await sleepAbortable(ctx, 2500);
   await dismissModals(page, ctx);
+
+  // 桌面版「创建」先展开 帖子/Reel/Live 菜单；菜单没关就说明选图弹窗还没打开，
+  // 需要再点一次「帖子」。移动端宽度的直接进 /create/select/，没有这个菜单。
+  const dialog = await firstVisible(page, ['div[role="dialog"]'], 1500, ctx);
+  const hasInput = await firstAttached(page, SELECTORS.fileInput);
+  if (!dialog && !hasInput) {
+    const postItem = await firstVisible(page, SELECTORS.postMenuItem, 3000, ctx);
+    if (postItem) {
+      await ctx.sdk.abortable(postItem.click({ timeout: 8000 }), ctx.signal).catch((error) => {
+        if (isAbort(error, ctx.sdk)) throw error;
+        log(ctx, 'warn', `post menu item click failed: ${error?.message ?? error}`);
+      });
+      log(ctx, 'info', 'clicked "Post" in the Instagram create menu');
+      await sleepAbortable(ctx, 2500);
+      await dismissModals(page, ctx);
+    }
+  }
 }
 
-async function attachImages(page, images, ctx, deadline) {
-  const input = await firstAttached(page, SELECTORS.fileInput);
-  if (!input) throw new ctx.sdk.SkillError('post_failed', 'Instagram image file input not found');
+async function attachImages(page, images, ctx, deadline, artifactDir) {
+  // 弹窗和 file input 都是异步的，给 15 秒；旧版只在点击
+  // 「从计算机选择」后才创建 input，所以找不到时再走文件选择器兜底。
+  let input = await waitForAttached(page, SELECTORS.fileInput, 15000, ctx);
+  if (!input) {
+    const selectButton = await firstVisible(page, SELECTORS.selectFromComputer, 2000, ctx);
+    if (selectButton) {
+      try {
+        const [chooser] = await Promise.all([
+          page.waitForEvent('filechooser', { timeout: 10000 }),
+          selectButton.click({ timeout: 8000 }),
+        ]);
+        await ctx.sdk.abortable(
+          chooser.setFiles(images),
+          ctx.signal,
+        );
+        log(ctx, 'info', `${images.length} image(s) attached via file chooser`);
+        await sleepAbortable(ctx, 5000);
+        return;
+      } catch (error) {
+        if (isAbort(error, ctx.sdk)) throw error;
+        log(ctx, 'warn', `file chooser fallback failed: ${error?.message ?? error}`);
+      }
+      input = await waitForAttached(page, SELECTORS.fileInput, 3000, ctx);
+    }
+  }
+  if (!input) {
+    // 留一张现场截图，下一次失败时可以直接确认 IG 当时停在哪一步。
+    if (artifactDir) {
+      try {
+        fs.mkdirSync(artifactDir, { recursive: true });
+        await page.screenshot({ path: path.join(artifactDir, 'instagram-composer-missing.png') });
+      } catch {
+        // 截图失败不影响错误上报。
+      }
+    }
+    throw new ctx.sdk.SkillError('post_failed', 'Instagram image file input not found');
+  }
   try {
     await ctx.sdk.abortable(input.setInputFiles(images, { timeout: timeoutFor(deadline, 60000) }), ctx.signal);
   } catch (error) {
@@ -667,7 +751,7 @@ export async function execute({ params, ctx }) {
 
     progress(ctx, 35, 'selecting photos');
     await openCreateDialog(page, ctx);
-    await attachImages(page, imagePaths, ctx, deadline);
+    await attachImages(page, imagePaths, ctx, deadline, options.artifactDir);
     await dismissModals(page, ctx);
     await assertLoggedIn(page, accountRef, ctx);
 

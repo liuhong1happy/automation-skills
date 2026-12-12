@@ -1,4 +1,4 @@
-// skill: social.photo_publish@0.1.5
+// skill: social.photo_publish@0.1.6
 //
 // 用 runner 注入的持久 Chrome profile，把 1–10 张本地图片作为一条图文帖
 // （Instagram 信息流，不是 Reel）发布出去。
@@ -35,7 +35,7 @@ import {
 } from './params.mjs';
 
 export const id = 'social.photo_publish';
-export const version = '0.1.5';
+export const version = '0.1.6';
 
 const HOME_URL = 'https://www.instagram.com/';
 const NAV_TIMEOUT_MAX = 45000;
@@ -51,15 +51,6 @@ const SELECTORS = {
     'div[role="button"]:has-text("创建")',
     'div[role="button"]:has-text("Create")',
     'a[href*="/create/select"]',
-  ],
-  // 桌面版点「创建」先弹菜单（帖子 / Reel / Live），要再点一次「帖子」才进选图弹窗。
-  postMenuItem: [
-    '[role="menuitem"]:has-text("帖子")',
-    '[role="menuitem"]:has-text("Post")',
-    'div[role="button"]:has-text("帖子")',
-    'div[role="button"]:has-text("Post")',
-    'div[role="dialog"] div[role="button"]:has-text("帖子")',
-    'div[role="dialog"] div[role="button"]:has-text("Post")',
   ],
   // 部分版本先给出「从计算机选择」按钮，点击后才创建隐藏的 file input。
   selectFromComputer: [
@@ -361,6 +352,32 @@ async function waitForInstagramHome(page, ctx) {
   return null;
 }
 
+/** 点创建菜单里的「帖子」。菜单是异步挂载的，最多等 6 秒。 */
+async function clickPostMenuItem(page, ctx) {
+  const end = Date.now() + 6000;
+  while (Date.now() < end) {
+    if (ctx.signal?.aborted) throw new ctx.sdk.AbortError();
+    for (const scope of [page.locator('div[role="dialog"]'), page]) {
+      for (const label of ['帖子', 'Post']) {
+        const candidates = scope.getByText(label, { exact: true });
+        const count = await candidates.count().catch(() => 0);
+        for (let i = 0; i < count; i += 1) {
+          const candidate = candidates.nth(i);
+          if (!(await candidate.isVisible().catch(() => false))) continue;
+          try {
+            await ctx.sdk.abortable(candidate.click({ timeout: 5000 }), ctx.signal);
+            return true;
+          } catch (error) {
+            if (isAbort(error, ctx.sdk)) throw error;
+          }
+        }
+      }
+    }
+    await sleepAbortable(ctx, 500);
+  }
+  return false;
+}
+
 async function openCreateDialog(page, ctx) {
   const entry = await waitForInstagramHome(page, ctx);
   if (!entry) throw new ctx.sdk.SkillError('post_failed', 'Instagram create entry not found');
@@ -370,31 +387,24 @@ async function openCreateDialog(page, ctx) {
     if (isAbort(error, ctx.sdk)) throw error;
     throw new ctx.sdk.SkillError('post_failed', `cannot open Instagram composer: ${error?.message ?? error}`);
   }
-  await sleepAbortable(ctx, 2500);
+  await sleepAbortable(ctx, 1500);
   await dismissModals(page, ctx);
 
-  // 桌面版「创建」先展开 帖子/Reel/Live 菜单；菜单没关就说明选图弹窗还没打开，
-  // 需要再点一次「帖子」。移动端宽度的直接进 /create/select/，没有这个菜单。
-  const dialog = await firstVisible(page, ['div[role="dialog"]'], 1500, ctx);
-  const hasInput = await firstAttached(page, SELECTORS.fileInput);
-  if (!dialog && !hasInput) {
-    const postItem = await firstVisible(page, SELECTORS.postMenuItem, 3000, ctx);
-    if (postItem) {
-      await ctx.sdk.abortable(postItem.click({ timeout: 8000 }), ctx.signal).catch((error) => {
-        if (isAbort(error, ctx.sdk)) throw error;
-        log(ctx, 'warn', `post menu item click failed: ${error?.message ?? error}`);
-      });
-      log(ctx, 'info', 'clicked "Post" in the Instagram create menu');
-      await sleepAbortable(ctx, 2500);
-      await dismissModals(page, ctx);
-    }
+  // 桌面版「创建」展开的菜单本身也是 role=dialog，不能拿「有没有 dialog」
+  // 判断选图面板是否已打开；必须点菜单里的「帖子」。移动端直接进 composer，
+  // 没有这个菜单，点不到就继续。
+  const clicked = await clickPostMenuItem(page, ctx);
+  if (clicked) {
+    log(ctx, 'info', 'clicked "Post" in the Instagram create menu');
+  } else {
+    log(ctx, 'info', 'Instagram create menu not shown; assuming composer opened directly');
   }
 }
 
 async function attachImages(page, images, ctx, deadline, artifactDir) {
-  // 弹窗和 file input 都是异步的，给 15 秒；旧版只在点击
-  // 「从计算机选择」后才创建 input，所以找不到时再走文件选择器兜底。
-  let input = await waitForAttached(page, SELECTORS.fileInput, 15000, ctx);
+  // 选图面板要等 5–10 秒才挂载出 file input（2026-12 实测 7.5 秒），
+  // 旧版只在点完「创建」后立刻找，必然 post_failed。
+  let input = await waitForAttached(page, SELECTORS.fileInput, 25000, ctx);
   if (!input) {
     const selectButton = await firstVisible(page, SELECTORS.selectFromComputer, 2000, ctx);
     if (selectButton) {

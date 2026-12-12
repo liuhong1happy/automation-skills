@@ -56,7 +56,7 @@ import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs
 import { normalizeReelUrl, pickReelAuthorHref } from './reels.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.2.7';
+export const version = '0.2.8';
 
 /** 未指定群组地址时，source=group 遍历账号自己的群组信息流。 */
 const GROUP_FEED_URL = 'https://www.facebook.com/groups/feed/';
@@ -3081,9 +3081,10 @@ export async function execute({ params, ctx }) {
     const wantFeed = surfaces.includes('feed');
     const wantReels = surfaces.includes('reels');
     const wantPostSearch = surfaces.includes('search_posts');
+    const wantPosts = surfaces.includes('post') || (Array.isArray(options.postUrls) && options.postUrls.length > 0);
     // 只跑 feed/reels/search_posts 时不叠加显式 pageUrls/groupUrls/profileUrls（沿用旧行为）。
     const onlyPassiveSurfaces = surfaces.every((surface) => (
-      surface === 'feed' || surface === 'reels' || surface === 'search_posts'
+      surface === 'feed' || surface === 'reels' || surface === 'search_posts' || surface === 'post'
     ));
     const sourceMode = surfaces.length === 1 ? surfaces[0] : 'mixed';
 
@@ -3994,6 +3995,14 @@ export async function execute({ params, ctx }) {
       }
     }
 
+    if (wantPosts && Date.now() < deadline) {
+      progress(ctx, 96, 'reading direct posts');
+      const direct = await scanDirectPosts(page, ctx, deadline, options, { terms, filters, now });
+      customers.push(...direct.customers);
+      skipped.push(...direct.skipped);
+      scanned += direct.scanned;
+    }
+
     /* -------------------- 4) 报告 -------------------- */
 
     if (scanned === 0 && customers.length === 0 && feedCardsSeen === 0
@@ -4059,4 +4068,159 @@ export async function execute({ params, ctx }) {
 }
 
 // 端到端校验脚本用：复用与 skill 完全相同的页面抽取函数。
+
+/**
+ * 直接扫描指定帖子链接（postUrls）：不依赖名单/信息流，按帖子永久链接逐条
+ * 打开，判定作者身份并可选读评论区询价。用于运营拿到的单条求购帖/经销商帖。
+ */
+async function scanDirectPosts(page, ctx, deadline, options, { terms, filters, now }) {
+  const out = { customers: [], skipped: [], scanned: 0 };
+  const postUrls = Array.isArray(options.postUrls) ? options.postUrls : [];
+  for (const postUrl of postUrls) {
+    if (Date.now() >= deadline) {
+      out.skipped.push({ stage: 'post', target: postUrl, reason: 'deadline_reached' });
+      break;
+    }
+    try {
+      await navigate(page, postUrl, ctx, deadline, 'direct post');
+      if (!postPermalinkMatches(page.url(), postUrl)) {
+        out.skipped.push({ stage: 'post', target: postUrl, reason: 'post_redirected' });
+        continue;
+      }
+      await assertSession(page, ctx, options.accountRef, options.headless, 'direct post');
+      await ctx.sdk.abortable(page.evaluate(expandSeeMore), ctx.signal).catch(() => {});
+      await sleepAbortable(ctx, 700);
+      const targetPostId = String(postUrl).match(/\/(?:posts|permalink)\/([^/?#]+)/)?.[1]
+        ?? new URL(postUrl).searchParams.get('story_fbid');
+      const info = (await ctx.sdk.abortable(
+        page.evaluate(extractPostPage, { targetId: targetPostId }),
+        ctx.signal,
+      )) ?? null;
+      if (!info) {
+        out.skipped.push({ stage: 'post', target: postUrl, reason: 'post_target_not_found' });
+        continue;
+      }
+      const date = parseFacebookTime(info.postedAt, now);
+      if (!date || !isWithinWindow(date, options.xDays, now)) {
+        out.skipped.push({ stage: 'post', target: postUrl, reason: 'outside_window' });
+        continue;
+      }
+      const text = cleanInline(info.text);
+      if (!text) {
+        out.skipped.push({ stage: 'post', target: postUrl, reason: 'no_text' });
+        continue;
+      }
+      const parsed = vehiclesFromPost(
+        { text, url: postUrl, postedAt: date.toISOString() },
+        terms,
+        options.exchangeRates,
+      );
+      if (parsed.kind === 'ignore') {
+        out.skipped.push({ stage: 'post', target: postUrl, reason: 'irrelevant' });
+        continue;
+      }
+      const authorProfile = info.authorHref ? parseProfileLink(info.authorHref) : null;
+      if (!authorProfile) {
+        out.skipped.push({ stage: 'post', target: postUrl, reason: 'author_unavailable' });
+        continue;
+      }
+      const isGroupPost = /\/groups\//.test(postUrl);
+      const country = inferCountry({
+        profileUrl: authorProfile.profileUrl,
+        nameText: cleanInline(info.authorName) || '',
+        bioText: '',
+        postsText: [text],
+        groupText: isGroupPost ? postUrl : '',
+      });
+      let classified = classifyCustomerByTerms({ headline: '', texts: [text], vehicles: parsed.vehicles, terms });
+      if (!classified.customerType) {
+        if (parsed.kind === 'sell') classified = { customerType: 'dealer', confidence: 0.7, segment: 'b2b', language: null };
+        else if (parsed.kind === 'buy_intent') classified = { customerType: 'buyer', confidence: 0.72, segment: 'b2c', language: null };
+        else if (parsed.kind === 'procure_intent') classified = { customerType: 'procurement', confidence: 0.7, segment: 'b2b', language: null };
+      }
+      if (!classified.customerType) {
+        out.skipped.push({ stage: 'post', target: postUrl, reason: 'irrelevant' });
+        continue;
+      }
+      if (parsed.kind === 'sell' && isChinaImportingBuyer({ text, countryCode: country.countryCode })) {
+        classified = { customerType: 'importer', confidence: 0.78, segment: 'b2b', language: classified.language ?? null };
+      }
+      if (classified.customerType === 'dealer' && String(country.countryCode || '').toUpperCase() === 'CN') {
+        classified = { customerType: 'exporter', confidence: classified.confidence, segment: 'b2b', language: classified.language ?? null };
+      }
+      if (classified.customerType === 'exporter' && !exporterAllowed(options, country)) {
+        out.skipped.push({ stage: 'post', target: postUrl, reason: 'exporter_filtered' });
+        continue;
+      }
+      const buyerSeeking = parsed.kind === 'procure_intent' || parsed.kind === 'buy_intent'
+        || classified.customerType === 'procurement' || classified.customerType === 'buyer';
+      const authorMatches = classified.customerType === 'exporter'
+        || matchesCountryFilters(country, filters)
+        || (buyerSeeking && !country.countryCode);
+      if (!authorMatches) {
+        out.skipped.push({ stage: 'post', target: postUrl, reason: 'country_unmatched' });
+        continue;
+      }
+      const scored = scoreCustomer({
+        customerType: classified.customerType,
+        vehicles: parsed.vehicles,
+        recentPosts: 1,
+      });
+      const uid = authorProfile.userId || authorProfile.profileUrl;
+      out.customers.push({
+        uid,
+        name: cleanInline(info.authorName) || null,
+        profileUrl: authorProfile.profileUrl,
+        pageUrl: null,
+        postUrl: sanitizeFacebookUrl(postUrl),
+        customerType: classified.customerType,
+        segment: classified.segment,
+        countryCode: country.countryCode,
+        countryName: country.countryName,
+        region: country.region,
+        city: country.city,
+        countrySource: country.countrySource,
+        countryConfidence: country.countryConfidence,
+        language: classified.language,
+        confidence: classified.confidence,
+        score: scored.score,
+        grade: scored.grade,
+        source: 'post',
+        isNew: false,
+        notes: '',
+        tags: [],
+        contact: { email: null, phone: null, whatsapp: null },
+        socialAccounts: [{ platform: 'facebook', uid, url: authorProfile.profileUrl, role: 'profile', isPrimary: true, source: 'auto' }],
+        evidence: [{ type: 'post', text: text.slice(0, 2000), url: sanitizeFacebookUrl(postUrl) }],
+        vehicles: parsed.vehicles,
+        postCount: 1,
+        recentPosts: 1,
+        lastPostAt: date.toISOString(),
+        judgmentMethod: 'rule',
+      });
+      out.scanned += 1;
+      if (options.includeComments) {
+        const comments = await collectCommenters(page, ctx, deadline, {
+          postUrl,
+          postText: text,
+          postVehicles: parsed.vehicles,
+          terms,
+          maxCommentsPerPost: options.maxCommentsPerPost,
+          commentPauseMs: options.commentPauseMs,
+          ownerProfileUrls: [authorProfile.profileUrl],
+          aiClassify: options.aiClassify,
+        });
+        out.customers.push(...comments.customers);
+        out.skipped.push(...comments.skipped);
+      }
+    } catch (error) {
+      if (isAbort(error, ctx.sdk)) throw error;
+      if (error instanceof ctx.sdk.SkillError && error.code === 'need_human') throw error;
+      out.skipped.push({ stage: 'post', target: postUrl, reason: 'post_error' });
+    }
+  }
+  return out;
+}
+
+
 export { extractFeedPosts, extractGroupInfo, extractPostPage };

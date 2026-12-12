@@ -222,13 +222,13 @@ export const COMMENT_TEXT_MAX = 1000;
 // reels = Reels 信息流 / 直链，按正文判在售与求购。
 // search_posts = Facebook 帖子搜索（关键词），直接找求购帖，不读名单。
 export const SOURCE_MODES = Object.freeze([
-  'following', 'friends', 'both', 'group', 'search', 'feed', 'reels', 'search_posts',
+  'following', 'friends', 'both', 'group', 'search', 'feed', 'reels', 'search_posts', 'post',
 ]);
 // dealer = 车商/经销商；exporter = 中国二手车出口商（供货方，单独筛选）。
 export const CUSTOMER_TYPES = Object.freeze(['dealer', 'exporter', 'importer', 'procurement', 'buyer']);
 export const RELATION_TYPES = Object.freeze(['sell', 'buy_intent', 'procure_intent']);
 export const CUSTOMER_SOURCES = Object.freeze([
-  'following', 'friends', 'group', 'search', 'comment', 'feed', 'reels', 'search_posts',
+  'following', 'friends', 'group', 'search', 'comment', 'feed', 'reels', 'search_posts', 'post',
 ]);
 // 报告顶层 sourceMode：单面用该面，多面用 mixed。
 export const REPORT_SOURCE_MODES = Object.freeze([...SOURCE_MODES, 'mixed']);
@@ -938,7 +938,7 @@ export function normalizeParams(raw) {
   if (input.source !== undefined && input.source !== null) {
     source = String(input.source).trim().toLowerCase();
     if (!SOURCE_MODES.includes(source)) {
-      throw invalid('source must be following / friends / both / group / search / feed / reels / search_posts');
+      throw invalid('source must be following / friends / both / group / search / feed / reels / search_posts / post');
     }
   }
 
@@ -948,7 +948,7 @@ export function normalizeParams(raw) {
   for (const item of parseStringList(input.sources, 'sources', 6)) {
     const surface = item.toLowerCase();
     if (!SOURCE_MODES.includes(surface)) {
-      throw invalid('sources entries must be following / friends / both / group / search / feed / reels / search_posts');
+      throw invalid('sources entries must be following / friends / both / group / search / feed / reels / search_posts / post');
     }
     if (!sources.includes(surface)) sources.push(surface);
   }
@@ -1021,6 +1021,18 @@ export function normalizeParams(raw) {
   }
   // source=group 不带 groupUrls 时，由 skill 遍历账号自己的群组信息流
   // （https://www.facebook.com/groups/feed/），不再要求运营粘贴地址。
+  // 直接扫描指定帖子（求购帖/经销商帖子）：只接受 facebook 帖子永久链接。
+  const postUrls = [];
+  for (const item of parseStringList(input.postUrls, 'postUrls', 50)) {
+    const normalized = sanitizeFacebookUrl(item);
+    if (!normalized || !(normalized.includes('/posts/') || normalized.includes('/permalink') || normalized.includes('story_fbid='))) {
+      throw invalid('postUrls must be https facebook.com post/permalink URLs');
+    }
+    if (!postUrls.includes(normalized)) postUrls.push(normalized);
+  }
+  if (surfaces.includes('post') && postUrls.length === 0) {
+    throw invalid('sources 包含 post 时必须提供 postUrls');
+  }
 
   // 直接扫描的主页/个人主页：与 following/friends 合并去重，数量计入 maxPeople。
   const profileUrls = [];
@@ -1128,6 +1140,7 @@ export function normalizeParams(raw) {
     skipLists: hasListSurface ? asBoolean(input.skipLists, false, 'skipLists') : true,
     pageUrls,
     groupUrls,
+    postUrls,
     blacklistUrls,
     profileUrls,
     exchangeRates,

@@ -1,4 +1,4 @@
-// skill: social.photo_publish@0.1.6
+// skill: social.photo_publish@0.1.7
 //
 // 用 runner 注入的持久 Chrome profile，把 1–10 张本地图片作为一条图文帖
 // （Instagram 信息流，不是 Reel）发布出去。
@@ -35,7 +35,7 @@ import {
 } from './params.mjs';
 
 export const id = 'social.photo_publish';
-export const version = '0.1.6';
+export const version = '0.1.7';
 
 const HOME_URL = 'https://www.instagram.com/';
 const NAV_TIMEOUT_MAX = 45000;
@@ -541,7 +541,10 @@ async function collectHrefs(page, ctx) {
   }
 }
 
-/** 发布后到主页取最新一条帖子的链接（只读，不改任何账号设置）。 */
+/**
+ * 发布成功后的帖子链接。优先取成功弹窗里的「查看帖子」；拿不到就打开本人主页，
+ * 取第一条**非置顶**的帖子 —— 置顶帖会排在网格最前面，直接用第一条会返回旧帖。
+ */
 async function resolveProfilePostUrl(page, ctx) {
   try {
     const username = await page.evaluate(async () => {
@@ -553,19 +556,56 @@ async function resolveProfilePostUrl(page, ctx) {
       return payload?.form_data?.username ?? null;
     }).catch(() => null);
     if (!username) return null;
+
     await page.goto(`https://www.instagram.com/${username}/`, {
       waitUntil: 'domcontentloaded',
       timeout: 45000,
     }).catch(() => {});
     await sleepAbortable(ctx, 6000);
     const href = await page.evaluate(() => {
-      const anchor = document.querySelector('a[href*="/p/"], a[href*="/reel/"]');
-      return anchor ? new URL(anchor.getAttribute('href'), location.origin).href : null;
+      for (const anchor of document.querySelectorAll('a[href*="/p/"], a[href*="/reel/"]')) {
+        let pinned = false;
+        let node = anchor;
+        for (let depth = 0; depth < 4 && node; depth += 1, node = node.parentElement) {
+          if (node.querySelector
+            && node.querySelector(
+              'svg[aria-label*="置顶"], svg[aria-label*="Pinned"], '
+              + '[aria-label*="置顶"], [aria-label*="Pinned"]',
+            )) {
+            pinned = true;
+            break;
+          }
+        }
+        if (pinned) continue;
+        return new URL(anchor.getAttribute('href'), location.origin).href;
+      }
+      return null;
     }).catch(() => null);
     return isPostUrl(href) ? cleanPostUrl(href) : null;
-  } catch {
+  } catch (error) {
+    if (isAbort(error, ctx.sdk)) throw error;
     return null;
   }
+}
+
+/** 先看成功弹窗里的「查看帖子」，再退回主页时间线。 */
+async function resolvePostAfterSuccess(page, ctx) {
+  try {
+    const href = await ctx.sdk.abortable(
+      page.evaluate(() => {
+        for (const anchor of document.querySelectorAll('a[href*="/p/"], a[href*="/reel/"]')) {
+          const label = (anchor.innerText || anchor.getAttribute('aria-label') || '').trim();
+          if (/查看帖子|查看|view post/i.test(label)) return anchor.href;
+        }
+        return null;
+      }),
+      ctx.signal,
+    ).catch(() => null);
+    if (href && isPostUrl(href)) return cleanPostUrl(href);
+  } catch (error) {
+    if (isAbort(error, ctx.sdk)) throw error;
+  }
+  return resolveProfilePostUrl(page, ctx);
 }
 
 async function confirmOutcome(page, ctx, deadline, before) {
@@ -601,14 +641,19 @@ async function confirmOutcome(page, ctx, deadline, before) {
         if (href === before.url || before.hrefs.has(href)) continue;
         if (isPostUrl(href)) return { postUrl: cleanPostUrl(href), verifiedBy: 'link' };
       }
-      if (matchesSuccessText(state.body)) return { successSignal: 'toast', verifiedBy: 'toast' };
-      // 弹窗已经关闭通常意味着发布成功；仍以主页最新帖为准，拿不到就交给 toast 兜底。
-      const postUrl = await resolveProfilePostUrl(page, ctx);
+      // 弹窗已经关闭通常意味着发布成功；仍以最新帖为准，拿不到就交给 toast 兜底。
+      const postUrl = await resolvePostAfterSuccess(page, ctx);
       if (postUrl) return { postUrl, verifiedBy: 'profile' };
+      if (matchesSuccessText(state.body)) return { successSignal: 'toast', verifiedBy: 'toast' };
       if (dialogOpen === 0) return { successSignal: 'dialog_closed', verifiedBy: 'dialog' };
     }
 
-    if (matchesSuccessText(state.body)) return { successSignal: 'toast', verifiedBy: 'toast' };
+    if (matchesSuccessText(state.body)) {
+      // 成功提示出现后仍要把帖子链接带回去，否则前端没有可点的帖子地址。
+      const postUrl = await resolvePostAfterSuccess(page, ctx);
+      if (postUrl) return { postUrl, verifiedBy: 'toast' };
+      return { successSignal: 'toast', verifiedBy: 'toast' };
+    }
     await sleepAbortable(ctx, 1000);
   }
   return null;

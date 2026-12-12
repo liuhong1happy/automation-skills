@@ -33,10 +33,10 @@ test('normalizePlatform: only instagram_feed', () => {
   expectInputError(() => normalizePlatform(''), 'invalid_params');
 });
 
-test('normalizeParams: safe defaults (dryRun=true, facebook-main profile)', () => {
+test('normalizeParams: safe defaults (dryRun=true, instagram-main profile)', () => {
   const normalized = normalizeParams({ platform: 'instagram_feed', images: [IMG] });
   assert.equal(normalized.dryRun, true);
-  assert.equal(normalized.accountRef, 'facebook-main');
+  assert.equal(normalized.accountRef, 'instagram-main');
   assert.equal(normalized.caption, '');
   assert.equal(normalized.sourceUrl, null);
   assert.equal(normalized.timeoutMs, 300000);

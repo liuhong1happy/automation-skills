@@ -196,7 +196,7 @@ async function readBodyState(page, ctx) {
 }
 
 /** 登录墙/检查点 -> need_human；点击 Share 前也必须再查一次。 */
-async function assertLoggedIn(page, accountRef, ctx) {
+async function readLoginWall(page, ctx) {
   let pathname = '';
   try {
     pathname = new URL(page.url()).pathname;
@@ -204,19 +204,68 @@ async function assertLoggedIn(page, accountRef, ctx) {
     pathname = '';
   }
   const state = await readBodyState(page, ctx);
-  if (isLoginPath(pathname) || state.password || matchesLoginText(state.body.toLowerCase())) {
+  return {
+    wall: isLoginPath(pathname) || state.password || matchesLoginText(state.body.toLowerCase()),
+    checkpoint: state.checkpoint,
+  };
+}
+
+async function assertLoggedIn(page, accountRef, ctx) {
+  const { wall, checkpoint } = await readLoginWall(page, ctx);
+  if (wall) {
     throw new ctx.sdk.SkillError(
       'need_human',
       `account ${accountRef} is not logged in for Instagram (landed on ${page.url()}); `
         + 'sign in once in the persistent profile',
     );
   }
-  if (state.checkpoint) {
+  if (checkpoint) {
     throw new ctx.sdk.SkillError(
       'need_human',
       `Instagram requires human verification for account ${accountRef}; `
         + 'complete it in the persistent profile',
     );
+  }
+}
+
+// 登录窗口本来就由本 skill 打开（headless=false）。发现登录墙时不要立刻关窗：
+// 给出 120 秒让运营在窗口里完成登录，登录成功后同一次任务继续发帖。
+const LOGIN_GRACE_MS = 120000;
+const LOGIN_POLL_MS = 3000;
+
+async function waitForLogin(page, accountRef, ctx, deadline) {
+  // 留出至少 60 秒给后续选图/上传，登录等待不能吃掉整段预算。
+  const stopAt = Math.min(Date.now() + LOGIN_GRACE_MS, Math.max(Date.now(), deadline - 60000));
+  let announced = false;
+  for (;;) {
+    const { wall, checkpoint } = await readLoginWall(page, ctx);
+    if (!wall && !checkpoint) return;
+    if (Date.now() >= stopAt) {
+      if (checkpoint) {
+        throw new ctx.sdk.SkillError(
+          'need_human',
+          `Instagram requires human verification for account ${accountRef}; `
+            + '请在弹出窗口完成验证后重试（已等待 120 秒）。',
+        );
+      }
+      throw new ctx.sdk.SkillError(
+        'need_human',
+        `account ${accountRef} is not logged in for Instagram (landed on ${page.url()}); `
+          + '已保持窗口打开 120 秒仍未检测到登录。请先在 Automation Runner 的 Instagram '
+          + '站点卡片完成一次登录，或重新发起任务并在弹出的 Chrome 窗口里登录。',
+      );
+    }
+    if (!announced) {
+      announced = true;
+      log(
+        ctx,
+        'warn',
+        `Instagram 未登录（${accountRef}）；已保持 Chrome 窗口打开，`
+          + '请直接在窗口中完成登录，最多等待 120 秒',
+      );
+      progress(ctx, 22, '等待在 Chrome 窗口中登录 Instagram');
+    }
+    await sleepAbortable(ctx, LOGIN_POLL_MS);
   }
 }
 
@@ -614,7 +663,7 @@ export async function execute({ params, ctx }) {
     await navigate(page, HOME_URL, ctx, deadline);
     await sleepAbortable(ctx, 5000);
     await dismissModals(page, ctx);
-    await assertLoggedIn(page, accountRef, ctx);
+    await waitForLogin(page, accountRef, ctx, deadline);
 
     progress(ctx, 35, 'selecting photos');
     await openCreateDialog(page, ctx);

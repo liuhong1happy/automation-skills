@@ -5,7 +5,7 @@ import path from 'node:path';
 
 export const SKILL_ID = 'social.photo_publish';
 export const PLATFORMS = Object.freeze(['instagram_feed']);
-export const DEFAULT_ACCOUNT_REF = 'facebook-main';
+export const DEFAULT_ACCOUNT_REF = 'instagram-main';
 export const TIMEOUT_DEFAULT = 300000;
 export const TIMEOUT_MIN = 60000;
 export const TIMEOUT_MAX = 900000;

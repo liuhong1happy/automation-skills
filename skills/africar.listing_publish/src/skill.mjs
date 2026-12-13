@@ -52,7 +52,7 @@ import {
 import { buildSiteUrls, SIGN_OUT_HREF_PATTERN, SITES } from './sites.mjs';
 
 export const id = 'africar.listing_publish';
-export const version = '0.2.3';
+export const version = '0.2.4';
 
 const NAV_TIMEOUT_MAX = 45000;
 const FORM_WAIT_MS = 25000;
@@ -255,7 +255,7 @@ function setRadioInPage({ ids, aliases }) {
 }
 
 /** 在某个 name 的 <select> 里按别名选一项（规范化全等 → 去标点 → 词边界包含）。 */
-function chooseSelectInPage({ name, aliases, contains }) {
+function chooseSelectInPage({ name, aliases, contains, reverseContains }) {
   const norm = (value) => String(value || '')
     .replace(/[‐-―−]/g, '-')
     .replace(/\s+/g, ' ')
@@ -279,6 +279,20 @@ function chooseSelectInPage({ name, aliases, contains }) {
     hit = options.find((option) => wanted.some(
       (alias) => new RegExp(`(^|[^a-z0-9])${escapeRe(alias)}([^a-z0-9]|$)`).test(norm(option.text)),
     ));
+  }
+  if (!hit && reverseContains) {
+    // 源站给的是完整标题（"2012 Toyota Highlander 2.7L ..."），车型下拉里
+    // 只有 "highlander"。反向包含：选「作为完整单词出现在标题里」的最长选项，
+    // 避免 "land" 抢先匹配 "land cruiser"。
+    const candidates = options.filter((option) => {
+      const label = norm(option.text);
+      if (!label || label === 'other') return false;
+      return wanted.some((alias) => new RegExp(
+        `(^|[^a-z0-9])${escapeRe(label)}([^a-z0-9]|$)`,
+      ).test(alias));
+    });
+    candidates.sort((a, b) => norm(b.text).length - norm(a.text).length);
+    hit = candidates[0];
   }
   if (!hit) {
     return {
@@ -579,9 +593,9 @@ async function setRadio(page, { ids, aliases, label }, ctx) {
   return result;
 }
 
-async function setSelect(page, { name, aliases, label, contains = true }, ctx) {
+async function setSelect(page, { name, aliases, label, contains = true, reverseContains = false }, ctx) {
   const result = await ctx.sdk.abortable(
-    page.evaluate(chooseSelectInPage, { name, aliases, contains }),
+    page.evaluate(chooseSelectInPage, { name, aliases, contains, reverseContains }),
     ctx.signal,
   );
   if (!result.ok) {
@@ -680,13 +694,28 @@ function selectionMatches(target, selectState) {
     const haystack = text.toLowerCase();
     return target.aliases.some((alias) => haystack.includes(alias.toLowerCase()));
   }
+  if (target.reverseContains) {
+    // 下拉里是短车型名（highlander），参数里是完整标题；反向包含即算命中。
+    const label = modelNameKey(text);
+    if (!label) return false;
+    const haystack = modelNameKey(target.aliases[0]);
+    return new RegExp(`(^|[^a-z0-9])${escapeRegExp(label)}([^a-z0-9]|$)`).test(haystack);
+  }
   return modelNameMatches(text, target.aliases[0]);
+}
+
+function modelNameKey(value) {
+  return String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 async function fillCascading(page, normalized, ctx) {
   const targets = [
     { name: LINKED_SELECTS[0], aliases: [normalized.make], label: 'brand', contains: false },
-    { name: LINKED_SELECTS[1], aliases: [normalized.model], label: 'model', contains: false },
+    { name: LINKED_SELECTS[1], aliases: [normalized.model], label: 'model', contains: false, reverseContains: true },
     { name: LINKED_SELECTS[2], aliases: normalized.bodyAliases, label: 'body', contains: true },
   ];
 
@@ -709,6 +738,7 @@ async function fillCascading(page, normalized, ctx) {
         // 具体型号留在标题和正文里，比直接失败更符合投放需要。
         log(ctx, 'warn', `${target.label} "${target.aliases[0]}" not in site list; falling back to "other"`);
         target.aliases = ['other'];
+        target.reverseContains = false;
         await setSelect(page, { ...target }, ctx);
       }
       await sleep(ctx, 1800);

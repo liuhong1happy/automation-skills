@@ -52,7 +52,7 @@ import {
 import { buildSiteUrls, SIGN_OUT_HREF_PATTERN, SITES } from './sites.mjs';
 
 export const id = 'africar.listing_publish';
-export const version = '0.2.4';
+export const version = '0.2.5';
 
 const NAV_TIMEOUT_MAX = 45000;
 const FORM_WAIT_MS = 25000;
@@ -61,8 +61,8 @@ const UPLOAD_WAIT_MS = 45000;
 const SELECT_READY_MS = 15000;
 const CONFIRM_WAIT_MS = 45000;
 const SUBMIT_RESPONSE_TIMEOUT_MS = 60000;
-const CF_GRACE_MS = 15000;
-const CF_CLICK_WAIT_MS = 12000;
+const CF_GRACE_MS = 90000;
+const CF_CLICK_WAIT_MS = 60000;
 const CASCADE_ROUNDS = 4;
 const LINKED_SELECTS = Object.freeze([
   'listing[brand_id]',

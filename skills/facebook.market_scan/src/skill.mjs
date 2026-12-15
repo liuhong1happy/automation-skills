@@ -56,7 +56,7 @@ import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs
 import { normalizeReelUrl, pickReelAuthorHref } from './reels.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.2.11';
+export const version = '0.2.12';
 
 /** 未指定群组地址时，source=group 遍历账号自己的群组信息流。 */
 const GROUP_FEED_URL = 'https://www.facebook.com/groups/feed/';
@@ -4067,6 +4067,29 @@ export async function execute({ params, ctx }) {
                 msg: Boolean(el.querySelector('div[data-ad-preview="message"], div[data-testid="post_message"]')),
               };
             }),
+            feedInfo: (() => {
+              const feeds = [...document.querySelectorAll('[role="feed"]')];
+              return feeds.slice(0, 3).map((feed) => {
+                const text = String(feed.innerText || '').replace(/\s+/g, ' ').trim();
+                const children = [...feed.children];
+                return {
+                  children: children.length,
+                  textLen: text.length,
+                  head: text.slice(0, 160),
+                  childInfo: children.slice(0, 5).map((child) => {
+                    const t = String(child.innerText || '').replace(/\s+/g, ' ').trim();
+                    return {
+                      tag: child.tagName,
+                      role: child.getAttribute('role'),
+                      len: t.length,
+                      head: t.slice(0, 80),
+                      hrefs: child.querySelectorAll('a[href]').length,
+                    };
+                  }),
+                };
+              });
+            })(),
+            posinsetCount: document.querySelectorAll('[aria-posinset]').length,
           };
         }), ctx.signal);
       } catch {}

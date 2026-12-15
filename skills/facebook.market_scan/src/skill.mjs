@@ -56,7 +56,7 @@ import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs
 import { normalizeReelUrl, pickReelAuthorHref } from './reels.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.2.10';
+export const version = '0.2.11';
 
 /** 未指定群组地址时，source=group 遍历账号自己的群组信息流。 */
 const GROUP_FEED_URL = 'https://www.facebook.com/groups/feed/';
@@ -4056,6 +4056,17 @@ export async function execute({ params, ctx }) {
             joinVisible: /加入小组|加入群组|^Join group$/im.test(text.slice(0, 1200)),
             memberVisible: /已加入|Joined|Leave group|退出小组/i.test(text.slice(0, 1200)),
             bodyHead: text.replace(/\s+/g, ' ').slice(0, 300),
+            bodyTail: text.replace(/\s+/g, ' ').slice(-300),
+            articleInfo: [...document.querySelectorAll('div[role="article"], [role="article"]')].slice(0, 6).map((el) => {
+              const t = String(el.innerText || '').replace(/\s+/g, ' ').trim();
+              return {
+                len: t.length,
+                head: t.slice(0, 160),
+                hrefs: el.querySelectorAll('a[href]').length,
+                inFeed: Boolean(el.closest('[role="feed"]')),
+                msg: Boolean(el.querySelector('div[data-ad-preview="message"], div[data-testid="post_message"]')),
+              };
+            }),
           };
         }), ctx.signal);
       } catch {}

@@ -43,13 +43,12 @@ import {
 } from './state.mjs';
 
 export const id = 'facebook.join_groups';
-export const version = '0.1.0';
+export const version = '0.1.1';
 
 const NAV_TIMEOUT_MAX = 45000;
 const WAIT_RESULTS_MS = 12000;
 const SEARCH_SCROLL_ROUNDS = 2;
 const SEARCH_SCROLL_PAUSE_MS = 1800;
-const JOIN_SETTLE_MS = 1200;
 const MAX_RAW_RESULTS_PER_PAGE = 200;
 
 function toSkillError(error, sdk) {
@@ -184,7 +183,7 @@ function extractGroupSearchResults() {
   const out = [];
   const seen = new Set();
   for (const anchor of scope.querySelectorAll('a[href]')) {
-    if (anchor.closest('nav, [role="navigation"], [role="banner"], [role="contentinfo"], [role="article"]')) {
+    if (anchor.closest('nav, [role="navigation"], [role="banner"], [role="contentinfo"], [role="complementary"], [role="dialog"]')) {
       continue;
     }
     if (out.length >= 200) break;
@@ -267,19 +266,21 @@ function readGroupState() {
     bodyText: bodyText.slice(0, 6000),
     // 只认作为独立标签出现的「Private group」（行首或分隔符后、以分隔符/结尾收尾），
     // 避免侧栏/帮助文案 "What is a private group?" 把公开群误判为私密群。
-    isPrivate: /(?:^|[·•|,]\s*)private group(?=\s*(?:[·•|,]|$))|this group is private|私密群组|私有群组|groupe privé|grupo privado|закрытая группа/i.test(bodyText),
-    isMember: has(/^(joined|已加入|已加入群组|leave group|退出群组|离开群组|quitter le groupe|salir del grupo|покинуть группу)$/i)
-      || /you(?:'| a)re a member of this group/i.test(bodyText),
-    pending: has(/^(cancel request|request sent|已发送请求|撤回请求|annuler la demande|demande envoyée|cancelar solicitud|solicitud enviada|отменить запрос|запрос отправлен)$/i)
-      || /pending (?:admin )?approval|waiting for admin approval|等待管理员批准/i.test(bodyText),
-    joinButtons: buttonTexts.filter((text) => /^(join group|join|request to join|request membership|加入群组|加入|申请加入|rejoindre|demander à rejoindre|unirse|solicitar unirse)$/i.test(text)).length,
-    questions: /answer the questions|membership questions|answer these questions|回答问题|répondez aux questions|responde las preguntas|ответьте на вопросы/i.test(dialogText)
+    isPrivate: /(?:^|[·•|,]\s*)(?:private group|私密小组|私密群组|私有小组|私有群组|不公开小组|不公开群组)(?=\s*(?:[·•|,]|$))|this group is private|groupe privé|grupo privado|закрытая группа/i.test(bodyText),
+    isMember: has(/^(joined|已加入|已加入群组|已加入小组|已加入此小组|leave group|退出群组|退出小组|离开群组|离开小组|退出此小组|quitter le groupe|salir del grupo|покинуть группу)$/i)
+      || /you(?:'| a)re a member of this group|你是此小组的成员|已是此小组成员/i.test(bodyText)
+      || /(?:^|\s)(?:joined|已加入|已加入小组)(?:\s|$)/i.test(bodyText.slice(0, 1000)),
+    pending: has(/^(cancel request|cancel membership request|request sent|request pending|cancel sent request|已发送请求|已申请|请求已发送|申请已发送|撤回请求|取消请求|取消申请|annuler la demande|demande envoyée|cancelar solicitud|solicitud enviada|отменить запрос|запрос отправлен)$/i)
+      || /pending (?:admin )?approval|waiting for admin approval|membership request pending|等待管理员批准|等待批准|待批准|待审核|等待审核/i.test(bodyText)
+      || /(?:^|\s)(?:request sent|pending approval|已发送请求|请求已发送|已申请|等待批准|待批准)(?:\s|$)/i.test(bodyText.slice(0, 1000)),
+    joinButtons: buttonTexts.filter((text) => /^(join group|join|request to join|request membership|request to join group|加入小组|加入群组|加入|申请加入|申请加入小组|申请加入群组|请求加入|请求加入小组|rejoindre|demander à rejoindre|unirse|solicitar unirse)$/i.test(text)).length,
+    questions: /answer the questions|membership questions|answer these questions|回答问题|回答这些问题|入群问题|成员问题|répondez aux questions|responde las preguntas|ответьте на вопросы/i.test(dialogText)
       || (dialogs.length > 0 && hasTextarea)
-      || /answer (?:the|these) questions|membership questions|回答问题/i.test(bodyText),
-    terms: /agree to the group rules|同意.*(?:群组)?规则|règles du groupe|reglas del grupo|правила группы/i.test(dialogText)
+      || /answer (?:the|these) questions|membership questions|回答问题|回答这些问题|入群问题|成员问题/i.test(bodyText),
+    terms: /agree to the group rules|group rules|同意.*(?:群组|小组)?规则|règles du groupe|reglas del grupo|правила группы/i.test(dialogText)
       || (dialogs.length > 0 && hasCheckbox)
-      || /agree to the group rules|同意.*(?:群组)?规则/i.test(bodyText),
-    blockedMessage: /you can(?:'|no)t join|can't join this group|unable to join this group|无法加入|no puedes unirte|ne pouvez pas rejoindre|не можете присоединиться/i.test(bodyText),
+      || /agree to the group rules|同意.*(?:群组|小组)?规则/i.test(bodyText),
+    blockedMessage: /you can(?:'|no)t join|can't join this group|unable to join this group|无法加入|不能加入此小组|no puedes unirte|ne pouvez pas rejoindre|не можете присоединиться/i.test(bodyText),
     dialogText,
   };
 }
@@ -288,8 +289,8 @@ function readGroupState() {
 function clickJoinButton() {
   const clean = (value) => String(value || '').replace(/\s+/g, ' ').trim();
   // 先找更明确的「加入群组/申请加入」，再退回通用「Join」，避免点到推荐群。
-  const specific = /^(join group|request to join|request membership|加入群组|申请加入|demander à rejoindre|solicitar unirse)$/i;
-  const generic = /^(join|加入|rejoindre|unirse)$/i;
+  const specific = /^(join group|request to join|request membership|request to join group|加入小组|加入群组|申请加入|申请加入小组|申请加入群组|请求加入|请求加入小组|demander à rejoindre|solicitar unirse)$/i;
+  const generic = /^(join|加入|加入小组|加入群组|rejoindre|unirse)$/i;
   const scope = document.querySelector('div[role="main"]') || document.body;
   const buttons = [...scope.querySelectorAll('[role="button"], button, a[role="link"]')]
     .filter((element) => !element.closest('[role="article"], aside, [role="complementary"], nav, [role="navigation"]'))
@@ -323,6 +324,38 @@ async function readPageState(page, ctx) {
 
 async function readGroup(page, ctx) {
   return ctx.sdk.abortable(page.evaluate(readGroupState), ctx.signal);
+}
+
+/** Wait for Facebook's client-rendered group page to expose actionable controls. */
+async function waitForGroupState(page, ctx, deadline) {
+  const until = Math.min(Date.now() + 8000, Math.max(Date.now() + 500, deadline - 1000));
+  let state = await readGroup(page, ctx);
+  while (Date.now() < until) {
+    const hydrated = String(state.bodyText || '').trim().length >= 120;
+    if (hydrated && (state.joinButtons > 0 || state.isMember || state.isPrivate || state.pending
+      || state.questions || state.terms || state.blockedMessage)) {
+      // Extra settle so React has attached click handlers before we click.
+      await sleepAbortable(ctx, 1500);
+      return readGroup(page, ctx);
+    }
+    await sleepAbortable(ctx, 500);
+    state = await readGroup(page, ctx);
+  }
+  return state;
+}
+
+/** Poll after clicking Join instead of assuming a fixed 1.2s is enough. */
+async function waitForAfterJoinState(page, ctx, deadline) {
+  const until = Math.min(Date.now() + 15000, Math.max(Date.now() + 1000, deadline - 1000));
+  let state = await readGroup(page, ctx);
+  while (Date.now() < until) {
+    if (state.isMember || state.pending || state.questions || state.terms || state.blockedMessage) {
+      return state;
+    }
+    await sleepAbortable(ctx, 600);
+    state = await readGroup(page, ctx);
+  }
+  return state;
 }
 
 function assertNotLoginPath(page, accountRef, sdk, label) {
@@ -784,7 +817,7 @@ export async function execute({ params, ctx }) {
 
       let before;
       try {
-        before = await readGroup(browserPage, ctx);
+        before = await waitForGroupState(browserPage, ctx, deadline);
       } catch (error) {
         if (isAbort(error, sdk)) throw error;
         throwNeedHuman(
@@ -886,8 +919,7 @@ export async function execute({ params, ctx }) {
 
       let after;
       try {
-        await sleepAbortable(ctx, JOIN_SETTLE_MS);
-        after = await readGroup(browserPage, ctx);
+        after = await waitForAfterJoinState(browserPage, ctx, deadline);
       } catch (error) {
         if (isAbort(error, sdk)) throw error;
         decision.result = 'not_joined';

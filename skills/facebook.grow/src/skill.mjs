@@ -45,7 +45,7 @@ import {
 } from './state.mjs';
 
 export const id = 'facebook.grow';
-export const version = '0.1.1';
+export const version = '0.1.2';
 
 const NAV_TIMEOUT_MAX = 45000;
 const RELATION_SETTLE_MS = 900;
@@ -212,12 +212,15 @@ function readRelationshipState(arg) {
     .filter(Boolean);
   const has = (pattern) => texts.some((text) => pattern.test(text));
 
+  const hasLoose = (pattern) => texts.some((text) => pattern.test(text));
+
   return {
-    following: has(/^(?:following|已关注|已追踪|abonné|suivi|siguiendo|вы подписаны|подписки)$/i),
+    following: has(/^(?:following|following you|已关注|已追踪|正在关注|关注中|abonné|suivi|siguiendo|вы подписаны|подписки)$/i),
     friend: has(/^(?:friends|好友|朋友|amis|amigos|друзья)$/i),
-    requestPending: has(/^(?:cancel request|request sent|取消请求|取消申请|已发送请求|请求已发送|已申请|撤回请求|annuler la demande|demande envoyée|cancelar solicitud|solicitud enviada|отменить запрос|запрос отправлен)$/i),
+    requestPending: has(/^(?:cancel request|request sent|取消请求|取消申请|已发送请求|请求已发送|已申请|撤回请求|等待批准|待批准|annuler la demande|demande envoyée|cancelar solicitud|solicitud enviada|отменить запрос|запрос отправлен)$/i),
     hasFollowButton: has(/^(?:follow|关注|suivre|seguir|подписаться)$/i),
-    hasAddFriendButton: has(/^(?:add friend|加好友|ajouter un ami|añadir a un amigo|agregar amigo|добавить в друзья)$/i),
+    hasAddFriendButton: has(/^(?:add friend|add as friend|加好友|添加好友|加为好友|请求添加|ajouter un ami|añadir a un amigo|agregar amigo|добавить в друзья)$/i)
+      || hasLoose(/加好友|添加好友|加为好友|add (?:as )?friend/i),
     targetVerified: true,
   };
 }
@@ -290,7 +293,8 @@ function clickProfileAction(arg) {
 
   const patterns = action === 'follow'
     ? [/^(?:follow|关注|suivre|seguir|подписаться)$/i]
-    : [/^(?:add friend|加好友|ajouter un ami|añadir a un amigo|agregar amigo|добавить в друзья)$/i];
+    : [/^(?:add friend|add as friend|加好友|添加好友|加为好友|请求添加|ajouter un ami|añadir a un amigo|agregar amigo|добавить в друзья)$/i,
+       /加好友|添加好友|加为好友|add (?:as )?friend/i];
 
   for (const element of header.querySelectorAll('[role="button"], button, a[role="link"]')) {
     const texts = [
@@ -649,7 +653,7 @@ export async function execute({ params, ctx }) {
         });
         continue;
       }
-      if (item.action === 'follow' && before.following) {
+      if (item.action === 'follow' && (before.following || before.friend || before.requestPending)) {
         skippedAll.push({
           target: item.target, url: item.url, action: item.action, reason: 'already_connected',
         });

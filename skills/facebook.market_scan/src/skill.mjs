@@ -56,7 +56,7 @@ import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs
 import { normalizeReelUrl, pickReelAuthorHref } from './reels.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.2.17';
+export const version = '0.2.18';
 
 /** 未指定群组地址时，source=group 遍历账号自己的群组信息流。 */
 const GROUP_FEED_URL = 'https://www.facebook.com/groups/feed/';
@@ -540,6 +540,17 @@ function extractFeedPosts({ limit }) {
       if (token) timeText = token[0];
     }
 
+    if (!text) {
+      const lines = clean(article.innerText).split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line
+          && line.toLowerCase() !== 'facebook'
+          && !uiLabels.test(line)
+          && !/^(?:like|comment|share|reply|follow|join|joined|see more|view more|more|点赞|评论|分享|回复|关注|加入|查看更多|更多)$/i.test(line)
+          && !/^\d+\s*(?:seconds?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?)\s+ago$/i.test(line));
+      const joined = lines.join(' ').slice(0, 1500).trim();
+      if (joined.length >= 2) text = joined;
+    }
     if (!text && !authorHref) continue;
     let commentCount = readCommentCount(article.innerText);
     if (commentCount === null) {
@@ -3556,6 +3567,7 @@ export async function execute({ params, ctx }) {
               postedAt: raw?.postedAt ?? null,
               authorHref: raw?.authorHref ?? null,
               authorName: cleanInline(raw?.authorName) || null,
+              hrefs: Array.isArray(raw?.hrefs) ? raw.hrefs.slice(0, 20) : [],
               commentCount: normalizeCount(raw?.commentCount),
             });
             added += 1;
@@ -3640,6 +3652,15 @@ export async function execute({ params, ctx }) {
               }
             }
             if (target.kind === 'group') {
+              if (!raw.authorHref && Array.isArray(raw.hrefs)) {
+                for (const href of raw.hrefs) {
+                  const profile = parseProfileLink(href);
+                  if (!profile) continue;
+                  if (/\/groups\//i.test(String(href))) continue;
+                  raw.authorHref = profile.profileUrl;
+                  break;
+                }
+              }
               const cardCustomer = customerFromGroupCard({
                 raw, groupFields, terms, options, filters, now,
               });

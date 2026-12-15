@@ -45,7 +45,7 @@ import {
 } from './state.mjs';
 
 export const id = 'facebook.grow';
-export const version = '0.1.2';
+export const version = '0.1.3';
 
 const NAV_TIMEOUT_MAX = 45000;
 const RELATION_SETTLE_MS = 900;
@@ -158,42 +158,41 @@ function readRelationshipState(arg) {
   const scope = document.querySelector('div[role="main"]') || document.body;
   if (!scope) return { following: false, friend: false, requestPending: false, targetVerified: false };
 
-  const findHeader = () => {
+  const headerButtons = () => {
+    const buttons = [...scope.querySelectorAll('[role="button"], button, a[role="link"]')]
+      .filter((element) => !element.closest('[role="article"], aside, [role="complementary"], nav, [role="navigation"]'))
+      .filter((element) => {
+        const rect = element.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return false;
+        const text = String(element.innerText || element.textContent || '').replace(/\s+/g, ' ').trim();
+        const aria = String(element.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+        return /^(?:follow|following|add friend|add as friend|friends|request sent|cancel request|关注|已关注|加好友|添加好友|加为好友|好友|已发送请求|取消请求|取消申请|等待批准)$/i.test(text)
+          || /^(?:follow|following|add friend|关注|已关注|加好友|取消请求)/i.test(aria)
+          || /加好友|添加好友|加为好友|add (?:as )?friend/i.test(text + ' ' + aria);
+      });
+    if (buttons.length === 0) return [];
+    const minTop = Math.min(...buttons.map((element) => element.getBoundingClientRect().top));
+    return buttons.filter((element) => element.getBoundingClientRect().top <= minTop + 80);
+  };
+  const targetVerifiedOnPage = () => {
+    const pageKey = targetKey(location.href);
+    if (pageKey && wanted.has(pageKey)) return true;
     for (const anchor of scope.querySelectorAll('a[href]')) {
       if (anchor.closest('nav, [role="navigation"], [role="banner"], [role="contentinfo"], [role="article"]')) continue;
       const key = targetKey(anchor.getAttribute('href'));
-      if (!key || !wanted.has(key)) continue;
-      let node = anchor;
-      for (let depth = 0; depth < 16 && node; depth += 1) {
-        if (node.closest?.('[role="article"]')) break;
-        const buttons = [...node.querySelectorAll('[role="button"], button, a[role="link"]')];
-        const hasAction = buttons.some((element) => {
-          const text = String(element.innerText || element.textContent || '').replace(/\s+/g, ' ').trim();
-          const aria = String(element.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
-          return /^(?:follow|following|add friend|friends|request sent|cancel request|关注|已关注|加好友|好友|已发送请求|取消请求|取消申请)$/i.test(text)
-            || /^(?:follow|following|add friend|关注|已关注|加好友|取消请求)/i.test(aria);
-        });
-        if (hasAction) return node;
-        node = node.parentElement;
-      }
+      if (key && wanted.has(key)) return true;
     }
     if (name) {
       for (const heading of scope.querySelectorAll('h1, h2')) {
         const text = String(heading.innerText || '').replace(/\s+/g, ' ').trim().toLowerCase();
-        if (text !== name) continue;
-        let node = heading;
-        for (let depth = 0; depth < 8 && node; depth += 1) {
-          if (node.closest?.('[role="article"]')) break;
-          if (node.querySelector?.('[role="button"], button, a[role="link"]')) return node;
-          node = node.parentElement;
-        }
+        if (text === name) return true;
       }
     }
-    return null;
+    return false;
   };
 
-  const header = findHeader();
-  if (!header) {
+  const buttons = headerButtons();
+  if (!targetVerifiedOnPage()) {
     return {
       following: false,
       friend: false,
@@ -203,7 +202,7 @@ function readRelationshipState(arg) {
       targetVerified: false,
     };
   }
-  const texts = [...header.querySelectorAll('[role="button"], button, a[role="link"]')]
+  const texts = buttons
     .flatMap((element) => [
       element.innerText || element.textContent || '',
       element.getAttribute('aria-label') || '',
@@ -254,49 +253,48 @@ function clickProfileAction(arg) {
   const scope = document.querySelector('div[role="main"]') || document.body;
   if (!scope) return { found: false, clicked: false, targetVerified: false, reason: 'target_not_verified' };
 
-  const findHeader = () => {
+  const headerButtons = () => {
+    const buttons = [...scope.querySelectorAll('[role="button"], button, a[role="link"]')]
+      .filter((element) => !element.closest('[role="article"], aside, [role="complementary"], nav, [role="navigation"]'))
+      .filter((element) => {
+        const rect = element.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return false;
+        const text = String(element.innerText || element.textContent || '').replace(/\s+/g, ' ').trim();
+        const aria = String(element.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+        return /^(?:follow|following|add friend|add as friend|friends|request sent|cancel request|关注|已关注|加好友|添加好友|加为好友|好友|已发送请求|取消请求|取消申请|等待批准)$/i.test(text)
+          || /^(?:follow|following|add friend|关注|已关注|加好友|取消请求)/i.test(aria)
+          || /加好友|添加好友|加为好友|add (?:as )?friend/i.test(text + ' ' + aria);
+      });
+    if (buttons.length === 0) return [];
+    const minTop = Math.min(...buttons.map((element) => element.getBoundingClientRect().top));
+    return buttons.filter((element) => element.getBoundingClientRect().top <= minTop + 80);
+  };
+  const targetVerifiedOnPage = () => {
+    const pageKey = targetKey(location.href);
+    if (pageKey && wanted.has(pageKey)) return true;
     for (const anchor of scope.querySelectorAll('a[href]')) {
       if (anchor.closest('nav, [role="navigation"], [role="banner"], [role="contentinfo"], [role="article"]')) continue;
       const key = targetKey(anchor.getAttribute('href'));
-      if (!key || !wanted.has(key)) continue;
-      let node = anchor;
-      for (let depth = 0; depth < 16 && node; depth += 1) {
-        if (node.closest?.('[role="article"]')) break;
-        const buttons = [...node.querySelectorAll('[role="button"], button, a[role="link"]')];
-        const hasAction = buttons.some((element) => {
-          const text = String(element.innerText || element.textContent || '').replace(/\s+/g, ' ').trim();
-          const aria = String(element.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
-          return /^(?:follow|following|add friend|friends|request sent|cancel request|关注|已关注|加好友|好友|已发送请求|取消请求|取消申请)$/i.test(text)
-            || /^(?:follow|following|add friend|关注|已关注|加好友|取消请求)/i.test(aria);
-        });
-        if (hasAction) return node;
-        node = node.parentElement;
-      }
+      if (key && wanted.has(key)) return true;
     }
     if (name) {
       for (const heading of scope.querySelectorAll('h1, h2')) {
         const text = String(heading.innerText || '').replace(/\s+/g, ' ').trim().toLowerCase();
-        if (text !== name) continue;
-        let node = heading;
-        for (let depth = 0; depth < 8 && node; depth += 1) {
-          if (node.closest?.('[role="article"]')) break;
-          if (node.querySelector?.('[role="button"], button, a[role="link"]')) return node;
-          node = node.parentElement;
-        }
+        if (text === name) return true;
       }
     }
-    return null;
+    return false;
   };
 
-  const header = findHeader();
-  if (!header) return { found: false, clicked: false, targetVerified: false, reason: 'target_not_verified' };
+  const header = headerButtons();
+  if (!targetVerifiedOnPage()) return { found: false, clicked: false, targetVerified: false, reason: 'target_not_verified' };
 
   const patterns = action === 'follow'
     ? [/^(?:follow|关注|suivre|seguir|подписаться)$/i]
     : [/^(?:add friend|add as friend|加好友|添加好友|加为好友|请求添加|ajouter un ami|añadir a un amigo|agregar amigo|добавить в друзья)$/i,
        /加好友|添加好友|加为好友|add (?:as )?friend/i];
 
-  for (const element of header.querySelectorAll('[role="button"], button, a[role="link"]')) {
+  for (const element of header) {
     const texts = [
       element.innerText || element.textContent || '',
       element.getAttribute('aria-label') || '',

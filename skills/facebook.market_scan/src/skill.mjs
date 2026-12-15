@@ -56,7 +56,7 @@ import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs
 import { normalizeReelUrl, pickReelAuthorHref } from './reels.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.2.8';
+export const version = '0.2.9';
 
 /** 未指定群组地址时，source=group 遍历账号自己的群组信息流。 */
 const GROUP_FEED_URL = 'https://www.facebook.com/groups/feed/';
@@ -2998,6 +2998,7 @@ export async function execute({ params, ctx }) {
   let ignoredCount = 0;
   const customers = [];
   let scanned = 0;
+  let targetPostsSeen = 0;
   let dealerSeen = 0;
   // 单次扫描最多读 30 帖，所有主页/群组合计，避免一次抓太深。
   const postBudget = { used: 0, limit: MAX_POSTS_PER_SCAN };
@@ -3368,28 +3369,29 @@ export async function execute({ params, ctx }) {
         const rawLimit = target.kind === 'feed'
           ? options.maxPosts
           : options.maxPostsPerDealer * 2;
-        const scrollOutcome = await scrollCollect(page, ctx, deadline, {
+        const mergeRawPosts = (incoming) => {
+          let added = 0;
+          for (const raw of Array.isArray(incoming) ? incoming : []) {
+            const url = pickFeedPermalink(raw?.hrefs);
+            const key = url ?? `text:${raw?.text ?? ''}|${raw?.timeText ?? ''}`;
+            if (rawPosts.some((post) => (post.url ?? `t:${post.text}|${post.timeText}`) === key)) continue;
+            rawPosts.push({
+              url,
+              text: cleanInline(raw?.text) || null,
+              timeText: raw?.timeText ?? null,
+              postedAt: raw?.postedAt ?? null,
+              authorHref: raw?.authorHref ?? null,
+              authorName: cleanInline(raw?.authorName) || null,
+              commentCount: normalizeCount(raw?.commentCount),
+            });
+            added += 1;
+          }
+          return added;
+        };
+        const collectTargetPosts = () => scrollCollect(page, ctx, deadline, {
           extract: extractFeedPosts,
           args: { limit: rawLimit },
-          merge: (incoming) => {
-            let added = 0;
-            for (const raw of Array.isArray(incoming) ? incoming : []) {
-              const url = pickFeedPermalink(raw?.hrefs);
-              const key = url ?? `text:${raw?.text ?? ''}|${raw?.timeText ?? ''}`;
-              if (rawPosts.some((post) => (post.url ?? `t:${post.text}|${post.timeText}`) === key)) continue;
-              rawPosts.push({
-                url,
-                text: cleanInline(raw?.text) || null,
-                timeText: raw?.timeText ?? null,
-                postedAt: raw?.postedAt ?? null,
-                authorHref: raw?.authorHref ?? null,
-                authorName: cleanInline(raw?.authorName) || null,
-                commentCount: normalizeCount(raw?.commentCount),
-              });
-              added += 1;
-            }
-            return added;
-          },
+          merge: mergeRawPosts,
           done: () => rawPosts.length >= rawLimit,
           scrollWaitMs: jitter(options.postPauseMs),
           // 群组卡片正文默认折叠在「… 展开」后，先展开再抽取，否则价格/在售词
@@ -3398,6 +3400,31 @@ export async function execute({ params, ctx }) {
           // 首页/群组信息流是虚拟化滚动容器，必须滚容器而不是 window。
           scroll: 'feed',
         });
+        let scrollOutcome = await collectTargetPosts();
+        if (target.kind === 'group' && rawPosts.length === 0 && Date.now() < deadline) {
+          // Group page may still be hydrating or the first navigation landed on a
+          // transient shell. Reload once with a longer article wait before giving up.
+          log(ctx, 'warn', `no group posts on first load; reloading ${target.kind}`);
+          try {
+            await navigate(page, target.url, ctx, deadline, `${target.kind} feed (reload)`);
+            await assertSession(page, ctx, options.accountRef, options.headless, `${target.kind} feed reload`);
+            await ctx.sdk.abortable(
+              page.waitForSelector('div[role="article"], [role="article"]', {
+                state: 'attached',
+                timeout: timeoutFor(deadline, 25000),
+              }),
+              ctx.signal,
+            ).catch(() => {});
+            await sleepAbortable(ctx, 1200);
+            scrollOutcome = await collectTargetPosts();
+          } catch (error) {
+            if (isAbort(error, sdk)) throw error;
+            if (error?.code === 'need_human') throw error;
+            log(ctx, 'warn', `group reload failed: ${scrubMessage(error)}`);
+          }
+        }
+        targetPostsSeen += rawPosts.length;
+        log(ctx, 'info', `${target.kind} feed collected ${rawPosts.length} raw post(s)`);
         if (scrollOutcome.deadlineReached) {
           skipped.push({ stage: target.kind, target: target.url, reason: 'deadline_reached' });
         }
@@ -4006,12 +4033,13 @@ export async function execute({ params, ctx }) {
     /* -------------------- 4) 报告 -------------------- */
 
     if (scanned === 0 && customers.length === 0 && feedCardsSeen === 0
-      && reelsSeen === 0 && postSearchSeen === 0) {
+      && reelsSeen === 0 && postSearchSeen === 0 && targetPostsSeen === 0) {
       if (deadlineReached || Date.now() >= deadline) {
         throw new sdk.SkillError('page_load_timeout', 'run timed out before any profile could be read');
       }
       const singleSource = surfaces.length === 1 ? surfaces[0] : null;
       const pageOnly = wantSearch || options.pageUrls.length > 0;
+      log(ctx, 'warn', `no data read: scanned=${scanned} customers=${customers.length} ignored=${ignoredCount} skipped=${skipped.length}`);
       throw new sdk.SkillError(
         'no_data_found',
         singleSource === 'feed'

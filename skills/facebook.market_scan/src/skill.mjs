@@ -56,7 +56,7 @@ import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs
 import { normalizeReelUrl, pickReelAuthorHref } from './reels.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.2.18';
+export const version = '0.2.19';
 
 /** 未指定群组地址时，source=group 遍历账号自己的群组信息流。 */
 const GROUP_FEED_URL = 'https://www.facebook.com/groups/feed/';
@@ -3671,7 +3671,10 @@ export async function execute({ params, ctx }) {
               }
             }
             feedStats.noPermalink += 1;
-            skipped.push({ stage: target.kind, target: hashRef(raw.text ?? target.url), reason: 'no_permalink' });
+            const dbg = target.kind === 'group'
+              ? `normalized:no_permalink:t${raw.text ? raw.text.length : 0}:a${raw.authorHref ? 1 : 0}:h${Array.isArray(raw.hrefs) ? raw.hrefs.length : 0}:tm${raw.timeText ? 1 : 0}:au${raw.postedAt ? 1 : 0}`
+              : 'normalized:no_permalink';
+            skipped.push({ stage: target.kind, target: hashRef(raw.text ?? target.url), reason: dbg.slice(0, 58) });
             continue;
           }
           if (target.kind === 'feed') feedCardsSeen += 1;

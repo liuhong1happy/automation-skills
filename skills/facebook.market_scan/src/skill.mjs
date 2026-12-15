@@ -56,7 +56,7 @@ import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs
 import { normalizeReelUrl, pickReelAuthorHref } from './reels.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.2.9';
+export const version = '0.2.10';
 
 /** 未指定群组地址时，source=group 遍历账号自己的群组信息流。 */
 const GROUP_FEED_URL = 'https://www.facebook.com/groups/feed/';
@@ -4040,7 +4040,26 @@ export async function execute({ params, ctx }) {
       const singleSource = surfaces.length === 1 ? surfaces[0] : null;
       const pageOnly = wantSearch || options.pageUrls.length > 0;
       log(ctx, 'warn', `no data read: scanned=${scanned} customers=${customers.length} ignored=${ignoredCount} skipped=${skipped.length}`);
-      throw new sdk.SkillError(
+      let diagnostics = null;
+      try {
+        diagnostics = await ctx.sdk.abortable(page.evaluate(() => {
+          const text = String(document.body?.innerText || '');
+          const articles = document.querySelectorAll('div[role="article"], [role="article"]').length;
+          const postLinks = document.querySelectorAll('a[href*="/posts/"], a[href*="/permalink/"]').length;
+          return {
+            finalUrl: String(location.href || '').split('?')[0],
+            title: String(document.title || '').slice(0, 120),
+            bodyLen: text.length,
+            articles,
+            postLinks,
+            loginForm: Boolean(document.querySelector('input[name="email"], input[name="pass"]')),
+            joinVisible: /加入小组|加入群组|^Join group$/im.test(text.slice(0, 1200)),
+            memberVisible: /已加入|Joined|Leave group|退出小组/i.test(text.slice(0, 1200)),
+            bodyHead: text.replace(/\s+/g, ' ').slice(0, 300),
+          };
+        }), ctx.signal);
+      } catch {}
+      const err = new sdk.SkillError(
         'no_data_found',
         singleSource === 'feed'
           ? 'no posts could be read from the home feed; check the login state and feed visibility'
@@ -4055,6 +4074,8 @@ export async function execute({ params, ctx }) {
               : `no people could be read from the ${singleSource ?? 'requested surfaces'} of account ${options.accountRef}; `
                 + 'check the login state and list visibility',
       );
+      if (diagnostics) err.result = { diagnostics };
+      throw err;
     }
 
     mergeBlacklistCache(profileDir, id, blacklistReport);

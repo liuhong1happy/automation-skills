@@ -56,7 +56,7 @@ import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs
 import { normalizeReelUrl, pickReelAuthorHref } from './reels.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.2.28';
+export const version = '0.2.29';
 
 /** 未指定群组地址时，source=group 遍历账号自己的群组信息流。 */
 const GROUP_FEED_URL = 'https://www.facebook.com/groups/feed/';
@@ -3520,6 +3520,19 @@ export async function execute({ params, ctx }) {
         // 群组来源要带出群 id / 群链接 / 群名称，买家评论也归到同一个群。
         // /groups/feed 是聚合信息流，没有单一群 id，跳过群信息抽取。
         const isGroupPageUrl = /\/groups\/(?!feed|joins|discover|categories)[^/?#]+/i.test(target.url);
+        const targetGroupId = isGroupPageUrl ? target.url.match(/\/groups\/([^/?#]+)/i)?.[1] : null;
+        if (targetGroupId) {
+          let landedPath = '';
+          try { landedPath = new URL(page.url()).pathname; } catch { landedPath = String(page.url() || ''); }
+          const onTarget = landedPath.includes(`/groups/${targetGroupId}`);
+          if (!onTarget) {
+            throw new sdk.SkillError(
+              'need_human',
+              `group target #${hashRef(targetGroupId)} redirected to ${landedPath || 'unknown'} instead of the group page; `
+                + 'check account login/access or verify manually in the persistent profile',
+            );
+          }
+        }
         let group = null;
         if (target.kind === 'group' && isGroupPageUrl) {
           try {

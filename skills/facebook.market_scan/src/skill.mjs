@@ -56,7 +56,7 @@ import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs
 import { normalizeReelUrl, pickReelAuthorHref } from './reels.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.2.12';
+export const version = '0.2.13';
 
 /** 未指定群组地址时，source=group 遍历账号自己的群组信息流。 */
 const GROUP_FEED_URL = 'https://www.facebook.com/groups/feed/';
@@ -314,9 +314,26 @@ function extractProfilePosts({ limit }) {
     if (parent && parent.closest('[role="article"]')) continue;
     topLevel.push(article);
   }
+  // Newer Facebook group layouts render post cards as direct children of
+  // [role="feed"] with empty role="article" wrappers (or no article at all).
+  // Fall back to feed children when articles carry no readable text.
+  const articlesHaveText = topLevel.some((element) => clean(element.innerText).length > 0);
+  let cards = topLevel;
+  if (!articlesHaveText) {
+    const feedCards = [];
+    for (const feed of document.querySelectorAll('[role="feed"]')) {
+      for (const child of feed.children) {
+        const text = clean(child.innerText);
+        if (text.length < 20) continue;
+        if (/^sort group feed by/i.test(text)) continue;
+        feedCards.push(child);
+      }
+    }
+    if (feedCards.length > 0) cards = feedCards;
+  }
 
   const posts = [];
-  for (const article of topLevel) {
+  for (const article of cards) {
     if (posts.length >= limit) break;
 
     const message = article.querySelector(
@@ -408,9 +425,26 @@ function extractFeedPosts({ limit }) {
     if (parent && parent.closest('[role="article"]')) continue;
     topLevel.push(article);
   }
+  // Newer Facebook group layouts render post cards as direct children of
+  // [role="feed"] with empty role="article" wrappers (or no article at all).
+  // Fall back to feed children when articles carry no readable text.
+  const articlesHaveText = topLevel.some((element) => clean(element.innerText).length > 0);
+  let cards = topLevel;
+  if (!articlesHaveText) {
+    const feedCards = [];
+    for (const feed of document.querySelectorAll('[role="feed"]')) {
+      for (const child of feed.children) {
+        const text = clean(child.innerText);
+        if (text.length < 20) continue;
+        if (/^sort group feed by/i.test(text)) continue;
+        feedCards.push(child);
+      }
+    }
+    if (feedCards.length > 0) cards = feedCards;
+  }
 
   const posts = [];
-  for (const article of topLevel) {
+  for (const article of cards) {
     if (posts.length >= limit) break;
 
     const message = article.querySelector(

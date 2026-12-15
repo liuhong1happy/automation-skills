@@ -45,7 +45,7 @@ import {
 } from './state.mjs';
 
 export const id = 'facebook.grow';
-export const version = '0.1.0';
+export const version = '0.1.1';
 
 const NAV_TIMEOUT_MAX = 45000;
 const RELATION_SETTLE_MS = 900;
@@ -164,9 +164,16 @@ function readRelationshipState(arg) {
       const key = targetKey(anchor.getAttribute('href'));
       if (!key || !wanted.has(key)) continue;
       let node = anchor;
-      for (let depth = 0; depth < 8 && node; depth += 1) {
+      for (let depth = 0; depth < 16 && node; depth += 1) {
         if (node.closest?.('[role="article"]')) break;
-        if (node.querySelector?.('[role="button"], button, a[role="link"]')) return node;
+        const buttons = [...node.querySelectorAll('[role="button"], button, a[role="link"]')];
+        const hasAction = buttons.some((element) => {
+          const text = String(element.innerText || element.textContent || '').replace(/\s+/g, ' ').trim();
+          const aria = String(element.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+          return /^(?:follow|following|add friend|friends|request sent|cancel request|关注|已关注|加好友|好友|已发送请求|取消请求|取消申请)$/i.test(text)
+            || /^(?:follow|following|add friend|关注|已关注|加好友|取消请求)/i.test(aria);
+        });
+        if (hasAction) return node;
         node = node.parentElement;
       }
     }
@@ -208,7 +215,7 @@ function readRelationshipState(arg) {
   return {
     following: has(/^(?:following|已关注|已追踪|abonné|suivi|siguiendo|вы подписаны|подписки)$/i),
     friend: has(/^(?:friends|好友|朋友|amis|amigos|друзья)$/i),
-    requestPending: has(/^(?:cancel request|request sent|已发送请求|撤回请求|annuler la demande|demande envoyée|cancelar solicitud|solicitud enviada|отменить запрос|запрос отправлен)$/i),
+    requestPending: has(/^(?:cancel request|request sent|取消请求|取消申请|已发送请求|请求已发送|已申请|撤回请求|annuler la demande|demande envoyée|cancelar solicitud|solicitud enviada|отменить запрос|запрос отправлен)$/i),
     hasFollowButton: has(/^(?:follow|关注|suivre|seguir|подписаться)$/i),
     hasAddFriendButton: has(/^(?:add friend|加好友|ajouter un ami|añadir a un amigo|agregar amigo|добавить в друзья)$/i),
     targetVerified: true,
@@ -250,9 +257,16 @@ function clickProfileAction(arg) {
       const key = targetKey(anchor.getAttribute('href'));
       if (!key || !wanted.has(key)) continue;
       let node = anchor;
-      for (let depth = 0; depth < 8 && node; depth += 1) {
+      for (let depth = 0; depth < 16 && node; depth += 1) {
         if (node.closest?.('[role="article"]')) break;
-        if (node.querySelector?.('[role="button"], button, a[role="link"]')) return node;
+        const buttons = [...node.querySelectorAll('[role="button"], button, a[role="link"]')];
+        const hasAction = buttons.some((element) => {
+          const text = String(element.innerText || element.textContent || '').replace(/\s+/g, ' ').trim();
+          const aria = String(element.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+          return /^(?:follow|following|add friend|friends|request sent|cancel request|关注|已关注|加好友|好友|已发送请求|取消请求|取消申请)$/i.test(text)
+            || /^(?:follow|following|add friend|关注|已关注|加好友|取消请求)/i.test(aria);
+        });
+        if (hasAction) return node;
         node = node.parentElement;
       }
     }
@@ -307,6 +321,40 @@ async function readRelationship(page, ctx, item) {
     name: item?.name ?? null,
   };
   return ctx.sdk.abortable(page.evaluate(readRelationshipState, arg), ctx.signal);
+}
+
+/** Wait for the target profile header and its action buttons to hydrate. */
+async function waitForRelationship(page, ctx, item, deadline) {
+  const until = Math.min(Date.now() + 8000, Math.max(Date.now() + 500, deadline - 1000));
+  let state = await readRelationship(page, ctx, item);
+  while (Date.now() < until) {
+    const actionable = state.targetVerified && (
+      state.hasFollowButton || state.hasAddFriendButton
+      || state.following || state.friend || state.requestPending
+    );
+    if (actionable) {
+      await sleepAbortable(ctx, 800);
+      return readRelationship(page, ctx, item);
+    }
+    await sleepAbortable(ctx, 500);
+    state = await readRelationship(page, ctx, item);
+  }
+  return state;
+}
+
+/** Poll for the post-click relationship state instead of assuming a fixed delay. */
+async function waitForConfirmedRelationship(page, ctx, item, deadline) {
+  const until = Math.min(Date.now() + 8000, Math.max(Date.now() + 1000, deadline - 1000));
+  let state = await readRelationship(page, ctx, item);
+  while (Date.now() < until) {
+    const confirmed = item.action === 'follow'
+      ? Boolean(state.following)
+      : Boolean(state.friend || state.requestPending);
+    if (confirmed) return state;
+    await sleepAbortable(ctx, 500);
+    state = await readRelationship(page, ctx, item);
+  }
+  return state;
 }
 
 function assertNotLoginPath(page, accountRef, sdk) {
@@ -590,7 +638,7 @@ export async function execute({ params, ctx }) {
         lastUrl = item.url;
       }
 
-      const before = await readRelationship(page, ctx, item);
+      const before = await waitForRelationship(page, ctx, item, deadline);
       if (before.targetVerified === false) {
         skippedAll.push({
           target: item.target,
@@ -710,8 +758,7 @@ export async function execute({ params, ctx }) {
         const afterNotice = riskNoticeFromState(afterState);
         if (afterNotice) throwNeedHuman(riskMessage(options.accountRef, afterNotice, writes), { errorCode: 'need_human' });
 
-        await sleepAbortable(ctx, RELATION_SETTLE_MS);
-        const after = await readRelationship(page, ctx, item);
+        const after = await waitForConfirmedRelationship(page, ctx, item, deadline);
         const confirmed = item.action === 'follow'
           ? Boolean(after.following)
           : Boolean(after.friend || after.requestPending);

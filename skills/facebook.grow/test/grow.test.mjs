@@ -177,7 +177,7 @@ function expectSkillError(promise, code) {
 
 test('identity and manifest contract', () => {
   assert.equal(manifest.id, 'facebook.grow');
-  assert.equal(manifest.version, '0.1.0');
+  assert.equal(manifest.version, '0.1.1');
   assert.equal(manifest.sideEffects, true);
   assert.equal(manifest.accountRef, 'facebook-main');
   assert.equal(manifest.executor, 'sidecar');

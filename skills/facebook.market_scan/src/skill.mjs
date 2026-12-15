@@ -56,7 +56,7 @@ import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs
 import { normalizeReelUrl, pickReelAuthorHref } from './reels.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.2.15';
+export const version = '0.2.16';
 
 /** 未指定群组地址时，source=group 遍历账号自己的群组信息流。 */
 const GROUP_FEED_URL = 'https://www.facebook.com/groups/feed/';
@@ -523,9 +523,10 @@ function extractFeedPosts({ limit }) {
     // 一并返回，交给 Node 侧的 parseFacebookTime 解析。
     let timeText = null;
     if (!postedAt) {
+      const timePattern = /(?:\d+\s*(?:秒|分钟|分|小时|天|日|周|个月|年)\s*前|\d{4}年\d{1,2}月\d{1,2}日|\d{1,2}月\d{1,2}日|\b\d+\s*(?:seconds?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?)\s+ago\b|\b(?:just now|yesterday)\b|\b\d+\s*(?:m|h|d|w)\b)/i;
       const line = clean(article.innerText).split('\n').map((item) => item.trim())
-        .find((item) => /(?:\d+\s*(?:分钟|小时|天|周|个月|年)前|\d{4}年\d{1,2}月\d{1,2}日|\d{1,2}月\d{1,2}日|\b\d+\s*(?:m|h|d|w)\b)/.test(item));
-      const token = line && line.match(/(?:\d+\s*(?:分钟|小时|天|周|个月|年)前|\d{4}年\d{1,2}月\d{1,2}日|\d{1,2}月\d{1,2}日|\d+\s*(?:m|h|d|w)\b)/i);
+        .find((item) => timePattern.test(item));
+      const token = line && line.match(timePattern);
       if (token) timeText = token[0];
     }
 
@@ -726,9 +727,10 @@ function extractPostPage({ targetId = null } = {}) {
   const time = post.querySelector('time');
   if (time) postedAt = clean(time.getAttribute('datetime')) || clean(time.innerText) || null;
   if (!postedAt) {
+    const timePattern = /(?:\d+\s*(?:秒|分钟|分|小时|天|日|周|个月|年)\s*前|\d{4}年\d{1,2}月\d{1,2}日|\d{1,2}月\d{1,2}日|\b\d+\s*(?:seconds?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?)\s+ago\b|\b(?:just now|yesterday)\b|\b\d+\s*(?:m|h|d|w)\b)/i;
     const line = clean(post.innerText).split('\n').map((item) => item.trim())
-      .find((item) => /(?:\d+\s*(?:分钟|小时|天|周|个月|年)前|\d{4}年\d{1,2}月\d{1,2}日|\d{1,2}月\d{1,2}日)/.test(item));
-    const token = line && line.match(/(?:\d+\s*(?:分钟|小时|天|周|个月|年)前|\d{4}年\d{1,2}月\d{1,2}日|\d{1,2}月\d{1,2}日)/);
+      .find((item) => timePattern.test(item));
+    const token = line && line.match(timePattern);
     if (token) postedAt = token[0];
   }
 

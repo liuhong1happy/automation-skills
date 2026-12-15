@@ -56,7 +56,7 @@ import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs
 import { normalizeReelUrl, pickReelAuthorHref } from './reels.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.2.29';
+export const version = '0.2.30';
 
 /** 未指定群组地址时，source=group 遍历账号自己的群组信息流。 */
 const GROUP_FEED_URL = 'https://www.facebook.com/groups/feed/';
@@ -3629,6 +3629,17 @@ export async function execute({ params, ctx }) {
             if (isAbort(error, sdk)) throw error;
             if (error?.code === 'need_human') throw error;
             log(ctx, 'warn', `group reload failed: ${scrubMessage(error)}`);
+          }
+        }
+        if (targetGroupId) {
+          let landedPath = '';
+          try { landedPath = new URL(page.url()).pathname; } catch { landedPath = String(page.url() || ''); }
+          if (!landedPath.includes(`/groups/${targetGroupId}`)) {
+            throw new sdk.SkillError(
+              'need_human',
+              `group page #${hashRef(targetGroupId)} redirected to ${landedPath || 'unknown'} while reading; `
+                + 'Facebook may be rate-limiting group access for this account, wait and verify manually',
+            );
           }
         }
         targetPostsSeen += rawPosts.length;

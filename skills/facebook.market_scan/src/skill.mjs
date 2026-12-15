@@ -56,7 +56,7 @@ import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs
 import { normalizeReelUrl, pickReelAuthorHref } from './reels.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.2.16';
+export const version = '0.2.17';
 
 /** 未指定群组地址时，source=group 遍历账号自己的群组信息流。 */
 const GROUP_FEED_URL = 'https://www.facebook.com/groups/feed/';
@@ -513,6 +513,16 @@ function extractFeedPosts({ limit }) {
         authorHref = href;
         authorName = label.replace(/^(?:post by|posted by|author|作者|发帖)[:：\s]*/i, '');
         break;
+      }
+    }
+    if (!authorHref) {
+      for (const href of hrefs) {
+        if (!isProfilePath(href)) continue;
+        const label = clean(String(href));
+        if (/\/user\/\d+/.test(label) || /profile\.php\?id=\d+/.test(label) || /^\/[A-Za-z0-9._-]{2,120}\/?$/.test(label)) {
+          authorHref = href;
+          break;
+        }
       }
     }
 
@@ -1641,6 +1651,105 @@ function customerFromCardLead({ raw, terms, exchangeRates, filters, now, xDays, 
     score: scoredCard.score,
     grade: scoredCard.grade,
     source,
+    socialAccounts: [{
+      platform: 'facebook',
+      uid: cardAuthor.userId || cardAuthor.profileUrl,
+      url: cardAuthor.profileUrl,
+      role: 'profile',
+      isPrimary: true,
+      source: 'auto',
+    }],
+    contact: extractContact([raw.text]),
+    notes: '',
+    tags: [],
+    evidence: [{
+      type: 'post',
+      text: `[card] ${raw.text.slice(0, 200)}`,
+      url: null,
+      postedAt: cardDate.toISOString(),
+    }],
+    recentPosts: 1,
+    ...aggregateCommentStats([{ commentCount: raw.commentCount }]),
+    lastPostAt: cardDate.toISOString(),
+    vehicles: parsedCard.vehicles,
+  };
+}
+
+/**
+ * Group card fallback for layouts where post cards expose no per-post permalink:
+ * analyze the card text directly (author + time + vehicles already on the card).
+ */
+function customerFromGroupCard({ raw, groupFields, terms, options, filters, now }) {
+  if (!raw?.text || !raw.authorHref) return null;
+  const cardAuthor = parseProfileLink(raw.authorHref);
+  const cardDate = parseFacebookTime(raw.postedAt ?? raw.timeText, now);
+  if (!cardAuthor || !cardDate || !isWithinWindow(cardDate, options.xDays, now)) return null;
+  const parsedCard = vehiclesFromPost(
+    { text: raw.text, url: null, postedAt: cardDate.toISOString() },
+    terms,
+    options.exchangeRates,
+  );
+  if (parsedCard.kind === 'ignore') return null;
+  const cardCountry = inferCountry({
+    profileUrl: cardAuthor.profileUrl,
+    nameText: raw.authorName ?? '',
+    bioText: '',
+    postsText: [raw.text],
+    groupText: groupFields.groupUrl ?? '',
+  });
+  let classified = classifyCustomerByTerms({
+    headline: '',
+    texts: [raw.text],
+    vehicles: parsedCard.vehicles,
+    terms,
+  });
+  if (!classified.customerType) {
+    if (parsedCard.kind === 'sell') {
+      classified = { customerType: 'dealer', confidence: 0.7, segment: 'b2b', language: null };
+    } else if (parsedCard.kind === 'buy_intent') {
+      classified = { customerType: 'buyer', confidence: 0.72, segment: 'b2c', language: null };
+    } else if (parsedCard.kind === 'procure_intent') {
+      classified = { customerType: 'procurement', confidence: 0.7, segment: 'b2b', language: null };
+    } else {
+      return null;
+    }
+  }
+  if (classified.customerType === 'dealer'
+    && String(cardCountry.countryCode || '').toUpperCase() === 'CN') {
+    classified = { customerType: 'exporter', confidence: classified.confidence, segment: 'b2b', language: classified.language ?? null };
+  }
+  if (classified.customerType === 'exporter' && !exporterAllowed(options, cardCountry)) return null;
+  const buyerSeeking = parsedCard.kind === 'procure_intent' || parsedCard.kind === 'buy_intent'
+    || classified.customerType === 'procurement' || classified.customerType === 'buyer';
+  const authorMatches = classified.customerType === 'exporter'
+    || matchesCountryFilters(cardCountry, filters)
+    || (buyerSeeking && !cardCountry.countryCode);
+  if (!authorMatches) return null;
+  const scoredCard = scoreCustomer({
+    customerType: classified.customerType,
+    vehicles: parsedCard.vehicles,
+    recentPosts: 1,
+  });
+  return {
+    ...groupFields,
+    uid: cardAuthor.userId || cardAuthor.profileUrl,
+    name: cleanInline(raw.authorName) || null,
+    profileUrl: cardAuthor.profileUrl,
+    pageUrl: null,
+    postUrl: null,
+    customerType: classified.customerType,
+    segment: classified.segment,
+    countryCode: cardCountry.countryCode,
+    countryName: cardCountry.countryName,
+    region: cardCountry.region,
+    city: cardCountry.city,
+    countrySource: cardCountry.countrySource,
+    countryConfidence: cardCountry.countryConfidence,
+    language: classified.language,
+    confidence: classified.confidence,
+    score: scoredCard.score,
+    grade: scoredCard.grade,
+    source: 'group',
     socialAccounts: [{
       platform: 'facebook',
       uid: cardAuthor.userId || cardAuthor.profileUrl,
@@ -3526,6 +3635,16 @@ export async function execute({ params, ctx }) {
               if (cardCustomer) {
                 customers.push(cardCustomer);
                 feedCardsSeen += 1;
+                feedCustomers += 1;
+                continue;
+              }
+            }
+            if (target.kind === 'group') {
+              const cardCustomer = customerFromGroupCard({
+                raw, groupFields, terms, options, filters, now,
+              });
+              if (cardCustomer) {
+                customers.push(cardCustomer);
                 feedCustomers += 1;
                 continue;
               }

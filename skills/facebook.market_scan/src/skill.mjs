@@ -56,7 +56,7 @@ import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs
 import { normalizeReelUrl, pickReelAuthorHref } from './reels.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.2.13';
+export const version = '0.2.14';
 
 /** 未指定群组地址时，source=group 遍历账号自己的群组信息流。 */
 const GROUP_FEED_URL = 'https://www.facebook.com/groups/feed/';
@@ -592,23 +592,39 @@ function extractPostPage({ targetId = null } = {}) {
 
   const top = [...document.querySelectorAll('div[role="article"], [role="article"]')]
     .filter((article) => !article.parentElement?.closest('[role="article"]'));
-  // 帖子永久链接页可能是“对话框 + 推荐帖子”；必须选包含目标 post id 的那条
-  // article，不能拿页面第一条（推荐的别人帖子）。
-  let post = top[0] ?? null;
+  const feedCards = [];
+  for (const feed of document.querySelectorAll('[role="feed"]')) {
+    for (const child of feed.children) {
+      const value = clean(child.innerText);
+      if (value.length < 20 || /^(?:sort group feed by|sort feed by|排序)/i.test(value)) continue;
+      feedCards.push(child);
+    }
+  }
+  const hasText = (el) => clean(el?.innerText).length > 0;
+  let cards = top.filter(hasText);
+  if (cards.length === 0) cards = feedCards;
+  if (cards.length === 0) cards = top;
+  // 帖子永久链接页可能是“对话框 + 推荐帖子”；优先选包含目标 post id 的卡片，
+  // 千万别直接拿页面第一条推荐帖。新版群组页可能没有 role=article，
+  // 此时在 feed 直接子节点里找，找不到目标 id 才退回第一张有正文的卡片。
+  let post = cards[0] ?? null;
   if (targetId) {
-    const hasTarget = (article) => [...article.querySelectorAll('a[href]')]
-      .some((a) => String(a.getAttribute('href') || '').includes(targetId));
-    const matched = top.find(hasTarget);
+    const hasTarget = (card) => {
+      const links = [...card.querySelectorAll('a[href]')]
+        .some((a) => String(a.getAttribute('href') || '').includes(targetId));
+      if (links) return true;
+      try { return String(card.innerHTML || '').includes(targetId); } catch { return false; }
+    };
+    const matched = cards.find(hasTarget);
     if (matched) {
       post = matched;
     } else {
       const dialog = document.querySelector('div[role="dialog"]');
-      const dialogArticles = dialog
+      const dialogCards = dialog
         ? [...dialog.querySelectorAll('div[role="article"], [role="article"]')]
           .filter((article) => !article.parentElement?.closest('[role="article"]'))
         : [];
-      post = dialogArticles.find(hasTarget) ?? null;
-      if (!post) return null;
+      post = dialogCards.find(hasTarget) ?? cards.find(hasText) ?? null;
     }
   }
   if (!post) return null;
@@ -620,13 +636,19 @@ function extractPostPage({ targetId = null } = {}) {
   if (!text) {
     let best = null;
     for (const element of post.querySelectorAll('div[dir="auto"]')) {
-      if (element.closest('[role="article"]') !== post) continue;
+      const owner = element.closest('[role="article"]');
+      if (owner && owner !== post && clean(owner.innerText).length > 20) continue;
       if (element.closest('a')) continue;
       const value = clean(element.innerText);
       if (!value || value.length < 2 || uiLabels.test(value)) continue;
       if (!best || value.length > best.length) best = value;
     }
     text = best ?? '';
+  }
+  if (!text) {
+    const lines = clean(post.innerText).split('\n').map((line) => line.trim()).filter(Boolean);
+    const filtered = lines.filter((line) => !uiLabels.test(line) && !/^\d+\s*(?:分钟|小时|天|周|个月|年)前$/i.test(line));
+    text = filtered.join(' ').slice(0, 2000);
   }
 
   // 作者锚点只认个人主页/群组作者链接。群组帖子页也常见
@@ -662,9 +684,9 @@ function extractPostPage({ targetId = null } = {}) {
   for (const anchor of post.querySelectorAll('a[href]')) {
     const href = anchor.getAttribute('href');
     if (!href) continue;
-    // 评论也是嵌套的 role=article；作者锚点必须属于本帖本身。
+    // 评论也是嵌套的 role=article；作者锚点必须属于本帖本身（空 wrapper 不算）。
     const owner = anchor.parentElement?.closest('[role="article"]');
-    if (owner && owner !== post) continue;
+    if (owner && owner !== post && clean(owner.innerText).length > 20) continue;
     const resolved = authorFromHref(href);
     if (!resolved) continue;
     const label = clean(anchor.innerText || anchor.textContent);

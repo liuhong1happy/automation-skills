@@ -56,7 +56,7 @@ import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs
 import { normalizeReelUrl, pickReelAuthorHref } from './reels.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.2.31';
+export const version = '0.2.32';
 
 /** 未指定群组地址时，source=group 遍历账号自己的群组信息流。 */
 const GROUP_FEED_URL = 'https://www.facebook.com/groups/feed/';
@@ -1438,23 +1438,36 @@ async function discoverJoinedGroups(page, ctx, deadline, { accountRef, headless,
   try {
     await navigate(page, url, ctx, deadline, 'joined groups');
     await assertSession(page, ctx, accountRef, headless, 'joined groups');
+    try {
+      await ctx.sdk.abortable(
+        page.waitForSelector('a[href*="/groups/"]', { state: 'attached', timeout: timeoutFor(deadline, 10000) }),
+        ctx.signal,
+      );
+    } catch (error) {
+      if (isAbort(error, ctx.sdk)) throw error;
+      log(ctx, 'warn', 'joined groups links did not appear before timeout; continuing');
+    }
     await ctx.sdk.abortable(page.evaluate(() => window.scrollBy(0, window.innerHeight)), ctx.signal).catch(() => {});
-    const hrefs = await ctx.sdk.abortable(page.evaluate(() => {
-      const out = [];
-      for (const anchor of document.querySelectorAll('a[href*="/groups/"]')) {
-        const href = anchor.href || '';
-        if (href) out.push(href);
-      }
-      return out;
-    }), ctx.signal);
+    await sleepAbortable(ctx, 800);
     const skip = new Set(['feed', 'joins', 'discover', 'categories', 'search', 'create', 'your_groups']);
-    const groups = [];
-    for (const href of Array.isArray(hrefs) ? hrefs : []) {
-      const match = String(href).match(/\/groups\/([^/?#]+)/i);
-      if (!match || skip.has(match[1].toLowerCase())) continue;
-      const normalized = `https://www.facebook.com/groups/${match[1]}`;
-      if (!groups.includes(normalized)) groups.push(normalized);
-      if (groups.length >= limit) break;
+    let groups = [];
+    for (let attempt = 0; attempt < 5 && groups.length === 0; attempt += 1) {
+      const hrefs = await ctx.sdk.abortable(page.evaluate(() => {
+        const out = [];
+        for (const anchor of document.querySelectorAll('a[href*="/groups/"]')) {
+          const href = anchor.href || '';
+          if (href) out.push(href);
+        }
+        return out;
+      }), ctx.signal);
+      for (const href of Array.isArray(hrefs) ? hrefs : []) {
+        const match = String(href).match(/\/groups\/([^/?#]+)/i);
+        if (!match || skip.has(match[1].toLowerCase())) continue;
+        const normalized = `https://www.facebook.com/groups/${match[1]}`;
+        if (!groups.includes(normalized)) groups.push(normalized);
+        if (groups.length >= limit) break;
+      }
+      if (groups.length === 0) await sleepAbortable(ctx, 700);
     }
     log(ctx, 'info', `discovered ${groups.length} joined group(s)`);
     return groups;

@@ -490,20 +490,26 @@ export function classifyPostText(rawText, terms) {
   }
 
   const negative = matchTermList(text, terms.negative);
+  const explicitSaleEarly = matchTermList(text, terms.sellerContext?.explicit ?? []);
   if (negative.length > 0) {
-    return {
-      ...empty,
-      containsVehicle: true,
-      matchedTerms: [...vehicle, ...negative],
-      reason: 'negative_context',
-    };
+    // Sale listings often mention insurance/repair/driver; only treat negative
+    // terms as disqualifying when there is no strong seller signal.
+    const hasSaleOverride = explicitSaleEarly.length > 0 || hasPriceAmount(text) || hasContactCTA(text);
+    if (!hasSaleOverride) {
+      return {
+        ...empty,
+        containsVehicle: true,
+        matchedTerms: [...vehicle, ...negative],
+        reason: 'negative_context',
+      };
+    }
   }
 
   const buyer = matchBuyerTerms(text, terms);
   const tradeHits = matchTermList(text, terms.trade);
   const conditionHits = matchTermList(text, terms.condition);
   const priceHits = matchTermList(text, terms.price);
-  const explicitSaleHits = matchTermList(text, terms.sellerContext?.explicit ?? []);
+  const explicitSaleHits = explicitSaleEarly;
   const inventoryHits = matchTermList(text, terms.sellerContext?.inventory ?? []);
 
   // need/needs/buy/buying 单独出现时不是求购证据：车源帖也写

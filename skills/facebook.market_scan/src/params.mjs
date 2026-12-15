@@ -1237,7 +1237,7 @@ function monthDayDate(base, monthIndex, day, year = null) {
 export function parseFacebookTime(raw, now = new Date()) {
   if (raw instanceof Date) return Number.isNaN(raw.getTime()) ? null : raw;
   if (typeof raw !== 'string') return null;
-  const text = cleanInline(raw);
+  const text = cleanInline(raw).replace(/\s*[·•|,-]\s*(?:edited|已编辑|modifié|editado)\s*$/i, '');
   if (text === '') return null;
   const base = now instanceof Date ? now : new Date(now);
   if (Number.isNaN(base.getTime())) return null;
@@ -1249,6 +1249,7 @@ export function parseFacebookTime(raw, now = new Date()) {
 
   const lower = text.toLowerCase();
   if (/^(?:just now|now|刚刚|刚刚发布|片刻前)$/.test(lower)) return new Date(base.getTime());
+  if (/^(?:today|今天)(?:\s|$|\d)/.test(lower)) return new Date(base.getTime());
   if (/^(?:yesterday|昨天)(?:\s|$)/.test(lower)) return new Date(base.getTime() - DAY_MS);
 
   const cjk = lower.match(/(\d+)\s*(秒|分钟|分|小时|天|日|周|星期|个月|年)\s*前/);
@@ -1258,7 +1259,7 @@ export function parseFacebookTime(raw, now = new Date()) {
   }
 
   const english = lower.match(
-    /^(\d+)\s*(seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?|w|months?|mos?|years?|yrs?|y)\s*(?:ago)?$/,
+    /^(\d+)\s*(seconds?|secs?|sec|s|minutes?|mins?|min|m|hours?|hrs?|hr|h|days?|d|weeks?|w|months?|mos?|mo|years?|yrs?|yr|y)\s*(?:ago)?$/,
   );
   if (english) {
     const ms = unitMs(english[2]);
@@ -1266,11 +1267,18 @@ export function parseFacebookTime(raw, now = new Date()) {
   }
 
   const embedded = lower.match(
-    /(\d+)\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?)\s+ago/,
+    /(\d+)\s*(seconds?|secs?|sec|minutes?|mins?|min|hours?|hrs?|hr|days?|weeks?|months?|years?)\s+ago/,
   );
   if (embedded) {
     const ms = unitMs(embedded[2]);
     if (ms !== null) return new Date(base.getTime() - Number(embedded[1]) * ms);
+  }
+
+  // Compact Facebook labels like "1d", "2h", "30m", "5w".
+  const compact = lower.match(/^(\d+)\s*(s|m|h|d|w|y)$/);
+  if (compact) {
+    const ms = unitMs(compact[2]);
+    if (ms !== null) return new Date(base.getTime() - Number(compact[1]) * ms);
   }
 
   const monthPattern = 'jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?';

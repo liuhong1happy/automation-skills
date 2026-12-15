@@ -56,7 +56,7 @@ import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs
 import { normalizeReelUrl, pickReelAuthorHref } from './reels.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.2.14';
+export const version = '0.2.15';
 
 /** 未指定群组地址时，source=group 遍历账号自己的群组信息流。 */
 const GROUP_FEED_URL = 'https://www.facebook.com/groups/feed/';
@@ -600,9 +600,16 @@ function extractPostPage({ targetId = null } = {}) {
       feedCards.push(child);
     }
   }
+  const dialogChildren = [];
+  for (const dialog of document.querySelectorAll('div[role="dialog"]')) {
+    for (const child of dialog.children) {
+      if (clean(child.innerText).length >= 20) dialogChildren.push(child);
+    }
+  }
   const hasText = (el) => clean(el?.innerText).length > 0;
   let cards = top.filter(hasText);
   if (cards.length === 0) cards = feedCards;
+  if (cards.length === 0) cards = dialogChildren;
   if (cards.length === 0) cards = top;
   // 帖子永久链接页可能是“对话框 + 推荐帖子”；优先选包含目标 post id 的卡片，
   // 千万别直接拿页面第一条推荐帖。新版群组页可能没有 role=article，
@@ -3562,14 +3569,27 @@ export async function execute({ params, ctx }) {
             }
             await assertSession(page, ctx, options.accountRef, options.headless, `${target.kind} post`);
             // 永久链接页的正文也可能折叠在「… 展开 / See more」后。
+            await ctx.sdk.abortable(
+              page.waitForSelector('div[role="article"], [role="article"], [role="feed"], div[role="dialog"]', {
+                state: 'attached',
+                timeout: timeoutFor(deadline, 10000),
+              }),
+              ctx.signal,
+            ).catch(() => {});
             await ctx.sdk.abortable(page.evaluate(expandSeeMore), ctx.signal).catch(() => {});
-            await sleepAbortable(ctx, 700);
+            await sleepAbortable(ctx, 800);
             const targetPostId = String(raw.url).match(/\/(?:posts|permalink)\/([^/?#]+)/)?.[1]
               ?? new URL(raw.url).searchParams.get('story_fbid');
-            const pageInfo = (await ctx.sdk.abortable(
-              page.evaluate(extractPostPage, { targetId: targetPostId }),
-              ctx.signal,
-            )) ?? null;
+            let pageInfo = null;
+            const postWaitUntil = Math.min(Date.now() + 10000, Math.max(Date.now() + 500, deadline - 500));
+            do {
+              pageInfo = (await ctx.sdk.abortable(
+                page.evaluate(extractPostPage, { targetId: targetPostId }),
+                ctx.signal,
+              )) ?? null;
+              if (pageInfo) break;
+              await sleepAbortable(ctx, 700);
+            } while (Date.now() < postWaitUntil);
             if (!pageInfo && target.kind === 'group') {
               feedStats.postErrors += 1;
               skipped.push({ stage: target.kind, target: raw.url, reason: 'post_target_not_found' });

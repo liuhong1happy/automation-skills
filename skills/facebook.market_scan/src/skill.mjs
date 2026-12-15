@@ -56,7 +56,7 @@ import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs
 import { normalizeReelUrl, pickReelAuthorHref } from './reels.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.2.30';
+export const version = '0.2.31';
 
 /** 未指定群组地址时，source=group 遍历账号自己的群组信息流。 */
 const GROUP_FEED_URL = 'https://www.facebook.com/groups/feed/';
@@ -3193,6 +3193,8 @@ export async function execute({ params, ctx }) {
   const customers = [];
   let scanned = 0;
   let targetPostsSeen = 0;
+  let redirectedTargets = 0;
+  let lastGroupId = null;
   let dealerSeen = 0;
   // 单次扫描最多读 30 帖，所有主页/群组合计，避免一次抓太深。
   const postBudget = { used: 0, limit: MAX_POSTS_PER_SCAN };
@@ -3522,15 +3524,15 @@ export async function execute({ params, ctx }) {
         const isGroupPageUrl = /\/groups\/(?!feed|joins|discover|categories)[^/?#]+/i.test(target.url);
         const targetGroupId = isGroupPageUrl ? target.url.match(/\/groups\/([^/?#]+)/i)?.[1] : null;
         if (targetGroupId) {
+          lastGroupId = targetGroupId;
           let landedPath = '';
           try { landedPath = new URL(page.url()).pathname; } catch { landedPath = String(page.url() || ''); }
           const onTarget = landedPath.includes(`/groups/${targetGroupId}`);
           if (!onTarget) {
-            throw new sdk.SkillError(
-              'need_human',
-              `group target #${hashRef(targetGroupId)} redirected to ${landedPath || 'unknown'} instead of the group page; `
-                + 'check account login/access or verify manually in the persistent profile',
-            );
+            redirectedTargets += 1;
+            skipped.push({ stage: target.kind, target: target.url, reason: 'group_redirected' });
+            log(ctx, 'warn', `group #${hashRef(targetGroupId)} redirected to ${landedPath || 'unknown'}; skipped`);
+            continue;
           }
         }
         let group = null;
@@ -3635,11 +3637,10 @@ export async function execute({ params, ctx }) {
           let landedPath = '';
           try { landedPath = new URL(page.url()).pathname; } catch { landedPath = String(page.url() || ''); }
           if (!landedPath.includes(`/groups/${targetGroupId}`)) {
-            throw new sdk.SkillError(
-              'need_human',
-              `group page #${hashRef(targetGroupId)} redirected to ${landedPath || 'unknown'} while reading; `
-                + 'Facebook may be rate-limiting group access for this account, wait and verify manually',
-            );
+            redirectedTargets += 1;
+            skipped.push({ stage: target.kind, target: target.url, reason: 'group_redirected' });
+            log(ctx, 'warn', `group #${hashRef(targetGroupId)} redirected to ${landedPath || 'unknown'} while reading; skipped`);
+            continue;
           }
         }
         targetPostsSeen += rawPosts.length;
@@ -4297,6 +4298,13 @@ export async function execute({ params, ctx }) {
       const singleSource = surfaces.length === 1 ? surfaces[0] : null;
       const pageOnly = wantSearch || options.pageUrls.length > 0;
       log(ctx, 'warn', `no data read: scanned=${scanned} customers=${customers.length} ignored=${ignoredCount} skipped=${skipped.length}`);
+      if (redirectedTargets > 0 || (lastGroupId && !page.url().includes(`/groups/${lastGroupId}`))) {
+        throw new sdk.SkillError(
+          'need_human',
+          `group page redirected away from target group (redirected=${redirectedTargets}); `
+            + 'Facebook may be rate-limiting group access for this account or the group is restricted',
+        );
+      }
       let diagnostics = null;
       try {
         diagnostics = await ctx.sdk.abortable(page.evaluate(() => {

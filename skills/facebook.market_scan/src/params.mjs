@@ -483,6 +483,13 @@ export function parseProfileLink(rawHref, baseUrl = 'https://www.facebook.com/')
     return { profileUrl: `https://www.facebook.com/profile.php?id=${id}`, userId: id };
   }
 
+  // 新版卡片/评论里的个人主页常渲染成 /marketplace/profile/<id>/。
+  if (segments[0] === 'marketplace' && segments[1] === 'profile'
+    && segments.length >= 3 && /^\d{3,}$/.test(segments[2])) {
+    const id = segments[2];
+    return { profileUrl: `https://www.facebook.com/profile.php?id=${id}`, userId: id };
+  }
+
   if (NON_PROFILE_FIRST_SEGMENTS.has(segments[0].toLowerCase())) return null;
   if (segments.length !== 1) return null;
 

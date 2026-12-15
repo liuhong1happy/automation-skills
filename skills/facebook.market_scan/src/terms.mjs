@@ -56,7 +56,7 @@ function makeEntries(list) {
  */
 const EXPLICIT_SALE_TERMS = Object.freeze([
   // en
-  'for sale', 'on sale', 'selling', 'sell', 'sold', 'wholesale', 'wholesale price',
+  'for sale', 'on sale', 'sale', 'distress sale', 'selling', 'sell', 'sold', 'wholesale', 'wholesale price',
   // fr
   'à vendre', 'en vente', 'vends', 'vendu',
   // pt

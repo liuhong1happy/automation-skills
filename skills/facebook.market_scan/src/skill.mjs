@@ -56,7 +56,7 @@ import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs
 import { normalizeReelUrl, pickReelAuthorHref } from './reels.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.2.26';
+export const version = '0.2.27';
 
 /** 未指定群组地址时，source=group 遍历账号自己的群组信息流。 */
 const GROUP_FEED_URL = 'https://www.facebook.com/groups/feed/';
@@ -1705,7 +1705,9 @@ function customerFromGroupCard({ raw, groupFields, terms, options, filters, now,
     terms,
     options.exchangeRates,
   );
-  if (parsedCard.kind === 'ignore') return { customer: null, reason: 'ignored_post' };
+  if (parsedCard.kind === 'ignore') {
+    return { customer: null, reason: `ignored_post:${parsedCard.analysis?.reason ?? 'unknown'}:v${(parsedCard.analysis?.vehicleTerms || parsedCard.analysis?.matchedTerms || []).length}` };
+  }
   const cardCountry = inferCountry({
     profileUrl: cardAuthor.profileUrl,
     nameText: raw.authorName ?? '',

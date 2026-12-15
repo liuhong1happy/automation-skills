@@ -56,7 +56,7 @@ import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs
 import { normalizeReelUrl, pickReelAuthorHref } from './reels.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.2.19';
+export const version = '0.2.20';
 
 /** 未指定群组地址时，source=group 遍历账号自己的群组信息流。 */
 const GROUP_FEED_URL = 'https://www.facebook.com/groups/feed/';
@@ -1690,23 +1690,25 @@ function customerFromCardLead({ raw, terms, exchangeRates, filters, now, xDays, 
  * Group card fallback for layouts where post cards expose no per-post permalink:
  * analyze the card text directly (author + time + vehicles already on the card).
  */
-function customerFromGroupCard({ raw, groupFields, terms, options, filters, now }) {
-  if (!raw?.text || !raw.authorHref) return null;
+function customerFromGroupCard({ raw, groupFields, terms, options, filters, now, groupText }) {
+  if (!raw?.text || !raw.authorHref) return { customer: null, reason: 'missing_text_or_author' };
   const cardAuthor = parseProfileLink(raw.authorHref);
   const cardDate = parseFacebookTime(raw.postedAt ?? raw.timeText, now);
-  if (!cardAuthor || !cardDate || !isWithinWindow(cardDate, options.xDays, now)) return null;
+  if (!cardAuthor) return { customer: null, reason: 'author_unparsed' };
+  if (!cardDate) return { customer: null, reason: 'time_unparsed' };
+  if (!isWithinWindow(cardDate, options.xDays, now)) return { customer: null, reason: 'outside_window' };
   const parsedCard = vehiclesFromPost(
     { text: raw.text, url: null, postedAt: cardDate.toISOString() },
     terms,
     options.exchangeRates,
   );
-  if (parsedCard.kind === 'ignore') return null;
+  if (parsedCard.kind === 'ignore') return { customer: null, reason: 'ignored_post' };
   const cardCountry = inferCountry({
     profileUrl: cardAuthor.profileUrl,
     nameText: raw.authorName ?? '',
     bioText: '',
     postsText: [raw.text],
-    groupText: groupFields.groupUrl ?? '',
+    groupText: groupText ?? groupFields.groupUrl ?? '',
   });
   let classified = classifyCustomerByTerms({
     headline: '',
@@ -1722,26 +1724,28 @@ function customerFromGroupCard({ raw, groupFields, terms, options, filters, now 
     } else if (parsedCard.kind === 'procure_intent') {
       classified = { customerType: 'procurement', confidence: 0.7, segment: 'b2b', language: null };
     } else {
-      return null;
+      return { customer: null, reason: 'unclassified' };
     }
   }
   if (classified.customerType === 'dealer'
     && String(cardCountry.countryCode || '').toUpperCase() === 'CN') {
     classified = { customerType: 'exporter', confidence: classified.confidence, segment: 'b2b', language: classified.language ?? null };
   }
-  if (classified.customerType === 'exporter' && !exporterAllowed(options, cardCountry)) return null;
+  if (classified.customerType === 'exporter' && !exporterAllowed(options, cardCountry)) {
+    return { customer: null, reason: 'exporter_filtered' };
+  }
   const buyerSeeking = parsedCard.kind === 'procure_intent' || parsedCard.kind === 'buy_intent'
     || classified.customerType === 'procurement' || classified.customerType === 'buyer';
   const authorMatches = classified.customerType === 'exporter'
     || matchesCountryFilters(cardCountry, filters)
     || (buyerSeeking && !cardCountry.countryCode);
-  if (!authorMatches) return null;
+  if (!authorMatches) return { customer: null, reason: `country_unmatched:${cardCountry.countryCode ?? 'unknown'}` };
   const scoredCard = scoreCustomer({
     customerType: classified.customerType,
     vehicles: parsedCard.vehicles,
     recentPosts: 1,
   });
-  return {
+  return { customer: {
     ...groupFields,
     uid: cardAuthor.userId || cardAuthor.profileUrl,
     name: cleanInline(raw.authorName) || null,
@@ -1782,7 +1786,7 @@ function customerFromGroupCard({ raw, groupFields, terms, options, filters, now 
     ...aggregateCommentStats([{ commentCount: raw.commentCount }]),
     lastPostAt: cardDate.toISOString(),
     vehicles: parsedCard.vehicles,
-  };
+  }, reason: null };
 }
 
 /**
@@ -3651,6 +3655,7 @@ export async function execute({ params, ctx }) {
                 continue;
               }
             }
+            let cardSkipReason = 'no_permalink';
             if (target.kind === 'group') {
               if (!raw.authorHref && Array.isArray(raw.hrefs)) {
                 for (const href of raw.hrefs) {
@@ -3661,20 +3666,19 @@ export async function execute({ params, ctx }) {
                   break;
                 }
               }
-              const cardCustomer = customerFromGroupCard({
-                raw, groupFields, terms, options, filters, now,
+              const groupText = `${groupFields.groupName ?? ''} ${groupFields.groupUrl ?? ''}`;
+              const cardResult = customerFromGroupCard({
+                raw, groupFields, terms, options, filters, now, groupText,
               });
-              if (cardCustomer) {
-                customers.push(cardCustomer);
+              if (cardResult?.customer) {
+                customers.push(cardResult.customer);
                 feedCustomers += 1;
                 continue;
               }
+              cardSkipReason = `no_permalink:${cardResult?.reason ?? 'null'}`;
             }
             feedStats.noPermalink += 1;
-            const dbg = target.kind === 'group'
-              ? `normalized:no_permalink:t${raw.text ? raw.text.length : 0}:a${raw.authorHref ? 1 : 0}:h${Array.isArray(raw.hrefs) ? raw.hrefs.length : 0}:tm${raw.timeText ? 1 : 0}:au${raw.postedAt ? 1 : 0}`
-              : 'normalized:no_permalink';
-            skipped.push({ stage: target.kind, target: hashRef(raw.text ?? target.url), reason: dbg.slice(0, 58) });
+            skipped.push({ stage: target.kind, target: hashRef(raw.text ?? target.url), reason: cardSkipReason.slice(0, 58) });
             continue;
           }
           if (target.kind === 'feed') feedCardsSeen += 1;
@@ -3789,7 +3793,7 @@ export async function execute({ params, ctx }) {
               nameText: cleanInline(pageInfo?.authorName) || raw.authorName || '',
               bioText: '',
               postsText: [text],
-              groupText: target.kind === 'group' ? target.url : '',
+              groupText: target.kind === 'group' ? `${groupFields.groupName ?? ''} ${target.url}` : '',
             });
             if (reviewOnly) {
               if (!matchesCountryFilters(country, filters)) {

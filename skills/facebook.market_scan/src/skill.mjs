@@ -56,7 +56,7 @@ import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs
 import { normalizeReelUrl, pickReelAuthorHref } from './reels.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.2.20';
+export const version = '0.2.21';
 
 /** 未指定群组地址时，source=group 遍历账号自己的群组信息流。 */
 const GROUP_FEED_URL = 'https://www.facebook.com/groups/feed/';
@@ -3657,11 +3657,13 @@ export async function execute({ params, ctx }) {
             }
             let cardSkipReason = 'no_permalink';
             if (target.kind === 'group') {
-              if (!raw.authorHref && Array.isArray(raw.hrefs)) {
+              if ((!raw.authorHref || !parseProfileLink(raw.authorHref)) && Array.isArray(raw.hrefs)) {
                 for (const href of raw.hrefs) {
                   const profile = parseProfileLink(href);
                   if (!profile) continue;
-                  if (/\/groups\//i.test(String(href))) continue;
+                  const rawHref = String(href || '');
+                  if (/^\/groups\/[^/]+\/?$/i.test(rawHref)) continue;
+                  if (/\/groups\/[^/]+\/(?:posts|permalink)\//i.test(rawHref)) continue;
                   raw.authorHref = profile.profileUrl;
                   break;
                 }

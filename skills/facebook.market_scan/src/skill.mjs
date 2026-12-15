@@ -56,7 +56,7 @@ import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs
 import { normalizeReelUrl, pickReelAuthorHref } from './reels.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.2.21';
+export const version = '0.2.22';
 
 /** 未指定群组地址时，source=group 遍历账号自己的群组信息流。 */
 const GROUP_FEED_URL = 'https://www.facebook.com/groups/feed/';
@@ -3677,7 +3677,9 @@ export async function execute({ params, ctx }) {
                 feedCustomers += 1;
                 continue;
               }
-              cardSkipReason = `no_permalink:${cardResult?.reason ?? 'null'}`;
+              const rawAu = String(raw.authorHref || '').replace(/^https?:\/\/[^/]+/i, '').slice(0, 18);
+              const rawH0 = String((raw.hrefs || []).find((h) => /\/user\/|profile\.php|^\/[A-Za-z]/.test(String(h))) || '').replace(/^https?:\/\/[^/]+/i, '').slice(0, 18);
+              cardSkipReason = `no_permalink:${cardResult?.reason ?? 'null'}:${rawAu}|${rawH0}`;
             }
             feedStats.noPermalink += 1;
             skipped.push({ stage: target.kind, target: hashRef(raw.text ?? target.url), reason: cardSkipReason.slice(0, 58) });

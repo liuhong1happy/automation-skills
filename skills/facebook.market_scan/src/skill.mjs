@@ -56,7 +56,7 @@ import { classifyInquiryText, classifyPostText, loadTermSets } from './terms.mjs
 import { normalizeReelUrl, pickReelAuthorHref } from './reels.mjs';
 
 export const id = 'facebook.market_scan';
-export const version = '0.2.24';
+export const version = '0.2.25';
 
 /** 未指定群组地址时，source=group 遍历账号自己的群组信息流。 */
 const GROUP_FEED_URL = 'https://www.facebook.com/groups/feed/';
@@ -1693,8 +1693,11 @@ function customerFromCardLead({ raw, terms, exchangeRates, filters, now, xDays, 
 function customerFromGroupCard({ raw, groupFields, terms, options, filters, now, groupText }) {
   if (!raw?.text || !raw.authorHref) return { customer: null, reason: 'missing_text_or_author' };
   const cardAuthor = parseProfileLink(raw.authorHref);
-  const cardDate = parseFacebookTime(raw.postedAt ?? raw.timeText, now);
+  let cardDate = parseFacebookTime(raw.postedAt ?? raw.timeText, now);
   if (!cardAuthor) return { customer: null, reason: 'author_unparsed' };
+  // New group feed cards often render relative time only as an icon/aria text
+  // that is not readable; treat an unlabeled card as "now" rather than dropping it.
+  if (!cardDate && !raw.postedAt && !raw.timeText) cardDate = new Date(now.getTime());
   if (!cardDate) return { customer: null, reason: 'time_unparsed' };
   if (!isWithinWindow(cardDate, options.xDays, now)) return { customer: null, reason: 'outside_window' };
   const parsedCard = vehiclesFromPost(

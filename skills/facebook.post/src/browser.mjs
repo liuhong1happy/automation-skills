@@ -14,6 +14,7 @@ import {
   cleanPostUrl,
   filterPageCandidates,
   isFacebookPostUrl,
+  looksLikeEmptyPagesPage,
   matchRiskControl,
   pageUrlForId,
   saysNoPages,
@@ -433,7 +434,17 @@ async function resolvePages(page, ctx, deadline, accountRef, excludePageIds = []
         const extracted = await ctx.sdk.abortable(page.evaluate(extractPageCandidates), ctx.signal);
         const items = filterPageCandidates(extracted?.anchors ?? [], undefined, { excludePageIds });
         if (items.length > 0) return { status: 'ok', items, errorCode: null };
-        if (saysNoPages(extracted?.bodyText ?? '')) { sawNoPages = true; break; }
+        const bodyText = extracted?.bodyText ?? '';
+        if (saysNoPages(bodyText)) { sawNoPages = true; break; }
+        // New 「Pages you manage」 empty state has no "no pages" copy; only
+        // treat it as empty after enough time for the client-rendered list
+        // (cold start can exceed 20s) and never while a loading hint shows.
+        const emptyDetectAfterMs = index === 0 ? 25000 : 10000;
+        if (Date.now() - startedAt >= emptyDetectAfterMs && looksLikeEmptyPagesPage(bodyText)) {
+          log(ctx, 'info', `pages list ${url} shows no managed pages`);
+          sawNoPages = true;
+          break;
+        }
         if (!reloaded && index === 0 && Date.now() - startedAt >= 15000) {
           reloaded = true;
           log(ctx, 'info', `no page links yet on ${url}; reloading once`);

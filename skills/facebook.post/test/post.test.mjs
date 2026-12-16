@@ -34,6 +34,8 @@ import {
   normalizeState,
   parseTarget,
   parseTargets,
+  saysNoPages,
+  looksLikeEmptyPagesPage,
 } from '../src/params.mjs';
 import { runPostWorkflow } from '../src/engine.mjs';
 import { execute, id, safeImagePath, version } from '../src/skill.mjs';
@@ -283,6 +285,21 @@ test('filterPageCandidates: keeps Pages, drops navigation and duplicates', async
   assert.equal(pages[4].name, 'China Used Car');
 });
 
+test('pages empty state: detects explicit copy and new Pages you manage layout', () => {
+  assert.equal(saysNoPages('You don\'t have any pages'), true);
+  assert.equal(saysNoPages('You manage 0 Pages'), true);
+  assert.equal(saysNoPages('Pages you manage\nCreate Page\nMeta Business Suite'), false);
+  assert.equal(
+    looksLikeEmptyPagesPage('Pages\nCreate Page\nMeta Business Suite\nPages you manage'),
+    true,
+  );
+  assert.equal(
+    looksLikeEmptyPagesPage('Pages you manage\nCreate Page\nLoading...'),
+    false,
+  );
+  assert.equal(looksLikeEmptyPagesPage('Pages you manage'), false);
+});
+
 test('matchRiskControl: detects limit/checkpoint/captcha text', () => {
   assert.ok(matchRiskControl("You're temporarily restricted from posting."));
   assert.ok(matchRiskControl('Security check required'));
@@ -413,6 +430,41 @@ test('page enumeration failure: partial result, never success', async () => {
   assert.equal(result.errorCode, 'pages_enumeration_failed');
   assert.equal(result.enumeration.pages.status, 'failed');
   assert.equal(result.targets.length, 0);
+  assert.equal(calls.publish.length, 0);
+});
+
+test('no managed pages with target=all: ignore pages, post only personal, status ok', async () => {
+  const { ctx } = makeCtx();
+  const { adapter, calls } = makeAdapter({
+    enumeration: {
+      personal: { status: 'ok', url: 'https://www.facebook.com/me', name: 'Me' },
+      pages: { status: 'empty', items: [], errorCode: null },
+    },
+  });
+  const result = await run(options({ target: 'all', dryRun: false }), adapter, ctx);
+
+  assert.equal(result.status, 'ok');
+  assert.equal(result.errorCode, null);
+  assert.equal(result.enumeration.pages.status, 'empty');
+  assert.deepEqual(result.targets.map((receipt) => [receipt.target, receipt.status]), [
+    ['personal', 'posted'],
+  ]);
+  assert.deepEqual(calls.publish.map((call) => call.target.target), ['personal']);
+});
+
+test('no managed pages with target=all_pages: empty result without personal fallback', async () => {
+  const { ctx } = makeCtx();
+  const { adapter, calls } = makeAdapter({
+    enumeration: {
+      personal: { status: 'not_requested' },
+      pages: { status: 'empty', items: [], errorCode: null },
+    },
+  });
+  const result = await run(options({ target: 'all_pages', dryRun: false }), adapter, ctx);
+
+  assert.equal(result.status, 'empty');
+  assert.equal(result.emptyReason, 'no_targets');
+  assert.equal(result.errorCode, 'no_targets');
   assert.equal(calls.publish.length, 0);
 });
 

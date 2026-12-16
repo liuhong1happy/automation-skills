@@ -742,8 +742,23 @@ export function filterPageCandidates(rawCandidates, baseUrl = 'https://www.faceb
 /** true 表示页面明确说「还没有公共主页」，区别于枚举失败。 */
 export function saysNoPages(bodyText) {
   if (typeof bodyText !== 'string') return false;
-  return /(?:don't|do not|haven't|have not) (?:have|created) any pages|no pages yet|you don't have any pages|你(?:还)?没有(?:任何)?(?:公共)?主页|尚未创建(?:任何)?主页/i
+  return /(?:don't|do not|haven't|have not) (?:have|created|manage|admin(?:ister)?) any pages|you manage 0 pages|0 pages you manage|no pages(?: yet| to show| found)?|you don't have any pages|你(?:还)?没有(?:任何)?(?:公共)?主页|尚未创建(?:任何)?主页|暂无(?:任何)?(?:公共)?主页|你管理(?:了)?\s*0\s*个?主页/i
     .test(bodyText);
+}
+
+/**
+ * 2026-12 新版「Pages you manage」空列表页：页面只渲染标题和左侧 Create Page
+ * 菜单，没有「还没有主页」文案，但也没有任何主页卡片。仅在没有加载提示时成立，
+ * 调用方仍需等足够长的渲染窗口再判定，避免把慢加载误判为空。
+ */
+export function looksLikeEmptyPagesPage(bodyText) {
+  if (typeof bodyText !== 'string') return false;
+  const text = bodyText.replace(/\s+/g, ' ').trim();
+  if (text === '') return false;
+  if (/(?:loading|加载中|正在加载|please wait)/i.test(text)) return false;
+  const hasManageHeading = /pages you manage|你管理的(?:公共)?主页|管理的公共主页/i.test(text);
+  const hasManageChrome = /create page|create a page|创建公共主页|新建公共主页|新建主页/i.test(text);
+  return hasManageHeading && hasManageChrome;
 }
 
 export function isFacebookPostUrl(raw) {

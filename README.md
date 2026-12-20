@@ -62,7 +62,13 @@ skills/<skill-id>/
 | `instagram.collect` | collect | 否 | Instagram 个人主页/话题页帖子与评论采集（只读，输出 people 证据） |
 | `tiktok.collect` | collect | 否 | TikTok 个人主页/单条视频与评论采集（只读，输出 people 证据） |
 | `youtube.collect` | collect | 否 | YouTube 频道视频或单条视频评论采集（只读，输出 people 证据） |
-| `jiji.listing_collect` | collect | 否 | Jiji 车源/询价线索采集 |
+| `jiji.listing_collect` | collect | 否 | Jiji 只采不发：批量搜索/列表车源 + 详情页回复/询价（输出 items/replies） |
+| `nairaland.board_collect` | collect | 否 | Nairaland 版块/搜索列表页翻页采集（标题、摘要、回复数、意向分类） |
+| `africar.listing_collect` | collect | 否 | AfriCar 五国站车辆列表/详情采集（站点语言/本币） |
+| `drccars.listing_collect` | collect | 否 | DRCCARS（刚果金法语站）车辆列表/详情采集 |
+| `reddit.collect` | collect | 否 | Reddit 子版块/搜索帖子与前 N 条评论采集（只读，不发帖/评论/投票/私信） |
+| `reddit.lead_analyze` | collect | 否 | Reddit 线索分析（求购买家/经销商/进口商/询价 + 证据链接） |
+| `report.monthly` | diagnostics | 否 | 把月度聚合指标渲染成中文热销车型月报（纯计算，缺指标显式标记） |
 | `jiji.listing_publish` | publish | **是** | Jiji 车源发布（默认只预览） |
 | `nairaland.thread_collect` | collect | 否 | Nairaland 单帖正文与回复采集 |
 | `nairaland.reply` | publish | **是** | Nairaland 回帖（默认只预览） |

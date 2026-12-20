@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
   "id": "autosandcartalk.collect",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "name": "Autos and Car Talk 采集",
   "summary": "用已登录的持久 Chrome 打开 Autos and Car Talk 版块或搜索结果页，抽取帖子标题、链接、作者、发帖时间与摘要。只读。",
-  "description": "Autos and Car Talk（autosandcartalk.com）是 XenForo 2 论坛，部分版块需要登录后才能浏览。本 skill 走 runner 注入的持久 Chrome profile（复用登录态与 Cloudflare 放行凭据），从版块页或搜索结果页抽取帖子列表。只读，不点赞、不回帖、不发帖。错误码：url_not_allowed（非站点主机/非法 URL）、not_a_board_page（传了分类页而非版块页）、account_not_logged_in（需要登录但未登录）、browser_launch_failed、page_load_timeout、selector_timeout（页面结构无法识别）、need_human（Cloudflare 挑战超过 15 秒）。空版块返回 count=0，与失败严格区分。",
+  "description": "Autos and Car Talk（autosandcartalk.com）是 XenForo 2 论坛，部分版块需要登录后才能浏览。本 skill 走 runner 注入的持久 Chrome profile（复用登录态与 Cloudflare 放行凭据），从版块页或搜索结果页抽取帖子列表。只读，不点赞、不回帖、不发帖。错误码：url_not_allowed（非站点主机/非法 URL）、not_a_board_page（传了分类页而非版块页）、account_not_logged_in（需要登录但未登录）、browser_launch_failed、page_load_timeout、selector_timeout（页面结构无法识别）、need_human（Cloudflare 挑战超过 15 秒）。空版块返回 count=0，与失败严格区分。\n\nv0.1.1 起在不改变原有输出字段的前提下追加统一市场信号 items[]（site=autosandcartalk, sourceType=forum_post），字段含 brand/model/year/price/currency/condition/relationType/confidence/evidenceUrl/raw，供服务端写入 ops.market_signal。",
   "icon": "icon.svg",
   "category": "collect",
   "tags": [
@@ -81,6 +81,11 @@
       "name": "count",
       "type": "integer",
       "description": "实际条数；0 表示页面正常但没有帖子"
+    },
+    {
+      "name": "items",
+      "type": "array<{site,sourceType,url,postedAt,authorName,authorUrl,countryCode,language,text,title,brand,model,year,price,currency,condition,relationType,confidence,evidenceUrl,raw}>",
+      "description": "统一市场信号条目（site=autosandcartalk, sourceType=forum_post, countryCode=NG, language=en）：标题+摘要启发式解析品牌/车型/年款/价格与 sell/buy/procurement 意向，默认 sell 置信度 0.55；原有 posts 字段保持不变"
     }
   ],
   "permissions": [

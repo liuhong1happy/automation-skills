@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
   "id": "youtube.collect",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "name": "YouTube 视频采集",
   "summary": "只读采集 YouTube 频道或单条视频：频道视频 URL、标题、发布时间；视频 target 可选读取前 N 条评论；输出视频与频道/评论者 people 证据，最多 50 条。",
-  "description": "用持久 Chrome profile 打开 YouTube：频道目标先归一为 /@handle（或 /channel/<id>、/c/<name>、/user/<name>）并打开 /videos 页，在有界轮次内滚动收集视频 URL、标题与相对发布时间；单条视频目标打开 watch 页读取标题、发布时间、频道，includeComments=true 时滚动评论区读取前 maxComments 条评论。只读：不点赞、不评论、不订阅、不登录。\n\nchannel 目标不支持 includeComments：不会为每条频道视频额外打开 watch 页，返回时在 skipped 记 comments_require_video_target；需要评论请把 target 换成具体 watch URL。\n\nxDays 只过滤发布时间可解析的视频；时间缺失的视频保留并计入 stats.timeUnknown。按视频 URL 去重，超过 limit 的条目记 limit_reached；0 条视频是有效结果（count=0），页面完全找不到视频容器才是 selector_timeout。\n\npeople[] 按频道作者/评论者的频道 URL（退回 uid/name）合并，evidence[] 固定为 {type,text,url}，type 取 post / comment / profile，最多 5 条、每条文本截断 500 字符，可直接交给线索入库流程。\n\n同意页（Before you continue to YouTube）、年龄门、\"Sign in to confirm you're not a bot\" 一律抛 need_human，不自动登录、不绕过验证。\n\n错误码：url_not_allowed（非 https / 非 YouTube 主机 / 非频道或视频页）、invalid_params（参数校验失败）、page_load_timeout（导航超时或页面读取失败）、selector_timeout（页面可访问但找不到视频容器）、browser_launch_failed（Chrome 启动失败）、need_human（同意页/年龄门/机器人验证）。",
+  "description": "用持久 Chrome profile 打开 YouTube：频道目标先归一为 /@handle（或 /channel/<id>、/c/<name>、/user/<name>）并打开 /videos 页，在有界轮次内滚动收集视频 URL、标题与相对发布时间；单条视频目标打开 watch 页读取标题、发布时间、频道，includeComments=true 时滚动评论区读取前 maxComments 条评论。只读：不点赞、不评论、不订阅、不登录。\n\nchannel 目标不支持 includeComments：不会为每条频道视频额外打开 watch 页，返回时在 skipped 记 comments_require_video_target；需要评论请把 target 换成具体 watch URL。\n\nxDays 只过滤发布时间可解析的视频；时间缺失的视频保留并计入 stats.timeUnknown。按视频 URL 去重，超过 limit 的条目记 limit_reached；0 条视频是有效结果（count=0），页面完全找不到视频容器才是 selector_timeout。\n\npeople[] 按频道作者/评论者的频道 URL（退回 uid/name）合并，evidence[] 固定为 {type,text,url}，type 取 post / comment / profile，最多 5 条、每条文本截断 500 字符，可直接交给线索入库流程。\n\n同意页（Before you continue to YouTube）、年龄门、\"Sign in to confirm you're not a bot\" 一律抛 need_human，不自动登录、不绕过验证。\n\n错误码：url_not_allowed（非 https / 非 YouTube 主机 / 非频道或视频页）、invalid_params（参数校验失败）、page_load_timeout（导航超时或页面读取失败）、selector_timeout（页面可访问但找不到视频容器）、browser_launch_failed（Chrome 启动失败）、need_human（同意页/年龄门/机器人验证）。\n\nv0.1.1 起在不改变原有输出字段的前提下追加统一市场信号映射：items[]（site=youtube, sourceType=video）与 replies[]（site=youtube, sourceType=comment），供服务端写入 ops.market_signal；文案/评论里的车辆品牌、车型、年款、价格与 sell/buy/procurement/price_ask 意向均为启发式低置信度标注（默认 0.4）。",
   "icon": "icon.svg",
   "category": "collect",
   "tags": [
@@ -148,6 +148,16 @@
       "name": "tookMs",
       "type": "integer",
       "description": "总耗时（毫秒）"
+    },
+    {
+      "name": "items",
+      "type": "array<{site,sourceType,url,postedAt,authorName,authorUrl,countryCode,language,text,title,brand,model,year,price,currency,condition,relationType,confidence,evidenceUrl,raw}>",
+      "description": "统一市场信号条目（site=youtube, sourceType=video）：文案启发式解析品牌/车型/年款/价格，意向默认 sell（低置信度 0.4），命中求购/采购/询价关键词相应标注；原有 posts/people 字段保持不变"
+    },
+    {
+      "name": "replies",
+      "type": "array<{site,sourceType,postUrl,url,authorName,authorUrl,text,postedAt,relationType,confidence,evidenceUrl,raw}>",
+      "description": "统一评论信号（site=youtube, sourceType=comment）：仅 includeComments=true 且采集到评论时非空；询价 how much/price? 归 price_ask，求购归 buy，否则 sell（低置信度）"
     }
   ],
   "permissions": [

@@ -1,0 +1,121 @@
+{
+  "schemaVersion": 1,
+  "id": "drccars.listing_collect",
+  "version": "0.1.0",
+  "name": "DRCCARS 车源采集",
+  "summary": "只读采集 DRCCARS（drccars.com，刚果金法语 Next.js 分类站）在售车辆列表：优先解析 Next.js 内嵌 JSON（initialCars）或页面自取的 API JSON，DOM 卡片兜底；输出统一市场信号 items[]（fr/CD）。",
+  "description": "只读采集 DRCCARS（drccars.com，刚果金法语分类站）车辆列表，默认地址 https://www.drccars.com/cars。用持久 Chrome profile（默认 drccars-main，headless 默认 true）打开列表页：优先从 Next.js RSC 流里的 \"initialCars\":[...] 读取完整车辆 JSON（id/title/price/make/model/year/type/province/city/currency/condition/mileage/created_at 等），其次采用页面自身请求到的 /api 或 Supabase rest/v1/cars 响应 JSON，最后用 article.listing-card DOM 卡片（标题、当前价格、年份、车况）兜底；过滤 is_sold 与 rental 广告。includeDetails=true 时逐条只读打开 /cars/<id> 补全 Description、Localisation（城市）、État、Vendeur、Publié 等字段。每台车映射成统一市场信号 items[]：{site:'drccars', sourceType:'listing', url, postedAt, authorName, authorUrl, countryCode:'CD', language:'fr', text, title, brand, model, year, price, currency(USD/CDF), condition, relationType, confidence, evidenceUrl, raw{id,province,city,mileage,transmission,fuelType,type,priceText,conditionText,sellerName,postedAtText,listingType}}；价格按原币种解析（USD/$/CDF/FC），品牌/车型/年款按字段或标题启发式解析，relationType 命中 recherche / achat / wanted / buying 等求购字样归 buy，批量/批发/进货归 procurement，默认 sell。输出 {site, url, items, count, source}。0 条结果返回 count=0；页面结构异常抛 selector_timeout。错误码：url_not_allowed（非 drccars.com / www.drccars.com 主机、非法 URL 或带凭据）、invalid_params、browser_launch_failed、page_load_timeout（导航超时/HTTP 4xx/5xx）、selector_timeout、need_human（Cloudflare 挑战超过 15 秒）、rate_limited（HTTP 429 或站点维护/限流提示）。只读：不登录、不发帖、不提交任何表单。",
+  "icon": "icon.svg",
+  "category": "collect",
+  "tags": [
+    "drccars",
+    "刚果金",
+    "车源",
+    "采集",
+    "只读",
+    "法语"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://www.drccars.com/cars",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": false,
+  "accountRef": "drccars-main",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 180000,
+    "maxMs": 600000
+  },
+  "params": [
+    {
+      "name": "url",
+      "type": "string(uri)",
+      "required": false,
+      "default": "https://www.drccars.com/cars",
+      "description": "DRCCARS 车辆列表页，默认 https://www.drccars.com/cars；只允许 drccars.com / www.drccars.com"
+    },
+    {
+      "name": "maxItems",
+      "type": "integer",
+      "required": false,
+      "default": 20,
+      "description": "最多采集条数，默认 20，范围 1–100"
+    },
+    {
+      "name": "includeDetails",
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "默认 false；true 时逐条打开详情页补全描述/城市/车况/卖家/发布时间"
+    },
+    {
+      "name": "headless",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "默认 true；与有头模式共用 drccars-main profile"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 180000,
+      "description": "执行预算，默认 180000，范围 5000–600000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "site",
+      "type": "string",
+      "description": "固定 drccars.com"
+    },
+    {
+      "name": "url",
+      "type": "string(uri)",
+      "description": "实际采集的列表页地址"
+    },
+    {
+      "name": "items",
+      "type": "array<{site,sourceType,url,postedAt,authorName,authorUrl,countryCode,language,text,title,brand,model,year,price,currency,condition,relationType,confidence,evidenceUrl,raw}>",
+      "description": "统一市场信号条目（site=drccars, sourceType=listing, language=fr, countryCode=CD）"
+    },
+    {
+      "name": "count",
+      "type": "integer",
+      "description": "实际条数；0 表示页面正常但没有车源"
+    },
+    {
+      "name": "source",
+      "type": "string",
+      "description": "列表数据来源：embedded（RSC initialCars）/ json（页面 API 响应）/ dom（卡片兜底）/ none"
+    }
+  ],
+  "permissions": [
+    "network:drccars.com",
+    "account:drccars-main"
+  ],
+  "sites": [
+    "drccars.com"
+  ],
+  "install": {
+    "source": "market",
+    "verified": false,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  },
+  "files": [
+    "icon.svg",
+    "src/lib.mjs",
+    "src/skill.mjs"
+  ]
+}

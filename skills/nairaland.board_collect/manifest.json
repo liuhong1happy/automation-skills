@@ -1,0 +1,131 @@
+{
+  "schemaVersion": 1,
+  "id": "nairaland.board_collect",
+  "version": "0.1.0",
+  "name": "Nairaland 版块采集",
+  "summary": "只读采集 Nairaland 版块或搜索结果列表页：标题、链接、作者、发帖时间、回复数与摘要，自动翻页，输出统一市场信号 items[]（配合 nairaland.thread_collect 取正文）。",
+  "description": "只读采集 Nairaland（nairaland.com）版块页或搜索结果页的帖子列表：用持久 Chrome profile（ctx.sdk.ensureProfileDir('nairaland-main')，headless 默认 false）打开 url（或 urls[] 多个入口，最多 20 个），抽取每条主题的标题、绝对链接、作者/作者主页、发帖时间、回复数与摘要；按「next / 下一页页码」在版块/搜索页内翻页，每个入口最多 maxPages（默认 1，1–10）页，按帖子 URL 去重，最多 maxItems（默认 30，1–100）条。输出统一市场信号 items[]：{site:'nairaland', sourceType:'forum_post', url, postedAt, authorName, authorUrl, countryCode:'NG', language:'en', text(title + 摘要), title, brand, model, year, price, currency, condition, relationType, confidence, evidenceUrl, raw}；relationType 默认 sell，命中 wanted/buying/looking for/need/request 归 buy，批量/批发/供货/进口请求归 procurement；品牌/车型/年款/价格按标题+摘要启发式解析，不确定给 null。同时输出 boardUrl、urls、count、pagesFetched。0 条（页面明确无结果）返回 count=0，不静默吞掉结构异常：找不到帖子行抛 selector_timeout。错误码：url_not_allowed（非 nairaland.com / www.nairaland.com 主机、帖子详情页或缺少 url/urls）、invalid_params（参数类型错误/urls 超过 20 个）、page_load_timeout（导航超时或 HTTP 4xx/5xx）、selector_timeout（页面结构无法识别）、browser_launch_failed（Chrome 启动失败）、need_human（Cloudflare 挑战超过 15 秒或要求人工验证）。只读：不登录、不发帖、不回帖、不点赞。",
+  "icon": "icon.svg",
+  "category": "collect",
+  "tags": [
+    "nairaland",
+    "forum",
+    "版块",
+    "采集",
+    "只读",
+    "尼日利亚"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://www.nairaland.com/autos",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": false,
+  "accountRef": "nairaland-main",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 180000,
+    "maxMs": 600000
+  },
+  "params": [
+    {
+      "name": "url",
+      "type": "string(uri)",
+      "required": true,
+      "description": "Nairaland 版块或搜索列表页，如 https://www.nairaland.com/autos 或 https://www.nairaland.com/search?q=toyota；只允许 nairaland.com / www.nairaland.com（不接受帖子详情页）；也可用 urls 数组提供多个入口"
+    },
+    {
+      "name": "urls",
+      "type": "array<string(uri)>",
+      "required": false,
+      "description": "可选：多个版块/搜索列表页（最多 20 个），与 url 合并去重"
+    },
+    {
+      "name": "maxPages",
+      "type": "integer",
+      "required": false,
+      "default": 1,
+      "description": "每个入口最多翻页数，默认 1，范围 1–10"
+    },
+    {
+      "name": "maxItems",
+      "type": "integer",
+      "required": false,
+      "default": 30,
+      "description": "最多采集主题数，默认 30，范围 1–100"
+    },
+    {
+      "name": "headless",
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "默认 false；Nairaland 有 Cloudflare，建议用已过验证的持久 profile 有头运行"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 180000,
+      "description": "执行预算，默认 180000，范围 30000–600000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "site",
+      "type": "string",
+      "description": "固定 nairaland.com"
+    },
+    {
+      "name": "boardUrl",
+      "type": "string(uri)",
+      "description": "第一个实际采集的版块/搜索页地址"
+    },
+    {
+      "name": "urls",
+      "type": "array<string(uri)>",
+      "description": "本次采集的全部入口地址"
+    },
+    {
+      "name": "items",
+      "type": "array<{site,sourceType,url,postedAt,authorName,authorUrl,countryCode,language,text,title,brand,model,year,price,currency,condition,relationType,confidence,evidenceUrl,raw}>",
+      "description": "统一市场信号条目（site=nairaland, sourceType=forum_post）；抽不到的字段为 null"
+    },
+    {
+      "name": "count",
+      "type": "integer",
+      "description": "实际条数；0 表示页面正常但没有主题"
+    },
+    {
+      "name": "pagesFetched",
+      "type": "integer",
+      "description": "实际打开并抽取的页面数"
+    }
+  ],
+  "permissions": [
+    "network:nairaland.com",
+    "account:nairaland-main"
+  ],
+  "sites": [
+    "nairaland.com"
+  ],
+  "install": {
+    "source": "market",
+    "verified": false,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  },
+  "files": [
+    "icon.svg",
+    "src/lib.mjs",
+    "src/skill.mjs"
+  ]
+}

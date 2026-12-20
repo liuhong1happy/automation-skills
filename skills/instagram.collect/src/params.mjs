@@ -653,6 +653,8 @@ export function finalizeCollect(input = {}) {
       : null,
     posts: limited,
     people,
+    items: buildMarketItems(limited, { site: MARKET_SITE }),
+    replies: buildMarketReplies(limited, { site: MARKET_SITE }),
     count: limited.length,
     peopleCount: people.length,
     skipped: normalizeSkipped(skipped),
@@ -699,3 +701,288 @@ export function normalizeParams(raw) {
 }
 
 export { cleanText, stringOrNull };
+
+// ---------------------------------------------------------------------------
+// 统一市场信号映射（v0.3.1 ops.market_signal）：在保留既有输出字段的同时，
+// 追加 items[]（帖子/视频 → 车辆与意向线索，低置信度标注）与 replies[]（评论）。
+// ---------------------------------------------------------------------------
+
+const MARKET_SITE = 'instagram';
+const MARKET_BRANDS = [
+  ['Toyota', ['toyota']], ['Lexus', ['lexus']], ['Honda', ['honda']],
+  ['Mercedes-Benz', ['mercedes-benz', 'mercedes benz', 'mercedes', 'benz', 'merc']],
+  ['BMW', ['bmw']], ['Audi', ['audi']], ['Volkswagen', ['volkswagen', 'vw']],
+  ['Ford', ['ford']], ['Nissan', ['nissan']], ['Hyundai', ['hyundai']], ['Kia', ['kia']],
+  ['Peugeot', ['peugeot']], ['Mitsubishi', ['mitsubishi']], ['Chevrolet', ['chevrolet', 'chevy']],
+  ['Land Rover', ['land rover', 'landrover', 'range rover', 'rangerover']], ['Jeep', ['jeep']],
+  ['Mazda', ['mazda']], ['Subaru', ['subaru']], ['Isuzu', ['isuzu']], ['Suzuki', ['suzuki']],
+  ['Renault', ['renault']], ['Dacia', ['dacia']], ['Citroen', ['citroen', 'citroën']],
+  ['Volvo', ['volvo']], ['Porsche', ['porsche']], ['Tesla', ['tesla']], ['GMC', ['gmc']],
+  ['Dodge', ['dodge']], ['Chery', ['chery']], ['Geely', ['geely']], ['BYD', ['byd']],
+  ['MG', ['mg']], ['Haval', ['haval']], ['Great Wall', ['great wall', 'gwm']],
+  ['Changan', ['changan']], ['Jetour', ['jetour']], ['GAC', ['gac']], ['JAC', ['jac']],
+  ['Foton', ['foton']], ['Sinotruk', ['sinotruk', 'howo']], ['Shacman', ['shacman']],
+  ['Zeekr', ['zeekr']], ['XPeng', ['xpeng']], ['NIO', ['nio']],
+];
+const MARKET_MODEL_STOP = new Set([
+  'for', 'sale', 'selling', 'sell', 'buy', 'buying', 'wanted', 'want', 'need', 'needed', 'urgent',
+  'swap', 'call', 'whatsapp', 'dm', 'pm', 'price', 'negotiable', 'cheap', 'clean', 'neat',
+  'registered', 'tokunbo', 'foreign', 'nigerian', 'accident', 'free', 'direct', 'owner', 'with',
+  'and', 'in', 'at', 'on', 'to', 'from', 'of', 'the', 'a', 'an', 'only', 'full', 'low', 'mileage',
+  'automatic', 'manual', 'petrol', 'diesel', 'leather', 'papers', 'duty', 'cleared', 'car', 'cars',
+  'vehicle', 'vehicles', 'suv', 'sedan', 'available', 'now', 'new', 'used', 'black', 'white',
+  'silver', 'grey', 'gray', 'red', 'blue', 'green', 'yellow', 'brown', 'gold', 'orange', 'beige',
+  'like', 'brand', 'very', 'hot', 'fresh', 'bank', 'loan', 'request', 'bulk', 'wholesale',
+]);
+
+function marketEscape(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** 从社交文案启发式解析 { brand, model, year }，不确定返回 null。 */
+export function parseMarketVehicleFields(text) {
+  const out = { brand: null, model: null, year: null };
+  if (typeof text !== 'string' || text.trim() === '') return out;
+  const clean = text.replace(/\s+/g, ' ').trim();
+  const yearRe = /\b(19[7-9]\d|20[0-2]\d)\b/g;
+  let ym;
+  while ((ym = yearRe.exec(clean)) !== null) {
+    const after = clean.slice(ym.index + ym[0].length, ym.index + ym[0].length + 8).toLowerCase();
+    const before = ym.index > 0 ? clean[ym.index - 1] : '';
+    if (before === '.' || before === ',' || before === '₦') continue;
+    if (/^\s*(cc|km|kms|miles?|mi|hp|kw|litres?|liters?|l\b|m\b)\b/.test(after)) continue;
+    if (Number(ym[0]) <= 2027) { out.year = Number(ym[0]); break; }
+  }
+  const lower = clean.toLowerCase();
+  let best = null;
+  for (const [brand, aliases] of MARKET_BRANDS) {
+    for (const alias of aliases) {
+      const re = new RegExp(`(^|[^a-z0-9])${marketEscape(alias)}(?![a-z0-9])`, 'i');
+      const match = re.exec(lower);
+      if (!match) continue;
+      const index = match.index + match[1].length;
+      if (!best || index < best.index || (index === best.index && alias.length > best.alias.length)) {
+        best = { brand, index, alias };
+      }
+    }
+  }
+  if (!best) return out;
+  out.brand = best.brand;
+  let rest = clean.slice(best.index + best.alias.length).replace(/^[\s\-–—:.,]+/, '');
+  rest = rest.split(/\s+[|–—]\s+|[|,;()[\]{}!?\n]/)[0] || '';
+  const tokens = [];
+  for (const rawToken of rest.split(/\s+/).filter(Boolean)) {
+    const token = rawToken.replace(/^[-–—:]+|[-–—:]+$/g, '');
+    if (token === '') continue;
+    const lowered = token.toLowerCase().replace(/[.]+$/, '');
+    if (MARKET_MODEL_STOP.has(lowered)) break;
+    if (/^(19[7-9]\d|20[0-2]\d)$/.test(token)) continue;
+    if (/^\d+(?:\.\d+)?(?:k|m)$/i.test(token)) break;
+    if (!/[a-z0-9]/i.test(token)) break;
+    tokens.push(token);
+    if (tokens.length >= 3) break;
+  }
+  if (tokens.length > 0) out.model = tokens.join(' ');
+  return out;
+}
+
+const MARKET_CURRENCY_TOKENS = [
+  ['NGN', /₦|\bngn\b|\bnaira\b/i], ['LRD', /\blrd\b|l\$/i], ['GMD', /\bgmd\b|\bdalasis?\b/i],
+  ['AOA', /\baoa\b|\bkz\b|\bkwanzas?\b/i], ['CDF', /\bcdf\b|\bfc\b|\bfrancs?\s+congolais\b/i],
+  ['XOF', /\bxof\b/i], ['XAF', /\bxaf\b/i], ['EUR', /€|\beur\b|\beuros?\b/i],
+  ['GBP', /£|\bgbp\b|\bpounds?\b/i], ['USD', /\busd\b|\bus\s?\$|\$|\bdollars?\b/i],
+];
+const MARKET_MULTIPLIERS = Object.freeze({ k: 1e3, m: 1e6, b: 1e9 });
+
+/** 解析价格文本为 { amount, currency }（多币种/千分位/缩写倍数）。 */
+export function parseMarketPriceText(raw, defaultCurrency = null) {
+  if (raw === null || raw === undefined) return { amount: null, currency: null };
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw) || raw < 0) return { amount: null, currency: null };
+    return { amount: Math.round(raw), currency: defaultCurrency };
+  }
+  if (typeof raw !== 'string') return { amount: null, currency: null };
+  const text = raw.trim();
+  if (text === '') return { amount: null, currency: null };
+  const lower = text.toLowerCase();
+  let currency = null;
+  for (const [cur, re] of MARKET_CURRENCY_TOKENS) {
+    if (re.test(lower)) { currency = cur; break; }
+  }
+  if (!currency && /\bfcfa\b|\bcfa\b/i.test(lower)) currency = ['XAF', 'XOF'].includes(defaultCurrency) ? defaultCurrency : 'XOF';
+  if (!currency) currency = defaultCurrency;
+  const cleaned = lower
+    .replace(/₦|naira|ngn|gmd|dalasis?|lrd|\bl\s?\$|aoa|\bkz\b|kwanzas?|cdf|fcfa|cfa|\bfc\b|xof|xaf|usd|\bus\s?\$|\$|dollars?|€|\beur\b|euros?|£|\bgbp\b|pounds?/g, ' ')
+    .replace(/\bmilliards?\b|\bbillions?\b/g, 'b')
+    .replace(/\bmillions?\b|\bmilh(?:ão|ões|ao|oes)\b/g, 'm')
+    .replace(/\bmille\b|\bthousand\b|\bmil\b/g, 'k');
+  const match = cleaned.match(/\d[\d\s.,]*\s*(?:[kmb]\b)?/);
+  if (!match) return { amount: null, currency };
+  let token = match[0].trim();
+  let multiplier = 1;
+  const mult = token.match(/([kmb])\s*$/);
+  if (mult) { multiplier = MARKET_MULTIPLIERS[mult[1]]; token = token.slice(0, mult.index).trim(); }
+  token = token.replace(/\s+/g, '').replace(/[.,]+$/, '');
+  if (token === '' || !/\d/.test(token)) return { amount: null, currency };
+  const hasComma = token.includes(',');
+  const hasDot = token.includes('.');
+  let normalized;
+  if (hasComma && hasDot) {
+    normalized = token.lastIndexOf(',') > token.lastIndexOf('.')
+      ? token.replace(/\./g, '').replace(/,/g, '.')
+      : token.replace(/,/g, '');
+  } else if (hasComma) {
+    normalized = /^\d{1,3}(,\d{3})+$/.test(token) || !/^\d+,\d{1,2}$/.test(token)
+      ? token.replace(/,/g, '') : token.replace(',', '.');
+  } else if (hasDot) {
+    normalized = /^\d{1,3}(\.\d{3})+$/.test(token) ? token.replace(/\./g, '') : token;
+  } else {
+    normalized = token;
+  }
+  const value = Number(normalized);
+  if (!Number.isFinite(value) || value < 0) return { amount: null, currency };
+  return { amount: Math.round(value * multiplier), currency };
+}
+
+/** 从文案里找价格（优先带币种符号/price 关键字/千分位或缩写倍数，避免把年款当价格）。 */
+export function extractMarketPrice(raw, defaultCurrency = null) {
+  if (typeof raw !== 'string' || raw.trim() === '') return { amount: null, currency: null };
+  const text = raw.replace(/\s+/g, ' ');
+  const cur = '(?:₦|NGN|Naira|GMD|Dalasis?|LRD|L\\$|AOA|Kz|Kwanza(?:s)?|XOF|XAF|FCFA|CFA|CDF|FC|USD|US\\$|\\$|EUR|€|GBP|£)';
+  const num = '(\\d[\\d.,]*(?:\\s*(?:[kKmMbB]|million|mille|milliard|billion)\\b)?)';
+  for (const re of [new RegExp(`${cur}\\s*${num}`, 'i'), new RegExp(`${num}\\s*${cur}`, 'i')]) {
+    const match = text.match(re);
+    if (!match) continue;
+    const parsed = parseMarketPriceText(match[0], defaultCurrency);
+    if (parsed.amount !== null) return parsed;
+  }
+  const keyword = text.match(/(?:price|prix|pre[çc]o|cost|asking)\s*[:\-]?\s*(\d[\d\s.,]*(?:\s*(?:[kKmMbB]|million|thousand|mille)\b)?)/i);
+  if (keyword) {
+    const parsed = parseMarketPriceText(keyword[1], defaultCurrency);
+    if (parsed.amount !== null) return parsed;
+  }
+  const grouped = text.match(/\b(\d+(?:[.,]\d{3})+(?:[.,]\d{1,2})?)\b/);
+  if (grouped) {
+    const parsed = parseMarketPriceText(grouped[1], defaultCurrency);
+    if (parsed.amount !== null && parsed.amount >= 100) return parsed;
+  }
+  const abbreviated = text.match(/\b(\d+(?:\.\d+)?\s*(?:[kKmM]|million|thousand)\b)/);
+  if (abbreviated) {
+    const parsed = parseMarketPriceText(abbreviated[1], defaultCurrency);
+    if (parsed.amount !== null) return parsed;
+  }
+  return { amount: null, currency: null };
+}
+
+export function detectMarketCondition(text) {
+  if (typeof text !== 'string' || text.trim() === '') return null;
+  if (/\b(brand[\s-]?new|neuf|neuve|novo|nova|zero[\s-]?km)\b/i.test(text)) return 'new';
+  if (/\b(used|occasion|tokunbo|foreign\s+used|nigerian\s+used|second[\s-]?hand|usado|seminovo)\b/i.test(text)) return 'used';
+  return null;
+}
+
+const MARKET_PROCUREMENT_RE = /\b(bulk|wholesale|wholesaler|procurement|procure|tender|fleet\s+order|container\s+order|large\s+quantit(?:y|ies)|in\s+quantit(?:y|ies)|sourcing|en\s+gros|grosso|atacado)\b|\b(?:need|needed|want|wanted|looking\s+for|seeking|request(?:ing)?)\b[^.!?\n]{0,40}\b(?:\d+\s*(?:units?|cars?|vehicles?|pieces?)|units?|quantity|bulk|wholesale|suppliers?|containers?)\b|\b(?:\d+\s*)?(?:units?|pieces?|quantity)\b[^.!?\n]{0,25}\b(?:needed|wanted|required)\b|\b(?:supplier|suppliers|supply)\b[^.!?\n]{0,20}\b(?:needed|wanted|required|seeking|looking)\b|\b(?:import|importer|importing|importation)\b[^.!?\n]{0,25}\b(?:request|needed|wanted|looking|want|need)\b|\b(?:need|want|looking|seeking|request)\b[^.!?\n]{0,25}\b(?:import|importer|importing|importation)\b/i;
+const MARKET_BUY_RE = /\b(wanted|want(?:s|ed)?\s+to\s+buy|buying|looking\s+for|look\s+for|in\s+need\s+of|need(?:ed|s)?|seeking|request(?:ing|ed)?|searching\s+for|who\s+has|anyone\s+selling|on\s+the\s+lookout|urgent(?:ly)?\s+need)\b|\b(recherche|achat|ach(?:e|è)te|acheter|cherche|besoin\s+de|demande)\b|\b(procura|comprar|preciso\s+de|busco|necesito|compro)\b/i;
+const MARKET_SELL_RE = /\b(for\s+sale|on\s+sale|selling|available\s+for|price|à\s+vendre|a\s+vendre|vends?|venda|vende-se|venta)\b|₦|\bngn\b|\bgmd\b|\blrd\b|\bkz\b|\bfcfa\b|\bcdf\b|\busd\b|\$/i;
+const MARKET_PRICE_ASK_RE = /\b(how\s+much|what(?:'s|\s+is)?\s+(?:the\s+|your\s+)?(?:last\s+|final\s+|asking\s+)?price|last\s+price|final\s+price|best\s+price|asking\s+price|price\s+(?:please|pls|plz|abeg)|pm\s+price|dm\s+price)\b|\bprice\s*\?|\bprice\b[^.!?\n]{0,15}\?|\?[^.!?\n]{0,15}\bprice\b|\b(combien|quel\s+est\s+le\s+prix|dernier\s+prix|prix\s*\?)\b|\b(quanto\s+custa|qual\s+o\s+pre[çc]o|pre[çc]o\s*\?)\b/i;
+
+function marketCleanIntent(text) {
+  return String(text)
+    .replace(/\bno need\b|\bneeds? nothing\b|\bnot needed\b/gi, ' ')
+    .replace(/\bneed(?:s|ed)?\s+(?:urgent\s+)?(?:sale|selling|money|cash)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** 社交文案意图（低置信度标注）：默认 sell 0.4，明确卖车 0.68，buy 0.7，procurement 0.72。 */
+export function inferMarketRelation(text, options = {}) {
+  const defaultType = options.defaultType ?? 'sell';
+  if (typeof text !== 'string' || text.trim() === '') return { relationType: defaultType, confidence: 0.4 };
+  const cleaned = marketCleanIntent(text);
+  if (MARKET_PROCUREMENT_RE.test(cleaned)) return { relationType: 'procurement', confidence: 0.72 };
+  if (MARKET_BUY_RE.test(cleaned)) return { relationType: 'buy', confidence: 0.7 };
+  if (MARKET_SELL_RE.test(cleaned)) return { relationType: 'sell', confidence: 0.68 };
+  return { relationType: defaultType, confidence: 0.4 };
+}
+
+/** 评论意图：询价 price_ask 0.75 > procurement 0.68 > buy 0.65 > sell 0.4。 */
+export function inferMarketReplyRelation(text) {
+  if (typeof text !== 'string' || text.trim() === '') return { relationType: 'sell', confidence: 0.4 };
+  const cleaned = marketCleanIntent(text);
+  if (MARKET_PRICE_ASK_RE.test(cleaned)) return { relationType: 'price_ask', confidence: 0.75 };
+  if (MARKET_PROCUREMENT_RE.test(cleaned)) return { relationType: 'procurement', confidence: 0.68 };
+  if (MARKET_BUY_RE.test(cleaned)) return { relationType: 'buy', confidence: 0.65 };
+  return { relationType: 'sell', confidence: 0.4 };
+}
+
+export function buildMarketItems(posts, options = {}) {
+  const site = options.site ?? MARKET_SITE;
+  const sourceType = options.sourceType ?? 'social_post';
+  const titleFromText = Boolean(options.titleFromText);
+  const out = [];
+  for (const post of Array.isArray(posts) ? posts : []) {
+    if (!post || typeof post !== 'object') continue;
+    const text = typeof post.text === 'string' ? post.text : '';
+    if (!text && !post.url) continue;
+    const vehicle = parseMarketVehicleFields(text);
+    const price = extractMarketPrice(text, null);
+    const relation = inferMarketRelation(text);
+    out.push({
+      site,
+      sourceType,
+      url: post.url ?? null,
+      postedAt: post.postedAt ?? null,
+      authorName: post.authorName ?? post.authorUid ?? null,
+      authorUrl: post.authorProfileUrl ?? null,
+      countryCode: null,
+      language: null,
+      text,
+      title: titleFromText ? (text || null) : null,
+      brand: vehicle.brand,
+      model: vehicle.model,
+      year: vehicle.year,
+      price: price.amount,
+      currency: price.amount === null ? null : price.currency,
+      condition: detectMarketCondition(text),
+      relationType: relation.relationType,
+      confidence: relation.confidence,
+      evidenceUrl: post.url ?? null,
+      raw: {
+        authorUid: post.authorUid ?? null,
+      },
+    });
+  }
+  return out;
+}
+
+export function buildMarketReplies(posts, options = {}) {
+  const site = options.site ?? MARKET_SITE;
+  const out = [];
+  for (const post of Array.isArray(posts) ? posts : []) {
+    if (!post || typeof post !== 'object') continue;
+    for (const comment of Array.isArray(post.comments) ? post.comments : []) {
+      if (!comment || typeof comment !== 'object') continue;
+      const text = typeof comment.text === 'string' ? comment.text : '';
+      if (!text && !comment.authorName && !comment.authorUid) continue;
+      const relation = inferMarketReplyRelation(text);
+      const commentUrl = comment.url ?? post.url ?? null;
+      out.push({
+        site,
+        sourceType: 'comment',
+        postUrl: post.url ?? null,
+        url: commentUrl,
+        authorName: comment.authorName ?? comment.authorUid ?? null,
+        authorUrl: comment.authorProfileUrl ?? null,
+        text,
+        postedAt: parsePostedAt(comment.postedAt),
+        relationType: relation.relationType,
+        confidence: relation.confidence,
+        evidenceUrl: commentUrl,
+        raw: {
+          authorUid: comment.authorUid ?? null,
+        },
+      });
+    }
+  }
+  return out;
+}

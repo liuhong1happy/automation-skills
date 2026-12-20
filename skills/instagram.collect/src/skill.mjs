@@ -1,4 +1,4 @@
-// skill: instagram.collect@0.1.0
+// skill: instagram.collect@0.1.1
 //
 // 只读采集 Instagram 个人主页或话题页：
 //   - 滚动收集最近的 /p/<code>、/reel/<code> 链接（有界轮次），再逐条打开帖子页
@@ -23,7 +23,7 @@ import {
 } from './params.mjs';
 
 export const id = 'instagram.collect';
-export const version = '0.1.0';
+export const version = '0.1.1';
 
 const NAV_TIMEOUT_MAX = 45000;
 const CONTAINER_WAIT_MS = 15000;

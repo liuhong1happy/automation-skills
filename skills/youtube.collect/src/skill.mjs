@@ -1,4 +1,4 @@
-// skill: youtube.collect@0.1.0
+// skill: youtube.collect@0.1.1
 //
 // 只读采集 YouTube 频道或单条视频：
 //   - 频道：打开 /videos 页，有界滚动收集视频 URL、标题与发布时间（相对时间）；
@@ -22,7 +22,7 @@ import {
 } from './params.mjs';
 
 export const id = 'youtube.collect';
-export const version = '0.1.0';
+export const version = '0.1.1';
 
 const NAV_TIMEOUT_MAX = 45000;
 const CONTAINER_WAIT_MS = 15000;

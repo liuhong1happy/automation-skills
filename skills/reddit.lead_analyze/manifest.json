@@ -1,0 +1,118 @@
+{
+  "schemaVersion": 1,
+  "id": "reddit.lead_analyze",
+  "version": "0.1.0",
+  "name": "Reddit 线索分析",
+  "summary": "纯本地分析 reddit.collect 的帖子与评论：词典判定 dealer / importer / procurement / buyer_intent / buyer，抽取车型年款价格、评论询价与国家标签；不联网、不调 LLM。",
+  "description": "纯计算 skill（不开浏览器、不访问网络、不调用 LLM）：输入 reddit.collect 的 posts[] / comments[]（也容忍字符串或缺失字段），用本地关键词词典与权重打分判定每个人：dealer（在卖车/车商推广）、importer（import/shipping/clearing/customs）、procurement（procure/sourcing/wholesale/bulk/container/dealer price）、buyer_intent（looking for/want to buy/where can i buy/budget/recommend/should i buy 等）、buyer（评论问价/询价）。\n\n车辆抽取：从文本中识别 Toyota/Honda/Lexus/Mercedes/Nissan/Hyundai/Kia/Ford/Changan/GAC/Chery/BYD/Geely/Haval/Great Wall/Tank/MG/Isuzu/Peugeot/Volkswagen/BMW/Audi/Mitsubishi/Suzuki/Mazda/Subaru 等品牌，取品牌后 1–2 个词为型号、4 位年款（1980..当前年份+1）、带币种的价格（USD/$、₦/NGN、GHS、KES、ZAR、£/GBP、€/EUR 及 k/m 后缀）；relationType 为 sell / buy / procurement / price_ask。\n\n国家推断来自子版块/标题/正文里的国家与城市关键词（nigeria/lagos/abuja -> NG、ghana/accra -> GH、kenya/nairobi -> KE、tanzania/dar es salaam -> TZ、south africa/johannesburg -> ZA、angola/luanda -> AO 等），无法判定时回退 defaultCountryCode，再否则 null；language 默认 en。\n\n去重：people 按用户名小写（去掉 u/ 前缀）合并并合并 evidenceUrls，跳过 [deleted]、AutoModerator 与 *bot 作者；vehicles 按 (brand, model, year, price, evidenceUrl)；inquiries 按评论全名。people 按 confidence 降序、uid 升序；confidence < minConfidence 过滤到 skipped；includeDealers=false 时 dealer 不进入 people 但车辆仍保留。缺失字段一律 null，不臆造。\n\n输出：{platform:\"reddit\", people[], vehicles[], inquiries[], counts:{people,vehicles,inquiries}, skipped[]}。people 字段：{platform,uid,username,name,profileUrl,leadType,confidence,countryCode,language,signals,evidenceUrls,evidenceUrl,postIds,commentIds}。错误码：invalid_params（参数校验失败）。",
+  "icon": "icon.svg",
+  "category": "collect",
+  "tags": [
+    "reddit",
+    "线索",
+    "分析",
+    "纯计算",
+    "dealer",
+    "importer",
+    "buyer_intent",
+    "procurement"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://www.reddit.com",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": false,
+  "accountRef": "",
+  "requires": {
+    "runtimes": [
+      "node"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 60000,
+    "maxMs": 120000
+  },
+  "params": [
+    {
+      "name": "posts",
+      "type": "array<object>",
+      "required": false,
+      "description": "reddit.collect 输出的帖子数组（id/subreddit/title/body/author/permalink/evidenceUrl 等）；也接受字符串项"
+    },
+    {
+      "name": "comments",
+      "type": "array<object>",
+      "required": false,
+      "description": "reddit.collect 输出的评论数组（id/postId/parentId/author/body/permalink/evidenceUrl 等）；也接受字符串项"
+    },
+    {
+      "name": "minConfidence",
+      "type": "number",
+      "required": false,
+      "default": 0.4,
+      "description": "people 最低置信度，默认 0.4，范围 0–1"
+    },
+    {
+      "name": "includeDealers",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "是否把 dealer 类型的人保留在 people 中，默认 true；false 时 dealer 仅保留在 vehicles 中"
+    },
+    {
+      "name": "defaultCountryCode",
+      "type": "string",
+      "required": false,
+      "description": "文本与子版块都无法推断国家时的默认 ISO-2 国家码（如 NG）；缺省则不猜，countryCode=null"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "platform",
+      "type": "string",
+      "description": "固定 reddit"
+    },
+    {
+      "name": "people",
+      "type": "array<{platform,uid,username,name,profileUrl,leadType,confidence,countryCode,language,signals,evidenceUrls,evidenceUrl,postIds,commentIds}>",
+      "description": "按用户名小写合并后的人；leadType=dealer/importer/buyer_intent/procurement/buyer；confidence 0–1；countryCode 判不出为 null；language 默认 en"
+    },
+    {
+      "name": "vehicles",
+      "type": "array<{brand,model,year,price,currency,relationType,evidenceUrl,author,confidence}>",
+      "description": "抽取到的车辆；relationType=sell/buy/procurement/price_ask；缺失字段为 null"
+    },
+    {
+      "name": "inquiries",
+      "type": "array<{commentId,postId,author,text,evidenceUrl,priceHint}>",
+      "description": "评论询价；priceHint 为评论中出现的原始价格文本（没有则 null）"
+    },
+    {
+      "name": "counts",
+      "type": "object<{people,vehicles,inquiries}>",
+      "description": "计数"
+    },
+    {
+      "name": "skipped",
+      "type": "array<{stage,target,reason}>",
+      "description": "跳过项；reason 如 bot_or_deleted_author、missing_author、duplicate、no_signal、low_confidence、dealers_excluded；最多 200 条"
+    }
+  ],
+  "permissions": [],
+  "sites": [
+    "reddit.com"
+  ],
+  "install": {
+    "source": "market",
+    "verified": true,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  },
+  "files": [
+    "icon.svg",
+    "src/lib.mjs",
+    "src/skill.mjs"
+  ]
+}

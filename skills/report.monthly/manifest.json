@@ -1,0 +1,92 @@
+{
+  "schemaVersion": 1,
+  "id": "report.monthly",
+  "version": "0.1.0",
+  "name": "热销车型月报",
+  "summary": "把调度/服务端传入的月度市场聚合指标渲染成中文「YYYY-MM 热销车型月报」（三类车型榜、供需缺口、中国品牌占比、站点覆盖）；缺指标时明确返回 missingMetrics=true，不补零。",
+  "description": "纯计算 skill：不开浏览器、不访问网络、不读取远端数据。参数 month（YYYY-MM，默认 Asia/Shanghai 上月）、metrics（月度市场聚合指标对象，可选）与 format（text/json）。metrics 支持：bySite[{site,count}]、byCountry[{countryCode,count}]、byRelationType[{relationType,count}]、topModels（对象 {sell:[...],demand:[...],inquiry:[...]} 或数组 [{relationType,brand,model,count,medianPriceUsd,prevCount,deltaPct}]；sell=经销商推广、demand|buy|procurement=本地采购/求购、inquiry|price_ask=询价）、supplyDemandGap[{brand,model,supply,demand,gap}]（gap 缺省按 demand - supply）、chinaBrandShare（0–1 比例或 0–100 百分比）、coverage{sites:[{site,count,firstAt,lastAt,status}],missingSites:[...]}、prevMonth。渲染中文月报：标题「YYYY-MM 热销车型月报」、三类榜（次数、中位价 USD、环比：优先 deltaPct，其次由 prevCount 计算）、供需缺口、中国品牌占比、站点覆盖/缺失站点与站点/国家分布。只渲染实际传入的字段，缺失的板块写「未提供/暂无数据」，不补零不编造；metrics 缺失或为空对象时 missingMetrics=true 且文本说明缺少指标；文本超长截断到 4000 字符以内。format=json 时额外返回归一后的 metrics。错误码：invalid_params（month 非 YYYY-MM、format 非 text/json、metrics 结构非法）。",
+  "icon": "icon.svg",
+  "category": "diagnostics",
+  "tags": [
+    "月报",
+    "市场",
+    "热销车型",
+    "汇总",
+    "只读"
+  ],
+  "author": "ops-platform",
+  "homepage": null,
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": false,
+  "accountRef": "",
+  "requires": {
+    "runtimes": [
+      "node"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 30000,
+    "maxMs": 60000
+  },
+  "params": [
+    {
+      "name": "month",
+      "type": "string",
+      "required": false,
+      "description": "月份 YYYY-MM；默认 Asia/Shanghai 上月"
+    },
+    {
+      "name": "metrics",
+      "type": "object",
+      "required": false,
+      "description": "月度聚合指标：bySite, byCountry, byRelationType, topModels, supplyDemandGap, chinaBrandShare, coverage, prevMonth"
+    },
+    {
+      "name": "format",
+      "type": "string",
+      "required": false,
+      "default": "text",
+      "description": "text（默认，仅 text）或 json（额外返回归一后的 metrics）"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "month",
+      "type": "string",
+      "description": "月报月份 YYYY-MM"
+    },
+    {
+      "name": "missingMetrics",
+      "type": "boolean",
+      "description": "是否缺少 metrics（true 时文本明确说明未生成统计）"
+    },
+    {
+      "name": "text",
+      "type": "string",
+      "description": "可直接推送/展示的中文月报文本（≤4000 字符）"
+    },
+    {
+      "name": "metrics",
+      "type": "object",
+      "description": "仅 format=json 时出现：归一后的 metrics 对象"
+    }
+  ],
+  "permissions": [],
+  "sites": [
+    "*"
+  ],
+  "install": {
+    "source": "market",
+    "verified": false,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  },
+  "files": [
+    "icon.svg",
+    "src/params.mjs",
+    "src/skill.mjs"
+  ]
+}

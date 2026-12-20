@@ -1,4 +1,4 @@
-// skill: tiktok.collect@0.1.0
+// skill: tiktok.collect@0.1.1
 //
 // 只读采集 TikTok 个人主页或单条视频：
 //   - 主页：有界滚动收集 /@handle/video/<id> 链接，再逐条打开视频页读取文案、
@@ -22,7 +22,7 @@ import {
 } from './params.mjs';
 
 export const id = 'tiktok.collect';
-export const version = '0.1.0';
+export const version = '0.1.1';
 
 const NAV_TIMEOUT_MAX = 45000;
 const CONTAINER_WAIT_MS = 15000;

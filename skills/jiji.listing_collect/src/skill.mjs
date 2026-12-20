@@ -1,10 +1,13 @@
-// skill: jiji.listing_collect@0.1.0
+// skill: jiji.listing_collect@0.2.0
 //
-// 只读采集 jiji.ng 车辆列表/搜索结果页：
+// 只读采集 jiji.ng 车辆列表/搜索结果页（只采不发，绝不发布）：
 //   - 持久 profile 由 params.profileDir ?? ctx.sdk.ensureProfileDir(accountRef) 决定；
 //     headless 默认 true，与有头模式共用同一 profile。
-//   - 先解析 JSON-LD，再按车源卡片/车源链接抽取；滚动加载与「下一页」都会走，
-//     直到拿到 maxItems 条或没有新条目。
+//   - 支持 url 或 urls[]（最多 20 个列表/搜索页）；先解析 JSON-LD，再按车源卡片/
+//     车源链接抽取；滚动加载与「下一页」都会走，直到拿到 maxItems 条（1..200）。
+//   - 输出保留 listings[]，并追加统一市场信号 items[]（site="jiji", sourceType="listing"）。
+//   - includeReplies=true 时逐条只读打开车源详情页，抽取可见评论/回复/询价 →
+//     replies[]（price_ask / buy / procurement / sell）；单条详情页失败不影响整体。
 //   - 「0 条结果」返回 count=0；页面结构异常/被拦截则抛错，绝不静默返回空。
 //
 // 错误码：url_not_allowed / page_load_timeout / selector_timeout /
@@ -15,17 +18,23 @@ import {
   ParamError,
   buildCollectResult,
   extractListingsFromPage,
+  extractRepliesFromPage,
   isAllowedJijiHost,
   normalizeListing,
   normalizeParams,
+  normalizeReply,
+  toListingItem,
 } from './lib.mjs';
 
 export const id = 'jiji.listing_collect';
-export const version = '0.1.0';
+export const version = '0.2.0';
 
 const NAV_TIMEOUT_MAX = 45000;
 const MAX_ROUNDS = 25;
 const SCROLL_WAIT_MS = 1200;
+const REPLY_SETTLE_MS = 600;
+
+const BLOCKED_RE = /captcha|verify you are human|are you a robot|access denied|just a moment|attention required|cf-challenge/i;
 
 function isAbortError(sdk, error) {
   return (typeof sdk.AbortError === 'function' && error instanceof sdk.AbortError)
@@ -160,6 +169,60 @@ function addListings(target, seen, rawItems, maxItems) {
   }
 }
 
+async function detailPageBlocked(page, sdk, signal) {
+  try {
+    const state = await sdk.abortable(
+      page.evaluate(() => ({
+        title: document.title || '',
+        text: (document.body?.innerText || '').slice(0, 3000),
+      })),
+      signal,
+    );
+    return BLOCKED_RE.test(`${state?.title ?? ''} ${state?.text ?? ''}`);
+  } catch (error) {
+    if (isAbortError(sdk, error)) throw error;
+    return false;
+  }
+}
+
+/** 只读打开详情页抓评论/回复；任何非 abort 错误只跳过该条，不失败整个 run。 */
+async function collectListingReplies(page, listing, options) {
+  const { sdk, signal, deadline, ctx, maxRepliesPerListing } = options;
+  const replies = [];
+  if (!listing.url) return replies;
+  try {
+    if (Date.now() >= deadline) return replies;
+    await gotoPage(page, listing.url, sdk, signal, deadline);
+    if (await detailPageBlocked(page, sdk, signal)) {
+      ctx.log?.('warn', `jiji detail page looks blocked, skip replies: ${listing.url}`);
+      return replies;
+    }
+    try {
+      await sdk.abortable(sdk.sleep(REPLY_SETTLE_MS), signal);
+    } catch (error) {
+      if (isAbortError(sdk, error)) throw error;
+    }
+    const rawReplies = await sdk.abortable(page.evaluate(extractRepliesFromPage), signal);
+    const list = Array.isArray(rawReplies) ? rawReplies : [];
+    let index = 0;
+    for (const raw of list) {
+      if (replies.length >= maxRepliesPerListing) break;
+      index += 1;
+      const reply = normalizeReply(raw, { listing, index });
+      if (!reply) continue;
+      replies.push(reply);
+    }
+  } catch (error) {
+    if (isAbortError(sdk, error)) throw error;
+    if (error?.name === 'SkillError' && (error.code === 'page_load_timeout' || error.code === 'need_human')) {
+      // 采集预算耗尽：直接结束其余详情页；单页超时/被拦只跳过本条。
+      if (Date.now() >= deadline) throw error;
+    }
+    ctx.log?.('warn', `jiji detail page failed, skip replies: ${listing.url} (${error?.message ?? error})`);
+  }
+  return replies;
+}
+
 export async function execute({ params, ctx }) {
   const { sdk, signal } = ctx;
   let launcher = null;
@@ -174,20 +237,25 @@ export async function execute({ params, ctx }) {
     }
 
     const {
-      url,
+      url: firstUrl,
+      urls,
       maxItems,
+      includeReplies,
+      maxRepliesPerListing,
       headless,
       timeoutMs,
       accountRef,
       profileDir: requestedProfileDir,
     } = normalized;
 
-    // SSRF 防护：先解析并校验公网地址，再做主机白名单（parseJijiUrl 已做）。
-    try {
-      await sdk.abortable(sdk.assertPublicHttpUrl(url), signal);
-    } catch (error) {
-      if (isAbortError(sdk, error)) throw error;
-      throw new sdk.SkillError('url_not_allowed', `url rejected: ${error?.message ?? error}`);
+    // SSRF 防护：逐个校验公网地址（主机白名单已在 parseJijiUrl 做）。
+    for (const url of urls) {
+      try {
+        await sdk.abortable(sdk.assertPublicHttpUrl(url), signal);
+      } catch (error) {
+        if (isAbortError(sdk, error)) throw error;
+        throw new sdk.SkillError('url_not_allowed', `url rejected: ${error?.message ?? error}`);
+      }
     }
 
     const profileDir = requestedProfileDir ?? sdk.ensureProfileDir(accountRef);
@@ -196,7 +264,10 @@ export async function execute({ params, ctx }) {
       : timeoutMs;
     const deadline = Date.now() + budget;
 
-    ctx.log('info', `jiji collect start url=${url} maxItems=${maxItems} headless=${headless} profile=${profileDir}`);
+    ctx.log(
+      'info',
+      `jiji collect start urls=${urls.length} maxItems=${maxItems} includeReplies=${includeReplies} headless=${headless} profile=${profileDir}`,
+    );
     progress(ctx, 5, '启动浏览器');
 
     launchPromise = sdk.launchChrome({ profileDir, headless });
@@ -218,70 +289,108 @@ export async function execute({ params, ctx }) {
       ?? launcher.context?.pages?.()[0]
       ?? (await sdk.abortable(launcher.context.newPage(), signal));
 
-    progress(ctx, 15, '打开页面');
-    await gotoPage(page, url, sdk, signal, deadline);
-    progress(ctx, 30, '页面已加载');
-
     const listings = [];
     const seen = new Set();
-    let currentUrl = page.url ? page.url() : url;
-    const visitedPages = new Set([currentUrl]);
-    let firstRound = true;
+    const visitedPages = new Set(urls);
+    const listTotal = urls.length;
 
-    for (let round = 0; round < MAX_ROUNDS && listings.length < maxItems; round += 1) {
+    for (let urlIndex = 0; urlIndex < urls.length && listings.length < maxItems; urlIndex += 1) {
+      const url = urls[urlIndex];
       if (signal?.aborted) throw new sdk.AbortError();
 
-      const snapshot = await snapshotPage(page, sdk, signal);
-      if (snapshot.blocked) {
-        throw new sdk.SkillError('need_human', 'Jiji 返回人机验证/访问受限页面，请人工处理后重试');
-      }
+      progress(ctx, 15, `打开页面 ${urlIndex + 1}/${listTotal}`);
+      await gotoPage(page, url, sdk, signal, deadline);
+      progress(ctx, 30, '页面已加载');
 
-      addListings(listings, seen, snapshot.items, maxItems);
-      if (firstRound && listings.length === 0 && !snapshot.hasListingDom && !snapshot.emptyHint) {
-        throw new sdk.SkillError(
-          'selector_timeout',
-          '页面上找不到车源卡片，可能是页面结构变化或被拦截（0 条结果会返回 count=0，不报此错）',
+      let currentUrl = page.url ? page.url() : url;
+      let firstRound = true;
+
+      for (let round = 0; round < MAX_ROUNDS && listings.length < maxItems; round += 1) {
+        if (signal?.aborted) throw new sdk.AbortError();
+
+        const snapshot = await snapshotPage(page, sdk, signal);
+        if (snapshot.blocked) {
+          throw new sdk.SkillError('need_human', 'Jiji 返回人机验证/访问受限页面，请人工处理后重试');
+        }
+
+        const beforeRound = listings.length;
+        addListings(listings, seen, snapshot.items, maxItems);
+        if (firstRound && listings.length === 0 && !snapshot.hasListingDom && !snapshot.emptyHint) {
+          throw new sdk.SkillError(
+            'selector_timeout',
+            '页面上找不到车源卡片，可能是页面结构变化或被拦截（0 条结果会返回 count=0，不报此错）',
+          );
+        }
+        firstRound = false;
+        if (listings.length >= maxItems) break;
+
+        // 懒加载：滚到底再抓一次。
+        try {
+          await sdk.abortable(
+            page.evaluate(() => window.scrollTo(0, document.body.scrollHeight)),
+            signal,
+          );
+          await sdk.abortable(sdk.sleep(SCROLL_WAIT_MS), signal);
+        } catch (error) {
+          if (isAbortError(sdk, error)) throw error;
+        }
+
+        const afterScroll = await snapshotPage(page, sdk, signal);
+        if (afterScroll.blocked) {
+          throw new sdk.SkillError('need_human', 'Jiji 返回人机验证/访问受限页面，请人工处理后重试');
+        }
+        const before = listings.length;
+        addListings(listings, seen, afterScroll.items, maxItems);
+        if (listings.length >= maxItems) break;
+
+        progress(
+          ctx,
+          Math.min(90, 30 + Math.round((listings.length / maxItems) * 55)),
+          `已采集 ${listings.length} 条`,
         );
-      }
-      firstRound = false;
-      if (listings.length >= maxItems) break;
 
-      // 懒加载：滚到底再抓一次。
-      try {
-        await sdk.abortable(
-          page.evaluate(() => window.scrollTo(0, document.body.scrollHeight)),
+        const nextHref = await findNextHref(page, sdk, signal);
+        if (!nextHref || nextHref === currentUrl || visitedPages.has(nextHref)) {
+          // 翻不动且滚动也没有新条目 -> 结束（0 条也走这里，由 count 表达）。
+          if (listings.length === before) break;
+          if (listings.length === beforeRound && round > 0) break;
+          continue;
+        }
+
+        visitedPages.add(nextHref);
+        currentUrl = nextHref;
+        await gotoPage(page, nextHref, sdk, signal, deadline);
+      }
+    }
+
+    const items = listings.map((listing) => toListingItem(listing));
+    const replies = [];
+    if (includeReplies && listings.length > 0) {
+      for (let i = 0; i < listings.length; i += 1) {
+        if (signal?.aborted) throw new sdk.AbortError();
+        if (Date.now() >= deadline) break;
+        progress(
+          ctx,
+          Math.min(95, 60 + Math.round(((i + 1) / listings.length) * 30)),
+          `读取详情回复 ${i + 1}/${listings.length}`,
+        );
+        const found = await collectListingReplies(page, listings[i], {
+          sdk,
           signal,
-        );
-        await sdk.abortable(sdk.sleep(SCROLL_WAIT_MS), signal);
-      } catch (error) {
-        if (isAbortError(sdk, error)) throw error;
+          deadline,
+          ctx,
+          maxRepliesPerListing,
+        });
+        replies.push(...found);
       }
-
-      const afterScroll = await snapshotPage(page, sdk, signal);
-      if (afterScroll.blocked) {
-        throw new sdk.SkillError('need_human', 'Jiji 返回人机验证/访问受限页面，请人工处理后重试');
-      }
-      const before = listings.length;
-      addListings(listings, seen, afterScroll.items, maxItems);
-      if (listings.length >= maxItems) break;
-
-      progress(ctx, Math.min(90, 30 + Math.round((listings.length / maxItems) * 55)), `已采集 ${listings.length} 条`);
-
-      const nextHref = await findNextHref(page, sdk, signal);
-      if (!nextHref || nextHref === currentUrl || visitedPages.has(nextHref)) {
-        // 翻不动且滚动也没有新条目 -> 结束（0 条也走这里，由 count 表达）。
-        if (listings.length === before) break;
-        continue;
-      }
-
-      visitedPages.add(nextHref);
-      currentUrl = nextHref;
-      await gotoPage(page, nextHref, sdk, signal, deadline);
     }
 
     progress(ctx, 100, '完成');
-    ctx.log('info', `jiji collect done count=${listings.length}`);
-    return buildCollectResult(url, listings);
+    ctx.log(
+      'info',
+      `jiji collect done count=${listings.length} items=${items.length} replies=${replies.length}`,
+    );
+    return buildCollectResult(firstUrl, listings, { urls, items, replies });
   } catch (error) {
     throw asSkillError(sdk, error);
   } finally {

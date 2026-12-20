@@ -1,0 +1,150 @@
+{
+  "schemaVersion": 1,
+  "id": "africar.listing_collect",
+  "version": "0.1.0",
+  "name": "AfriCar 五国站车源采集",
+  "summary": "只读采集 AfriCar Group 五国站（cargambia / carliberia / angolacar / carisowo / carmunu）车辆分类广告列表，可选打开详情页补全描述/车况/卖家，输出统一市场信号 items[]（按各站语言与本币）。",
+  "description": "只读采集 AfriCar Group 五个国家站的车辆广告列表：cargambia.com（en/GMD/GM）、carliberia.com（en/LRD/LR）、angolacar.com（pt/AOA/AO）、carisowo.com（fr/XOF/BJ）、carmunu.com（fr+en/XAF/CG）。每站使用各自持久 Chrome profile（ctx.sdk.ensureProfileDir('africar-<site>')，headless 默认 true），默认打开 https://www.<domain>/<lang> 首页（含 .sm-ad-card 广告卡片），首页没有卡片时回退 /<lang>/vehicle_listings；抽取标题、链接（仅同站官方域名）、价格与币种、城市、年款、品牌/车型、卖家与发布时间，按 maxItemsPerSite（默认 20，1–50）截断。includeDetails=true 时只读打开前 maxDetailsPerSite（默认 10，0–50）条详情页补全描述、车况、卖家、发布时间与城市。每站价格按该站本币解析（GMD/LRD/AOA/XOF/XAF，文本带 USD/US$/€ 等符号时按原币种），并结合标题+描述用启发式解析品牌/车型/年款；wanted / recherche / achat / procura / buying 等求购字样归 relationType=buy，批量/批发/供货/进口请求归 procurement，默认 sell。输出 items[]：{site:'africar-<site>', sourceType:'listing', url, postedAt, authorName, authorUrl, countryCode, language, text, title, brand, model, year, price, currency, condition, relationType, confidence, evidenceUrl, raw{site,domain,city,mileage,priceText,conditionText,sellerName,postedAtText}}，另有 perSite[] 每站汇总（site/siteKey/domain/countryCode/language/currency/url/count/status/error）与 count 总数。某站失败不会拖垮其它站，失败原因写入 perSite[].error；全部站点失败时抛出首个错误码。0 条结果返回 count=0，页面结构异常抛 selector_timeout。错误码：url_not_allowed（非五站官方域名或未提供合法 URL）、invalid_params（sites 不在枚举/参数类型错误）、browser_launch_failed、page_load_timeout、selector_timeout、need_human（Cloudflare 挑战超过 15 秒）、rate_limited（HTTP 429 或站点限流提示）。只读：不登录、不发帖、不提交任何表单。",
+  "icon": "icon.svg",
+  "category": "collect",
+  "tags": [
+    "africar",
+    "cargambia",
+    "carliberia",
+    "angolacar",
+    "carisowo",
+    "carmunu",
+    "车源",
+    "采集",
+    "只读"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://www.cargambia.com/en",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": false,
+  "accountRef": "",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 240000,
+    "maxMs": 600000
+  },
+  "params": [
+    {
+      "name": "sites",
+      "type": "array<enum(cargambia,carliberia,angolacar,carisowo,carmunu)>",
+      "required": false,
+      "default": [
+        "cargambia",
+        "carliberia",
+        "angolacar",
+        "carisowo",
+        "carmunu"
+      ],
+      "description": "要采集的国家站，默认五站全选"
+    },
+    {
+      "name": "urls",
+      "type": "array<string(uri)>",
+      "required": false,
+      "description": "可选：覆盖默认列表页的 URL 列表（最多 30 个），按主机归属到对应国家站；未传 sites 时只采集 urls 涉及的站点"
+    },
+    {
+      "name": "maxItemsPerSite",
+      "type": "integer",
+      "required": false,
+      "default": 20,
+      "description": "每站最多采集条数，默认 20，范围 1–50"
+    },
+    {
+      "name": "includeDetails",
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "默认 false；true 时只读打开详情页补全描述/车况/卖家/发布时间"
+    },
+    {
+      "name": "maxDetailsPerSite",
+      "type": "integer",
+      "required": false,
+      "default": 10,
+      "description": "每站最多打开的详情页数量，默认 10，范围 0–50（仅 includeDetails=true 生效）"
+    },
+    {
+      "name": "headless",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "默认 true；与有头模式共用各站 profile"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 240000,
+      "description": "执行预算，默认 240000，范围 5000–600000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "site",
+      "type": "string",
+      "description": "固定 africar"
+    },
+    {
+      "name": "items",
+      "type": "array<{site,sourceType,url,postedAt,authorName,authorUrl,countryCode,language,text,title,brand,model,year,price,currency,condition,relationType,confidence,evidenceUrl,raw}>",
+      "description": "统一市场信号条目；site 为 africar-cargambia / africar-carliberia / africar-angolacar / africar-carisowo / africar-carmunu"
+    },
+    {
+      "name": "count",
+      "type": "integer",
+      "description": "全部站点合计条数；0 表示页面正常但没有车源"
+    },
+    {
+      "name": "perSite",
+      "type": "array<{site,siteKey,domain,countryCode,language,currency,url,count,status,error?}>",
+      "description": "各站采集汇总；status=ok|error，失败时 error={code,message}"
+    }
+  ],
+  "permissions": [
+    "network:cargambia.com",
+    "network:carliberia.com",
+    "network:angolacar.com",
+    "network:carisowo.com",
+    "network:carmunu.com",
+    "account:africar-cargambia",
+    "account:africar-carliberia",
+    "account:africar-angolacar",
+    "account:africar-carisowo",
+    "account:africar-carmunu"
+  ],
+  "sites": [
+    "cargambia.com",
+    "carliberia.com",
+    "angolacar.com",
+    "carisowo.com",
+    "carmunu.com"
+  ],
+  "install": {
+    "source": "market",
+    "verified": false,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  },
+  "files": [
+    "icon.svg",
+    "src/lib.mjs",
+    "src/skill.mjs"
+  ]
+}

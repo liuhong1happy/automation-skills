@@ -1,0 +1,181 @@
+{
+  "schemaVersion": 1,
+  "id": "reddit.collect",
+  "version": "0.1.0",
+  "name": "Reddit 只读采集",
+  "summary": "只读采集 Reddit 子版块/帖子近 X 天帖子与评论（公开 JSON 优先，old.reddit DOM 回退），支持关键词过滤与时间窗，输出证据链接；绝不发帖、评论、投票或私信。",
+  "description": "只读采集 Reddit 公开帖子和评论：用持久 Chrome profile（默认 reddit-main，headless 默认 true）打开 www.reddit.com，在页面上下文读取公开 JSON（/r/<sub>/new.json、/r/<sub>/search.json、/comments/<id>.json），JSON 不可用时回退 old.reddit DOM 解析。只做导航/滚动/读取可见 DOM 或公开 JSON，绝无发帖、评论、回复、投票、私信、加入版块或点击提交类按钮的逻辑。\n\n参数：subreddits（可带 r/ 前缀）、urls（子版块或帖子 URL，与 subreddits 至少给一个）、keywords（空=不过滤，非空按标题+正文大小写不敏感包含匹配，并用于 search.json）、sort=new|relevance、xDays=1..90（按 created_utc 过滤，翻到时间窗外停止）、maxPosts=1..300、includeComments（默认 true）、maxCommentsPerPost=1..100、headless、timeoutMs=5000..600000、accountRef=reddit-main。\n\n输出：site=reddit、subreddits、posts[]（id 为 t3_ 全名、subreddit、title、body、author/authorUrl（已删/已移除给 null）、postedAt、score、commentCount、permalink、evidenceUrl、matchedKeywords[]）、comments[]（id 为 t1_ 全名、postId、parentId、author/authorUrl、body、postedAt、score、permalink、evidenceUrl、depth，顶层 depth=0）、count/postCount（帖子数）、commentCount（评论数）、truncated、skipped[{stage,target,reason}]。0 条结果返回 count=0，不是错误。\n\n节流与错误：请求间隔 1–2 秒；HTTP 429/503 退避重试最多 2 次后抛 rate_limited；登录墙/验证码/访问拦截等待后仍存在抛 need_human，不绕过；导航超时或页面读取失败抛 page_load_timeout；列表页 DOM 回退找不到容器抛 selector_timeout；Chrome 启动失败抛 browser_launch_failed；参数非法抛 invalid_params；主机不在 reddit.com / www.reddit.com / old.reddit.com 抛 url_not_allowed。",
+  "icon": "icon.svg",
+  "category": "collect",
+  "tags": [
+    "reddit",
+    "论坛",
+    "线索",
+    "采集",
+    "只读",
+    "评论"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://www.reddit.com",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": false,
+  "accountRef": "reddit-main",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 180000,
+    "maxMs": 600000
+  },
+  "params": [
+    {
+      "name": "subreddits",
+      "type": "array<string>",
+      "required": false,
+      "description": "子版块列表（如 Nigeria、ghana、Kenya、Cars）；可带 r/ 前缀；与 urls 至少给一个"
+    },
+    {
+      "name": "urls",
+      "type": "array<uri>",
+      "required": false,
+      "description": "Reddit 子版块或帖子 URL（reddit.com / www.reddit.com / old.reddit.com）；与 subreddits 至少给一个"
+    },
+    {
+      "name": "keywords",
+      "type": "array<string>",
+      "required": false,
+      "default": [],
+      "description": "关键词过滤，默认 []（不过滤）；非空时在标题+正文做大小写不敏感包含匹配，并用于 search.json 搜索"
+    },
+    {
+      "name": "sort",
+      "type": "string",
+      "required": false,
+      "default": "new",
+      "description": "new（默认）或 relevance（关键词搜索时）"
+    },
+    {
+      "name": "xDays",
+      "type": "integer",
+      "required": false,
+      "default": 7,
+      "description": "只保留最近 X 天帖子（按 created_utc），默认 7，范围 1–90"
+    },
+    {
+      "name": "maxPosts",
+      "type": "integer",
+      "required": false,
+      "default": 100,
+      "description": "最多保留帖子数，默认 100，范围 1–300"
+    },
+    {
+      "name": "includeComments",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "是否读取每条选中帖子的评论/回复，默认 true"
+    },
+    {
+      "name": "maxCommentsPerPost",
+      "type": "integer",
+      "required": false,
+      "default": 20,
+      "description": "每帖最多评论数，默认 20，范围 1–100"
+    },
+    {
+      "name": "headless",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "默认 true；与有头模式共用同一持久 profile"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 180000,
+      "description": "执行预算，默认 180000，范围 5000–600000"
+    },
+    {
+      "name": "accountRef",
+      "type": "string",
+      "required": false,
+      "default": "reddit-main",
+      "description": "持久 Chrome profile 名称，默认 reddit-main"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "site",
+      "type": "string",
+      "description": "固定 reddit"
+    },
+    {
+      "name": "subreddits",
+      "type": "array<string>",
+      "description": "本次采集/涉及的子版块（去重）"
+    },
+    {
+      "name": "posts",
+      "type": "array<{id,subreddit,title,body,author,authorUrl,postedAt,score,commentCount,permalink,evidenceUrl,matchedKeywords}>",
+      "description": "帖子；id 为 t3_ 全名，author 为已删/已移除时 null，matchedKeywords 为命中的关键词"
+    },
+    {
+      "name": "comments",
+      "type": "array<{id,postId,parentId,author,authorUrl,body,postedAt,score,permalink,evidenceUrl,depth}>",
+      "description": "扁平化评论；id 为 t1_ 全名，depth 顶层为 0"
+    },
+    {
+      "name": "count",
+      "type": "integer",
+      "description": "帖子数 = postCount；0 表示没有结果（不是失败）"
+    },
+    {
+      "name": "postCount",
+      "type": "integer",
+      "description": "帖子数"
+    },
+    {
+      "name": "commentCount",
+      "type": "integer",
+      "description": "评论数"
+    },
+    {
+      "name": "truncated",
+      "type": "boolean",
+      "description": "是否因 maxPosts/翻页上限/时间预算截断"
+    },
+    {
+      "name": "skipped",
+      "type": "array<{stage,target,reason}>",
+      "description": "跳过项；reason 如 outside_window、keyword_mismatch、not_found、forbidden_or_private、deadline_reached"
+    }
+  ],
+  "permissions": [
+    "network:reddit.com",
+    "account:reddit-main"
+  ],
+  "sites": [
+    "reddit.com"
+  ],
+  "install": {
+    "source": "market",
+    "verified": true,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  },
+  "files": [
+    "icon.svg",
+    "src/lib.mjs",
+    "src/skill.mjs"
+  ]
+}

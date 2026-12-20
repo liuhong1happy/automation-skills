@@ -15,10 +15,12 @@ function toSkillError(error, sdk) {
   return error;
 }
 
-export async function execute(ctx) {
+// 运行时按契约调用 execute({ params, ctx })；单测直接传 execute(ctx)（含 sdk/params），两者都兼容。
+export async function execute(input) {
+  const ctx = input?.ctx ?? input ?? {};
   const sdk = ctx.sdk;
   try {
-    const params = normalizeParams(ctx.params ?? {});
+    const params = normalizeParams(input?.params ?? ctx.params ?? {});
     const rendered = renderMonthlyReport({ month: params.month, metrics: params.metrics });
     if (params.format === 'json') {
       return {

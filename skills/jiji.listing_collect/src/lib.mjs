@@ -909,8 +909,9 @@ export function extractListingsFromPage() {
     return null;
   };
 
+  const titleText = (document.title || '').toLowerCase();
   const bodyText = (document.body?.innerText || '').slice(0, 4000).toLowerCase();
-  const blocked = /captcha|verify you are human|are you a robot|access denied|just a moment|attention required|cf-challenge/.test(bodyText);
+  const blocked = /captcha|verify you are human|are you a robot|access denied|just a moment|attention required|cf-challenge|请稍候|正在进行安全验证|正在验证您/.test(`${titleText}\n${bodyText}`);
   const emptyHint = /no (advert|adverts|result|results|listing|listings)|nothing (was )?found|0 (advert|adverts|result|results)/.test(bodyText);
 
   const items = [];

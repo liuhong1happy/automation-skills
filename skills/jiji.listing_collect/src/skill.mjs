@@ -34,7 +34,7 @@ const MAX_ROUNDS = 25;
 const SCROLL_WAIT_MS = 1200;
 const REPLY_SETTLE_MS = 600;
 
-const BLOCKED_RE = /captcha|verify you are human|are you a robot|access denied|just a moment|attention required|cf-challenge/i;
+const BLOCKED_RE = /captcha|verify you are human|are you a robot|access denied|just a moment|attention required|cf-challenge|请稍候|正在进行安全验证|正在验证您/i;
 
 function isAbortError(sdk, error) {
   return (typeof sdk.AbortError === 'function' && error instanceof sdk.AbortError)

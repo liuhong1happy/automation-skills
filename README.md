@@ -76,6 +76,7 @@ skills/<skill-id>/
 | `autosandcartalk.collect` | collect | 否 | Autos and Car Talk 版块采集 |
 | `autosandcartalk.post` | publish | **是** | Autos and Car Talk 发帖（默认只预览） |
 | `africar.listing_publish` | publish | **是** | AfriCar 五站（Gambia/Liberia/Angola/Benin/Congo-B）分类广告发布 |
+| `auto24.listing_publish` | publish | **是** | AUTO24（ci/ma/sn/za）Sell Your Car 回电线索表单；默认只预览不提交；非公开车源广告 |
 | `africar.account_register` | account | **是** | AfriCar 20 个国家站自动注册账号并确认登录；邮箱已注册自动登录，需激活时用 Gmail 网页登录态读取激活邮件 |
 | `drccars.listing_publish` | publish | **是** | DRCCARS（刚果金）法语分类广告发布，提交后待审核 |
 | `video.promo` | transform | 否 | 车辆图片 + ffmpeg 生成竖版营销短视频（可选 BGM/字幕卡） |

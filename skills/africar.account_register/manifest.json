@@ -1,0 +1,243 @@
+{
+  "schemaVersion": 1,
+  "id": "africar.account_register",
+  "version": "0.1.0",
+  "name": "AfriCar 国家站自动注册",
+  "summary": "在 AfriCar 16 个左舵国家站自动注册账号并确认登录；邮箱已注册自动登录，需激活时用 Gmail 网页登录态读取激活邮件。",
+  "description": "在 AfriCar Group 16 个左舵国家站（cargambia/carlib/angolacar/carisowo/carmunu/carsugu/carsuq/cargebeya/gaadhi/carasigbe/carguinee/carkugura/fiarakodia/mobili/carisoko/voituresci）自动注册账号并确认登录态。用该站持久 Chrome profile（默认 africar-<site>）打开 /<lang>/users/sign_up?type=email（Devise 表单 #new_user），填 name/email/phone/password/password_confirmation、勾选条款后提交；密码只从本机 ~/.ops/secrets/sites.json 读取（优先级：<site> → registration → 任一 username 相同的 AfriCar 站），绝不进任务参数、日志或结果。实测 AfriCar 站点注册后直接 302 到 /<lang>/dashboard 并登录（无需邮箱激活）；若站点提示需要邮箱确认，则用 gmailProfile（默认 gmail-main）的 Gmail 网页登录态搜索站点邮件、打开激活链接/填验证码（该 profile 需先用 ops-runner login --account gmail-main --url https://mail.google.com/ 登录）。邮箱已注册（“n'est pas disponible”等）时不报错：自动用本机口令登录并标记 alreadyRegistered=true（幂等）。自动勾选「记住我」保持登录态；注册前若 profile 已登录直接返回 alreadyLoggedIn=true。Cloudflare/Turnstile 最多等 30 秒，未过抛 need_human。错误码：invalid_params / missing_credentials / browser_launch_failed / page_load_timeout / need_human / rate_limited / email_taken / login_failed / login_not_verified / email_confirmation_required / activation_email_not_found / activation_failed / gmail_not_logged_in / gmail_read_failed / registration_failed。",
+  "icon": "icon.svg",
+  "category": "account",
+  "tags": [
+    "africar",
+    "注册",
+    "账号",
+    "登录",
+    "gmail",
+    "激活邮件",
+    "有副作用"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://www.carsugu.com/fr/users/sign_up?type=email",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": true,
+  "accountRef": "africar-cargambia",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 300000,
+    "maxMs": 900000
+  },
+  "params": [
+    {
+      "name": "site",
+      "type": "enum(cargambia,carliberia,angolacar,carisowo,carmunu,carsugu,carsuq,cargebeya,gaadhi,carasigbe,carguinee,carkugura,fiarakodia,mobili,carisoko,voituresci)",
+      "required": true,
+      "description": "目标 AfriCar 国家站"
+    },
+    {
+      "name": "email",
+      "type": "string",
+      "required": true,
+      "description": "注册邮箱（也是 Gmail 激活邮件收件地址），例如 liuhong1.happy@gmail.com"
+    },
+    {
+      "name": "name",
+      "type": "string",
+      "required": false,
+      "default": "刘红",
+      "description": "注册姓名/Prénom，默认 刘红"
+    },
+    {
+      "name": "phone",
+      "type": "string",
+      "required": false,
+      "default": "",
+      "description": "可选电话号码（国际格式优先），留空则不填（站点允许用邮箱注册）"
+    },
+    {
+      "name": "accountRef",
+      "type": "string",
+      "required": false,
+      "default": "africar-<site>",
+      "description": "持久 Chrome profile 名，默认 africar-<site>（如 africar-carsugu）"
+    },
+    {
+      "name": "newsletter",
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "是否勾选订阅 newsletter，默认 false"
+    },
+    {
+      "name": "gmailProfile",
+      "type": "string",
+      "required": false,
+      "default": "gmail-main",
+      "description": "已登录 Gmail 网页的持久 profile 名，默认 gmail-main"
+    },
+    {
+      "name": "autoActivate",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "站点要求邮箱确认时是否自动读取 Gmail 激活邮件，默认 true"
+    },
+    {
+      "name": "headless",
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "站点 Chrome 是否无头，默认 false（有头，便于过 Cloudflare Turnstile；非 CF 站可设 true）"
+    },
+    {
+      "name": "activationTimeoutSec",
+      "type": "integer",
+      "required": false,
+      "default": 120,
+      "description": "等待激活邮件的秒数，默认 120，范围 10–600"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 300000,
+      "description": "执行预算，默认 300000，范围 15000–900000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "site",
+      "type": "string",
+      "description": "目标 AfriCar 站点 key"
+    },
+    {
+      "name": "domain",
+      "type": "string",
+      "description": "站点域名"
+    },
+    {
+      "name": "accountRef",
+      "type": "string",
+      "description": "使用的持久 Chrome profile 名"
+    },
+    {
+      "name": "email",
+      "type": "string",
+      "description": "注册/登录邮箱"
+    },
+    {
+      "name": "registered",
+      "type": "boolean",
+      "description": "站点账号是否存在并可登录（含本次新建或此前已注册）"
+    },
+    {
+      "name": "createdThisRun",
+      "type": "boolean",
+      "description": "是否本次注册创建了账号"
+    },
+    {
+      "name": "alreadyRegistered",
+      "type": "boolean",
+      "description": "邮箱已在站点注册，走登录确认"
+    },
+    {
+      "name": "alreadyLoggedIn",
+      "type": "boolean",
+      "description": "运行前 profile 已处于登录态"
+    },
+    {
+      "name": "loggedIn",
+      "type": "boolean",
+      "description": "最终是否确认登录（dashboard 出现退出链接）"
+    },
+    {
+      "name": "username",
+      "type": "string",
+      "description": "页面显示的账号名，读不到为 null"
+    },
+    {
+      "name": "activation",
+      "type": "object",
+      "description": "{required,used,emailFound,activated,via} 激活邮件处理摘要"
+    },
+    {
+      "name": "credentialsSource",
+      "type": "string",
+      "description": "口令来源（文件名[键]），不含口令明文"
+    },
+    {
+      "name": "checkedAt",
+      "type": "string",
+      "description": "完成时间（ISO 8601）"
+    },
+    {
+      "name": "warnings",
+      "type": "array",
+      "description": "不影响主流程的告警"
+    }
+  ],
+  "permissions": [
+    "network:cargambia.com",
+    "network:carliberia.com",
+    "network:angolacar.com",
+    "network:carisowo.com",
+    "network:carmunu.com",
+    "network:carsugu.com",
+    "network:carsuq.com",
+    "network:cargebeya.com",
+    "network:gaadhi.com",
+    "network:carasigbe.com",
+    "network:carguinee.com",
+    "network:carkugura.com",
+    "network:fiarakodia.com",
+    "network:mobili.ml",
+    "network:carisoko.com",
+    "network:voitures.ci",
+    "network:mail.google.com",
+    "network:accounts.google.com",
+    "account:*"
+  ],
+  "sites": [
+    "cargambia.com",
+    "carliberia.com",
+    "angolacar.com",
+    "carisowo.com",
+    "carmunu.com",
+    "carsugu.com",
+    "carsuq.com",
+    "cargebeya.com",
+    "gaadhi.com",
+    "carasigbe.com",
+    "carguinee.com",
+    "carkugura.com",
+    "fiarakodia.com",
+    "mobili.ml",
+    "carisoko.com",
+    "voitures.ci",
+    "mail.google.com"
+  ],
+  "install": {
+    "source": "market",
+    "verified": false,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  },
+  "files": [
+    "icon.svg",
+    "src/errors.mjs",
+    "src/gmail.mjs",
+    "src/lib.mjs",
+    "src/sites.mjs",
+    "src/skill.mjs"
+  ]
+}

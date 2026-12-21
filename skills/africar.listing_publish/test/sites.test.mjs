@@ -19,16 +19,32 @@ test('identity: id and version match the package', () => {
   assert.equal(version, '0.2.5');
 });
 
-test('五个已证实可发的 AfriCar 站点全部登记，且顺序稳定', () => {
+test('21 个 AfriCar / CarYange 站点全部登记，且顺序稳定', () => {
   assert.deepEqual(siteIds(), [
     'cargambia',
     'carliberia',
     'angolacar',
     'carisowo',
     'carmunu',
+    'carsugu',
+    'carsuq',
+    'cargebeya',
+    'gaadhi',
+    'carasigbe',
+    'carguinee',
+    'carkugura',
+    'fiarakodia',
+    'mobili',
+    'carisoko',
+    'voituresci',
+    'carghana',
+    'carsierraleone',
+    'carniger',
+    'carcameroun',
+    'caryange',
   ]);
-  assert.equal(SITE_IDS.length, 5);
-  assert.equal(Object.keys(SITES).length, 5);
+  assert.equal(SITE_IDS.length, 21);
+  assert.equal(Object.keys(SITES).length, 21);
 });
 
 test('站点解析：域名 / 语言 / 本币与文档一致', () => {
@@ -94,7 +110,7 @@ test('城市列表：默认城市在列表内，文档点名的城市都在', ()
 
 test('site 参数大小写不敏感，未知/空值报 invalid_params', () => {
   assert.equal(resolveSiteConfig(' CarGambia ').site, 'cargambia');
-  for (const bad of ['carghana', 'carcameroun', 'drccars', '', '   ', null, 42]) {
+  for (const bad of ['autosandcartalk', 'drccars', '', '   ', null, 42]) {
     assert.throws(() => resolveSiteConfig(bad), codeIs('invalid_params'), `reject ${bad}`);
   }
 });

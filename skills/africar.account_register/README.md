@@ -61,6 +61,13 @@
 （“Signé avec succès.”），不发送/不需要激活邮件；`carsugu` 邮箱已注册路径与 `carsuq`
 全新注册路径均通过。激活邮件读取模块用 `gmail-main` profile 对真实 Gmail 做过搜索/打开/链接提取测试。
 
+## Cloudflare 站点（carghana / carcameroun 等）
+
+遇到 Cloudflare 托管挑战（页面一直显示“正在进行安全验证”或“请稍候…”）时：
+1. 先不要连接自动化：用普通有头 Chrome 打开该站点并保持窗口，等待约 30–60 秒，挑战会自动通过并写入 `cf_clearance` 到 profile；
+2. 关闭该窗口后，以 `headless=false` 重新运行本 skill，即可直接进入表单完成注册；
+3. 若挑战是交互式 Turnstile 验证框，仍需人工在窗口里点一次（skill 会等待最多 150 秒），不要在脚本里模拟点击。
+
 ## 测试
 
 ```bash

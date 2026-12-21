@@ -1,0 +1,165 @@
+{
+  "schemaVersion": 1,
+  "id": "auto24.listing_publish",
+  "version": "0.1.0",
+  "name": "AUTO24 卖车回电线索",
+  "summary": "在 AUTO24（ci/ma/sn/za）填写 Sell Your Car 回电表单，默认仅预览；这是卖车回电线索，不是公开车源广告。",
+  "description": "AUTO24.ci / AUTO24.ma / AUTO24.sn / AUTO24.co.za 使用同一套 React SPA（ant-select 两步表单）：第 1 步选择品牌、车型、年份、里程区间、变速箱、燃料、车况；第 2 步填写联系人姓名、国际电话国家码 + 号码，点击 GET A CALLBACK 提交回电线索（POST <api>/api/selling-cars）。重要：这不是公开车源广告，站点会电话联系；auto24.rw 是另一套 Next.js 表单且明确拒绝首次登记在海外的车辆，因此不在支持范围。dryRun 默认 true：填完两步并截图到 artifactDir（step1.png / step1-filled.png / step2-filled.png / preview.png），绝不提交；显式 dryRun=false 才点击 GET A CALLBACK，2xx 算成功，4xx 抛 submit_failed，其余/超时抛 post_unknown。不要求登录；使用 accountRef 对应的持久 Chrome profile（默认 auto24<site>-main）。电话必须带国际区号（如 +8613648091632），skill 会自动切换 intl-tel-input 国家码并校验。错误码：invalid_params / browser_launch_failed / page_load_timeout / form_not_ready / option_not_found / phone_invalid / submit_failed / post_unknown。",
+  "icon": "icon.svg",
+  "category": "publish",
+  "tags": [
+    "auto24",
+    "auto24ci",
+    "auto24ma",
+    "auto24sn",
+    "auto24za",
+    "卖车线索",
+    "回电表单",
+    "有副作用"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://auto24.ci/en/sell-car",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": true,
+  "accountRef": "auto24ci-main",
+  "requires": {
+    "runtimes": ["node"],
+    "tools": ["chrome", "sidecar-deps"]
+  },
+  "timeout": {
+    "defaultMs": 180000,
+    "maxMs": 600000
+  },
+  "params": [
+    {
+      "name": "site",
+      "type": "enum(auto24ci,auto24ma,auto24sn,auto24za)",
+      "required": true,
+      "description": "目标 AUTO24 站点（auto24ci / auto24ma / auto24sn / auto24za）"
+    },
+    {
+      "name": "make",
+      "type": "string",
+      "required": true,
+      "description": "品牌，如 Toyota / Mercedes-Benz（按品牌下拉文字匹配）"
+    },
+    {
+      "name": "model",
+      "type": "string",
+      "required": true,
+      "description": "车型，如 Corolla / E 300 L（按车型下拉文字匹配）"
+    },
+    {
+      "name": "year",
+      "type": "integer",
+      "required": true,
+      "description": "年份（1980–当前年份+1）"
+    },
+    {
+      "name": "mileageKm",
+      "type": "integer",
+      "required": true,
+      "description": "里程（公里），skill 会映射到站点里程区间"
+    },
+    {
+      "name": "transmission",
+      "type": "string",
+      "required": false,
+      "default": "automatic",
+      "description": "变速箱：automatic（默认）/ manual"
+    },
+    {
+      "name": "fuel",
+      "type": "string",
+      "required": false,
+      "default": "petrol",
+      "description": "燃料：petrol（默认）/ diesel / hybrid / phev / electric / other"
+    },
+    {
+      "name": "condition",
+      "type": "string",
+      "required": false,
+      "default": "good",
+      "description": "车况：good（默认）/ excellent / average / damaged；也接受 used / import"
+    },
+    {
+      "name": "contactName",
+      "type": "string",
+      "required": false,
+      "default": "刘红",
+      "description": "联系人姓名，默认 刘红"
+    },
+    {
+      "name": "phone",
+      "type": "string",
+      "required": true,
+      "description": "联系电话（必须带国际区号，如 +8613648091632；可带空格/横线）"
+    },
+    {
+      "name": "phoneCountry",
+      "type": "string",
+      "required": false,
+      "description": "可选 ISO 国家码（cn/ci/ma/sn/za 等），仅在号码没有区号或需要覆盖时使用"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "默认 true：填完并截图不提交；显式 false 才点击 GET A CALLBACK"
+    },
+    {
+      "name": "accountRef",
+      "type": "string",
+      "required": false,
+      "default": "auto24<site>-main",
+      "description": "持久 Chrome profile 名，默认 auto24<site>-main（如 auto24ci-main）"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 180000,
+      "description": "执行预算毫秒，默认 180000，范围 15000–600000"
+    }
+  ],
+  "outputs": [
+    { "name": "site", "type": "string" },
+    { "name": "dryRun", "type": "boolean" },
+    { "name": "submitted", "type": "boolean" },
+    { "name": "responseStatus", "type": "integer" },
+    { "name": "lead", "type": "object" },
+    { "name": "artifactDir", "type": "string" },
+    { "name": "checkedAt", "type": "string" },
+    { "name": "warnings", "type": "array<string>" }
+  ],
+  "permissions": [
+    "network:auto24.ci",
+    "network:api.auto24.ci",
+    "network:auto24.ma",
+    "network:api.auto24.ma",
+    "network:auto24.sn",
+    "network:api.auto24.sn",
+    "network:auto24.co.za",
+    "network:api.auto24.co.za",
+    "network:public",
+    "disk:artifact",
+    "account:auto24ci-main",
+    "account:auto24ma-main",
+    "account:auto24sn-main",
+    "account:auto24za-main"
+  ],
+  "sites": [
+    "auto24.ci",
+    "api.auto24.ci",
+    "auto24.ma",
+    "api.auto24.ma",
+    "auto24.sn",
+    "api.auto24.sn",
+    "auto24.co.za",
+    "api.auto24.co.za"
+  ],
+  "install": { "entry": "src/skill.mjs" },
+  "files": ["icon.svg", "src/lib.mjs", "src/sites.mjs", "src/skill.mjs"]
+}

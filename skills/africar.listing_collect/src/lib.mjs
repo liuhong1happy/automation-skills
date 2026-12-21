@@ -79,6 +79,105 @@ const SITE_DEFS = [
     country: 'Republic of the Congo',
     cities: ['Brazzaville', 'Pointe-Noire', 'Dolisie', 'Nkayi', 'Owando', 'Ouesso', 'Impfondo', 'Gamboma'],
   },
+  {
+    key: 'carsugu',
+    domain: 'carsugu.com',
+    lang: 'fr',
+    currency: 'XOF',
+    countryCode: 'BF',
+    country: 'Burkina Faso',
+    cities: ['Ouagadougou', 'Bobo-Dioulasso', 'Koudougou', 'Banfora', 'Ouahigouya', 'Kaya', 'Tenkodogo', 'Fada N’Gourma', 'Dédougou', 'Dori'],
+  },
+  {
+    key: 'carsuq',
+    domain: 'carsuq.com',
+    lang: 'fr',
+    currency: 'XAF',
+    countryCode: 'TD',
+    country: 'Chad',
+    cities: ['N’Djamena', 'Moundou', 'Sarh', 'Abéché', 'Kélo', 'Koumra', 'Pala', 'Am Timan', 'Bongor', 'Mongo'],
+  },
+  {
+    key: 'cargebeya',
+    domain: 'cargebeya.com',
+    lang: 'en',
+    currency: 'ETB',
+    countryCode: 'ET',
+    country: 'Ethiopia',
+    cities: ['Addis Ababa', 'Dire Dawa', 'Adama', 'Bahir Dar', 'Hawassa', 'Mekelle', 'Gondar', 'Jimma', 'Dessie', 'Bishoftu'],
+  },
+  {
+    key: 'gaadhi',
+    domain: 'gaadhi.com',
+    lang: 'en',
+    currency: 'USD',
+    countryCode: 'SO',
+    country: 'Somalia',
+    cities: ['Mogadishu', 'Hargeisa', 'Bosaso', 'Kismayo', 'Baidoa', 'Garowe', 'Beledweyne', 'Galkayo', 'Berbera', 'Merca'],
+  },
+  {
+    key: 'carasigbe',
+    domain: 'carasigbe.com',
+    lang: 'fr',
+    currency: 'XOF',
+    countryCode: 'TG',
+    country: 'Togo',
+    cities: ['Lomé', 'Sokodé', 'Kara', 'Kpalimé', 'Atakpamé', 'Dapaong', 'Tsévié', 'Aného', 'Mango', 'Niamtougou'],
+  },
+  {
+    key: 'carguinee',
+    domain: 'carguinee.com',
+    lang: 'fr',
+    currency: 'GNF',
+    countryCode: 'GN',
+    country: 'Guinea',
+    cities: ['Conakry', 'Nzérékoré', 'Kankan', 'Kindia', 'Labé', 'Boké', 'Guéckédou', 'Macenta', 'Kissidougou', 'Siguiri'],
+  },
+  {
+    key: 'carkugura',
+    domain: 'carkugura.com',
+    lang: 'fr',
+    currency: 'BIF',
+    countryCode: 'BI',
+    country: 'Burundi',
+    cities: ['Bujumbura', 'Gitega', 'Ngozi', 'Rumonge', 'Muyinga', 'Ruyigi', 'Kayanza', 'Bururi', 'Makamba', 'Cibitoke'],
+  },
+  {
+    key: 'fiarakodia',
+    domain: 'fiarakodia.com',
+    lang: 'fr',
+    currency: 'MGA',
+    countryCode: 'MG',
+    country: 'Madagascar',
+    cities: ['Antananarivo', 'Toamasina', 'Antsirabe', 'Fianarantsoa', 'Mahajanga', 'Toliara', 'Antsiranana', 'Morondava', 'Ambovombe', 'Sambava'],
+  },
+  {
+    key: 'mobili',
+    domain: 'mobili.ml',
+    lang: 'fr',
+    currency: 'XOF',
+    countryCode: 'ML',
+    country: 'Mali',
+    cities: ['Bamako', 'Sikasso', 'Mopti', 'Ségou', 'Kayes', 'Koutiala', 'Gao', 'Tombouctou', 'Kidal', 'San'],
+  },
+  {
+    key: 'carisoko',
+    domain: 'carisoko.com',
+    lang: 'en',
+    currency: 'RWF',
+    countryCode: 'RW',
+    country: 'Rwanda',
+    cities: ['Kigali', 'Huye', 'Musanze', 'Rubavu', 'Muhanga', 'Rusizi', 'Nyagatare', 'Karongi', 'Rwamagana', 'Gicumbi'],
+  },
+  {
+    key: 'voituresci',
+    domain: 'voitures.ci',
+    lang: 'fr',
+    currency: 'XOF',
+    countryCode: 'CI',
+    country: 'Côte d’Ivoire',
+    cities: ['Abidjan', 'Bouaké', 'Yamoussoukro', 'Daloa', 'San-Pédro', 'Korhogo', 'Man', 'Gagnoa', 'Divo', 'Abengourou'],
+  },
 ];
 
 function freezeSite(def) {
@@ -604,6 +703,11 @@ const PRICE_CURRENCY_TOKENS = [
   ['CDF', /\bcdf\b|\bfc\b|\bfrancs?\s+congolais\b/i],
   ['XOF', /\bxof\b/i],
   ['XAF', /\bxaf\b/i],
+  ['ETB', /\betb\b|\bbirr\b|\bbr\b/i],
+  ['GNF', /\bgnf\b|\bfg\b|\bfrancs?\s+guin[ée]ens?\b/i],
+  ['BIF', /\bbif\b|\bfbu\b|\bfrancs?\s+burundais\b/i],
+  ['MGA', /\bmga\b|\bar\b/i],
+  ['RWF', /\brwf\b|\brf\b|\bfrw\b/i],
   ['EUR', /€|\beur\b|\beuros?\b/i],
   ['GBP', /£|\bgbp\b|\bpounds?\b/i],
   ['USD', /\busd\b|\bus\s?\$|\$|\bdollars?\b/i],
@@ -640,7 +744,7 @@ export function parsePriceText(raw, options = {}) {
   const currency = detectPriceCurrency(text, defaultCurrency);
   const cleaned = text
     .toLowerCase()
-    .replace(/₦|naira|ngn|gmd|dalasis?|lrd|\bl\s?\$|aoa|\bkz\b|kwanzas?|cdf|fcfa|cfa|\bfc\b|xof|xaf|usd|\bus\s?\$|\$|dollars?|€|\beur\b|euros?|£|\bgbp\b|pounds?/g, ' ')
+    .replace(/₦|naira|ngn|gmd|dalasis?|lrd|\bl\s?\$|aoa|\bkz\b|kwanzas?|cdf|fcfa|cfa|\bfc\b|xof|xaf|etb|birr|\bbr\b|gnf|francs?\s+guin[ée]ens?|bif|fbu|mga|\bar\b|rwf|\brf\b|frw|usd|\bus\s?\$|\$|dollars?|€|\beur\b|euros?|£|\bgbp\b|pounds?/gi, ' ')
     .replace(/\bmilliards?\b|\bbillions?\b/g, 'b')
     .replace(/\bmillions?\b|\bmilh(?:ão|ões|ao|oes)\b/g, 'm')
     .replace(/\bmille\b|\bthousand\b|\bmil\b/g, 'k');
@@ -684,7 +788,7 @@ export function parsePriceText(raw, options = {}) {
   return { amount: Math.round(amount), currency };
 }
 
-const CURRENCY_SNIPPET_RE = /₦|NGN|Naira|GMD|Dalasis?|LRD|L\$|AOA|\bKz\b|Kwanza(?:s)?|XOF|XAF|FCFA|CFA|CDF|\bFC\b|USD|US\$|\$|EUR|€|GBP|£/i;
+const CURRENCY_SNIPPET_RE = /₦|NGN|Naira|GMD|Dalasis?|LRD|L\$|AOA|\bKz\b|Kwanza(?:s)?|XOF|XAF|FCFA|CFA|CDF|\bFC\b|ETB|Birr|GNF|BIF|MGA|RWF|USD|US\$|\$|EUR|€|GBP|£/i;
 
 /**
  * 从整段标题/正文里找价格（尽量命中带币种符号、price 关键字或千分位/缩写倍数的数），
@@ -694,7 +798,7 @@ export function extractPrice(raw, options = {}) {
   const defaultCurrency = options.defaultCurrency ?? null;
   if (typeof raw !== 'string' || raw.trim() === '') return { amount: null, currency: null };
   const text = raw.replace(/\s+/g, ' ');
-  const cur = '(?:₦|NGN|Naira|GMD|Dalasis?|LRD|L\\$|AOA|Kz|Kwanza(?:s)?|XOF|XAF|FCFA|CFA|CDF|FC|USD|US\\$|\\$|EUR|€|GBP|£)';
+  const cur = '(?:₦|NGN|Naira|GMD|Dalasis?|LRD|L\\$|AOA|Kz|Kwanza(?:s)?|XOF|XAF|FCFA|CFA|CDF|FC|ETB|Birr|GNF|BIF|MGA|RWF|USD|US\\$|\\$|EUR|€|GBP|£)';
   const num = '(\\d[\\d.,]*\\s*(?:[kKmMbB]|million|mille|milliard|billion)\\b)?';
   const numRequired = '(\\d[\\d.,]*(?:\\s*(?:[kKmMbB]|million|mille|milliard|billion)\\b)?)';
   const patterns = [

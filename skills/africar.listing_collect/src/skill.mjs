@@ -1,6 +1,8 @@
-// skill: africar.listing_collect@0.1.0
+// skill: africar.listing_collect@0.2.0
 //
-// 只读采集 AfriCar Group 五国站（cargambia / carliberia / angolacar / carisowo / carmunu）
+// 只读采集 AfriCar Group 左舵国家站（cargambia / carliberia / angolacar / carisowo / carmunu /
+// carsugu / carsuq / cargebeya / gaadhi / carasigbe / carguinee / carkugura / fiarakodia /
+// mobili / carisoko / voituresci）
 // 的车辆分类广告列表（可选出详情页补全描述/车况/卖家）：
 //   - 每个国家站用各自持久 Chrome profile（默认 africar-<site>，headless 默认 true）；
 //   - 默认打开各站 /<lang> 首页（含 .sm-ad-card 广告卡片），必要时回退 /<lang>/vehicle_listings；
@@ -25,7 +27,7 @@ import {
 } from './lib.mjs';
 
 export const id = 'africar.listing_collect';
-export const version = '0.1.0';
+export const version = '0.2.0';
 
 const NAV_TIMEOUT_MAX = 45000;
 const LIST_WAIT_TIMEOUT_MS = 15000;

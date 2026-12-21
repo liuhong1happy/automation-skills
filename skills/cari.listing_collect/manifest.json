@@ -1,0 +1,160 @@
+{
+  "schemaVersion": 1,
+  "id": "cari.listing_collect",
+  "version": "0.1.0",
+  "name": "Cari 13 国车源采集",
+  "summary": "只读采集 Cari（cari.africa）13 个左舵国家汽车站在售车辆列表（ao/bf/cd/ci/cm/dz/et/gh/ml/rw/sd/sn/tn），输出统一市场信号 items[]（按各站语言与本币）。",
+  "description": "只读采集 Cari（cari.africa）13 个左舵国家汽车站的在售车辆列表：carros.ao.cari.africa（pt/AOA/AO）、voitures.bf/cd/ci/cm/dz/ml/sn/tn.cari.africa（fr；XOF/CDF/XOF/XAF/DZD/XOF/XOF/TND）、cars.et/gh/rw/sd.cari.africa（en；ETB/GHS/RWF/SDG）。单次 Chrome 会话复用 cari-main profile（无登录），顺序访问各站列表页（/cars、/voitures、/carros），支持 maxPagesPerSite 翻页（?page=N）。抽取 article.car-card：标题/链接/价格/城市/发布时间/来源站/年款/里程/变速箱/燃料，并在页面文本中解析结果总数（Showing N Search results / Affichage de N Résultat）。价格按各站本币解析（GHS/AOA/CDF/DZD/TND/RWF/SDG/ETB/XOF/XAF/USD，CFA 按站点本币；Contact Seller / Négociable 等非数字价格记 null），品牌/车型/年款用标题启发式解析。输出 items[]：{site:'cari-<site>', sourceType:'listing', url, postedAt, authorName:null, authorUrl:null, countryCode, language, text, title, brand, model, year, price, currency, condition, relationType, confidence, evidenceUrl, raw{site,domain,city,mileage,transmission,fuel,priceText,sourceSite,postedAtText,totalCount}}，另有 perSite[] 每站汇总（site/siteKey/domain/countryCode/language/currency/url/count/totalCount/status/error）与 count 总数。单站失败不拖垮其它站；全部站点失败时抛出首个错误码。0 条结果返回 count=0，页面结构异常抛 selector_timeout。错误码：url_not_allowed（非 13 个官方汽车站域名或未提供合法 URL）、invalid_params（sites 不在枚举/参数类型错误）、browser_launch_failed、page_load_timeout、selector_timeout、need_human（Cloudflare 挑战超过 15 秒）、rate_limited（HTTP 429 或限流提示）。只读：不登录、不发帖、不提交任何表单。",
+  "icon": "icon.svg",
+  "category": "collect",
+  "tags": [
+    "cari",
+    "africa",
+    "车源",
+    "采集",
+    "只读",
+    "多国"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://cars.gh.cari.africa/cars",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": false,
+  "accountRef": "cari-main",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 240000,
+    "maxMs": 600000
+  },
+  "params": [
+    {
+      "name": "sites",
+      "type": "array<enum(ao,bf,cd,ci,cm,dz,et,gh,ml,rw,sd,sn,tn)>",
+      "required": false,
+      "default": [
+        "ao",
+        "bf",
+        "cd",
+        "ci",
+        "cm",
+        "dz",
+        "et",
+        "gh",
+        "ml",
+        "rw",
+        "sd",
+        "sn",
+        "tn"
+      ],
+      "description": "要采集的国家站，默认 13 站全选"
+    },
+    {
+      "name": "urls",
+      "type": "array<string(uri)>",
+      "required": false,
+      "description": "可选：覆盖默认列表页的 URL 列表（最多 30 个），按主机归属到对应国家站；未传 sites 时只采集 urls 涉及的站点"
+    },
+    {
+      "name": "maxItemsPerSite",
+      "type": "integer",
+      "required": false,
+      "default": 20,
+      "description": "每站最多采集条数，默认 20，范围 1–50"
+    },
+    {
+      "name": "maxPagesPerSite",
+      "type": "integer",
+      "required": false,
+      "default": 1,
+      "description": "每站最多翻页数，默认 1，范围 1–5（通过 ?page=N 翻页）"
+    },
+    {
+      "name": "headless",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "默认 true；与有头模式共用 cari-main profile"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 240000,
+      "description": "执行预算，默认 240000，范围 5000–600000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "site",
+      "type": "string",
+      "description": "固定 cari"
+    },
+    {
+      "name": "items",
+      "type": "array<{site,sourceType,url,postedAt,authorName,authorUrl,countryCode,language,text,title,brand,model,year,price,currency,condition,relationType,confidence,evidenceUrl,raw}>",
+      "description": "统一市场信号条目；site 为 cari-<site>（ao/bf/cd/ci/cm/dz/et/gh/ml/rw/sd/sn/tn）"
+    },
+    {
+      "name": "count",
+      "type": "integer",
+      "description": "全部站点合计条数；0 表示页面正常但没有车源"
+    },
+    {
+      "name": "perSite",
+      "type": "array<{site,siteKey,domain,countryCode,language,currency,url,count,totalCount,status,error?}>",
+      "description": "各站采集汇总；status=ok|error，失败时 error={code,message}"
+    }
+  ],
+  "permissions": [
+    "network:carros.ao.cari.africa",
+    "network:voitures.bf.cari.africa",
+    "network:voitures.cd.cari.africa",
+    "network:voitures.ci.cari.africa",
+    "network:voitures.cm.cari.africa",
+    "network:voitures.dz.cari.africa",
+    "network:cars.et.cari.africa",
+    "network:cars.gh.cari.africa",
+    "network:voitures.ml.cari.africa",
+    "network:cars.rw.cari.africa",
+    "network:cars.sd.cari.africa",
+    "network:voitures.sn.cari.africa",
+    "network:voitures.tn.cari.africa",
+    "account:cari-main"
+  ],
+  "sites": [
+    "carros.ao.cari.africa",
+    "voitures.bf.cari.africa",
+    "voitures.cd.cari.africa",
+    "voitures.ci.cari.africa",
+    "voitures.cm.cari.africa",
+    "voitures.dz.cari.africa",
+    "cars.et.cari.africa",
+    "cars.gh.cari.africa",
+    "voitures.ml.cari.africa",
+    "cars.rw.cari.africa",
+    "cars.sd.cari.africa",
+    "voitures.sn.cari.africa",
+    "voitures.tn.cari.africa"
+  ],
+  "install": {
+    "source": "market",
+    "verified": false,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  },
+  "files": [
+    "icon.svg",
+    "src/lib.mjs",
+    "src/skill.mjs"
+  ]
+}

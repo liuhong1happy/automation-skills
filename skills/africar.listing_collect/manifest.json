@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
   "id": "africar.listing_collect",
-  "version": "0.1.0",
-  "name": "AfriCar 五国站车源采集",
-  "summary": "只读采集 AfriCar Group 五国站（cargambia / carliberia / angolacar / carisowo / carmunu）车辆分类广告列表，可选打开详情页补全描述/车况/卖家，输出统一市场信号 items[]（按各站语言与本币）。",
-  "description": "只读采集 AfriCar Group 五个国家站的车辆广告列表：cargambia.com（en/GMD/GM）、carliberia.com（en/LRD/LR）、angolacar.com（pt/AOA/AO）、carisowo.com（fr/XOF/BJ）、carmunu.com（fr+en/XAF/CG）。每站使用各自持久 Chrome profile（ctx.sdk.ensureProfileDir('africar-<site>')，headless 默认 true），默认打开 https://www.<domain>/<lang> 首页（含 .sm-ad-card 广告卡片），首页没有卡片时回退 /<lang>/vehicle_listings；抽取标题、链接（仅同站官方域名）、价格与币种、城市、年款、品牌/车型、卖家与发布时间，按 maxItemsPerSite（默认 20，1–50）截断。includeDetails=true 时只读打开前 maxDetailsPerSite（默认 10，0–50）条详情页补全描述、车况、卖家、发布时间与城市。每站价格按该站本币解析（GMD/LRD/AOA/XOF/XAF，文本带 USD/US$/€ 等符号时按原币种），并结合标题+描述用启发式解析品牌/车型/年款；wanted / recherche / achat / procura / buying 等求购字样归 relationType=buy，批量/批发/供货/进口请求归 procurement，默认 sell。输出 items[]：{site:'africar-<site>', sourceType:'listing', url, postedAt, authorName, authorUrl, countryCode, language, text, title, brand, model, year, price, currency, condition, relationType, confidence, evidenceUrl, raw{site,domain,city,mileage,priceText,conditionText,sellerName,postedAtText}}，另有 perSite[] 每站汇总（site/siteKey/domain/countryCode/language/currency/url/count/status/error）与 count 总数。某站失败不会拖垮其它站，失败原因写入 perSite[].error；全部站点失败时抛出首个错误码。0 条结果返回 count=0，页面结构异常抛 selector_timeout。错误码：url_not_allowed（非五站官方域名或未提供合法 URL）、invalid_params（sites 不在枚举/参数类型错误）、browser_launch_failed、page_load_timeout、selector_timeout、need_human（Cloudflare 挑战超过 15 秒）、rate_limited（HTTP 429 或站点限流提示）。只读：不登录、不发帖、不提交任何表单。",
+  "version": "0.2.0",
+  "name": "AfriCar 左舵多国站车源采集",
+  "summary": "只读采集 AfriCar Group 左舵国家站（16 站：cargambia / carliberia / angolacar / carisowo / carmunu / carsugu / carsuq / cargebeya / gaadhi / carasigbe / carguinee / carkugura / fiarakodia / mobili / carisoko / voitures.ci）车辆分类广告列表，可选打开详情页补全描述/车况/卖家，输出统一市场信号 items[]（按各站语言与本币）。",
+  "description": "只读采集 AfriCar Group 左舵国家站车辆广告列表：cargambia.com（en/GMD/GM）、carliberia.com（en/LRD/LR）、angolacar.com（pt/AOA/AO）、carisowo.com（fr/XOF/BJ）、carmunu.com（fr+en/XAF/CG）、carsugu.com（fr/XOF/BF）、carsuq.com（fr/XAF/TD）、cargebeya.com（en/ETB/ET）、gaadhi.com（en/USD/SO）、carasigbe.com（fr/XOF/TG）、carguinee.com（fr/GNF/GN）、carkugura.com（fr/BIF/BI）、fiarakodia.com（fr/MGA/MG）、mobili.ml（fr/XOF/ML）、carisoko.com（en/RWF/RW）、voitures.ci（fr/XOF/CI）。每站使用各自持久 Chrome profile（ctx.sdk.ensureProfileDir(\"africar-<site>\")，headless 默认 true），默认打开 https://www.<domain>/<lang> 首页（含 .sm-ad-card 广告卡片），首页没有卡片时回退 /<lang>/vehicle_listings；抽取标题、链接（仅同站官方域名）、价格与币种、城市、年款、品牌/车型、卖家与发布时间，按 maxItemsPerSite（默认 20，1–50）截断。includeDetails=true 时只读打开前 maxDetailsPerSite（默认 10，0–50）条详情页补全描述、车况、卖家、发布时间与城市。每站价格按该站本币解析（GMD/LRD/AOA/XOF/XAF/ETB/GNF/BIF/MGA/RWF/USD，文本带 USD/US$/€ 等符号时按原币种），并结合标题+描述用启发式解析品牌/车型/年款；wanted / recherche / achat / procura / buying 等求购字样归 relationType=buy，批量/批发/供货/进口请求归 procurement，默认 sell。输出 items[]：{site:\"africar-<site>\", sourceType:\"listing\", url, postedAt, authorName, authorUrl, countryCode, language, text, title, brand, model, year, price, currency, condition, relationType, confidence, evidenceUrl, raw{site,domain,city,mileage,priceText,conditionText,sellerName,postedAtText}}，另有 perSite[] 每站汇总（site/siteKey/domain/countryCode/language/currency/url/count/status/error）与 count 总数。某站失败不会拖垮其它站，失败原因写入 perSite[].error；全部站点失败时抛出首个错误码。0 条结果返回 count=0，页面结构异常抛 selector_timeout。错误码：url_not_allowed（非上述官方域名或未提供合法 URL）、invalid_params（sites 不在枚举/参数类型错误）、browser_launch_failed、page_load_timeout、selector_timeout、need_human（Cloudflare 挑战超过 15 秒）、rate_limited（HTTP 429 或站点限流提示）。只读：不登录、不发帖、不提交任何表单。",
   "icon": "icon.svg",
   "category": "collect",
   "tags": [
@@ -14,6 +14,17 @@
     "angolacar",
     "carisowo",
     "carmunu",
+    "carsugu",
+    "carsuq",
+    "cargebeya",
+    "gaadhi",
+    "carasigbe",
+    "carguinee",
+    "carkugura",
+    "fiarakodia",
+    "mobili",
+    "carisoko",
+    "voituresci",
     "车源",
     "采集",
     "只读"
@@ -40,16 +51,27 @@
   "params": [
     {
       "name": "sites",
-      "type": "array<enum(cargambia,carliberia,angolacar,carisowo,carmunu)>",
+      "type": "array<enum(cargambia,carliberia,angolacar,carisowo,carmunu,carsugu,carsuq,cargebeya,gaadhi,carasigbe,carguinee,carkugura,fiarakodia,mobili,carisoko,voituresci)>",
       "required": false,
       "default": [
         "cargambia",
         "carliberia",
         "angolacar",
         "carisowo",
-        "carmunu"
+        "carmunu",
+        "carsugu",
+        "carsuq",
+        "cargebeya",
+        "gaadhi",
+        "carasigbe",
+        "carguinee",
+        "carkugura",
+        "fiarakodia",
+        "mobili",
+        "carisoko",
+        "voituresci"
       ],
-      "description": "要采集的国家站，默认五站全选"
+      "description": "要采集的国家站，默认 16 站全选"
     },
     {
       "name": "urls",
@@ -102,7 +124,7 @@
     {
       "name": "items",
       "type": "array<{site,sourceType,url,postedAt,authorName,authorUrl,countryCode,language,text,title,brand,model,year,price,currency,condition,relationType,confidence,evidenceUrl,raw}>",
-      "description": "统一市场信号条目；site 为 africar-cargambia / africar-carliberia / africar-angolacar / africar-carisowo / africar-carmunu"
+      "description": "统一市场信号条目；site 为 africar-<site>（16 个左舵国家站）"
     },
     {
       "name": "count",
@@ -121,18 +143,51 @@
     "network:angolacar.com",
     "network:carisowo.com",
     "network:carmunu.com",
+    "network:carsugu.com",
+    "network:carsuq.com",
+    "network:cargebeya.com",
+    "network:gaadhi.com",
+    "network:carasigbe.com",
+    "network:carguinee.com",
+    "network:carkugura.com",
+    "network:fiarakodia.com",
+    "network:mobili.ml",
+    "network:carisoko.com",
+    "network:voitures.ci",
     "account:africar-cargambia",
     "account:africar-carliberia",
     "account:africar-angolacar",
     "account:africar-carisowo",
-    "account:africar-carmunu"
+    "account:africar-carmunu",
+    "account:africar-carsugu",
+    "account:africar-carsuq",
+    "account:africar-cargebeya",
+    "account:africar-gaadhi",
+    "account:africar-carasigbe",
+    "account:africar-carguinee",
+    "account:africar-carkugura",
+    "account:africar-fiarakodia",
+    "account:africar-mobili",
+    "account:africar-carisoko",
+    "account:africar-voituresci"
   ],
   "sites": [
     "cargambia.com",
     "carliberia.com",
     "angolacar.com",
     "carisowo.com",
-    "carmunu.com"
+    "carmunu.com",
+    "carsugu.com",
+    "carsuq.com",
+    "cargebeya.com",
+    "gaadhi.com",
+    "carasigbe.com",
+    "carguinee.com",
+    "carkugura.com",
+    "fiarakodia.com",
+    "mobili.ml",
+    "carisoko.com",
+    "voitures.ci"
   ],
   "install": {
     "source": "market",

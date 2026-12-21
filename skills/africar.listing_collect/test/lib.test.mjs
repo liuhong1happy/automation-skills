@@ -22,11 +22,11 @@ import { execute, id, version } from '../src/skill.mjs';
 
 test('identity: id and version match the package', () => {
   assert.equal(id, 'africar.listing_collect');
-  assert.equal(version, '0.1.0');
+  assert.equal(version, '0.2.0');
 });
 
-test('site config table covers the five country sites', () => {
-  assert.deepEqual([...SITE_IDS], ['cargambia', 'carliberia', 'angolacar', 'carisowo', 'carmunu']);
+test('site config table covers all sixteen left-hand-drive country sites', () => {
+  assert.deepEqual([...SITE_IDS], ['cargambia', 'carliberia', 'angolacar', 'carisowo', 'carmunu', 'carsugu', 'carsuq', 'cargebeya', 'gaadhi', 'carasigbe', 'carguinee', 'carkugura', 'fiarakodia', 'mobili', 'carisoko', 'voituresci']);
   assert.equal(SITES.cargambia.domain, 'cargambia.com');
   assert.equal(SITES.cargambia.lang, 'en');
   assert.equal(SITES.cargambia.currency, 'GMD');
@@ -46,6 +46,20 @@ test('site config table covers the five country sites', () => {
   assert.equal(SITES.carmunu.currency, 'XAF');
   assert.equal(SITES.carmunu.countryCode, 'CG');
   assert.equal(SITES.carmunu.siteId, 'africar-carmunu');
+  assert.equal(SITES.carsugu.currency, 'XOF');
+  assert.equal(SITES.carsugu.countryCode, 'BF');
+  assert.equal(SITES.carsuq.currency, 'XAF');
+  assert.equal(SITES.carsuq.countryCode, 'TD');
+  assert.equal(SITES.cargebeya.currency, 'ETB');
+  assert.equal(SITES.gaadhi.currency, 'USD');
+  assert.equal(SITES.guinee, undefined);
+  assert.equal(SITES.carguinee.currency, 'GNF');
+  assert.equal(SITES.carkugura.currency, 'BIF');
+  assert.equal(SITES.fiarakodia.currency, 'MGA');
+  assert.equal(SITES.mobili.countryCode, 'ML');
+  assert.equal(SITES.carisoko.currency, 'RWF');
+  assert.equal(SITES.voituresci.domain, 'voitures.ci');
+  assert.equal(SITES.voituresci.hostnames.includes('voitures.ci'), true);
   assert.equal(getSiteConfig('CARGAMBIA').key, 'cargambia');
   assert.equal(getSiteConfig('unknown'), null);
 });
@@ -87,10 +101,10 @@ test('parseAfricarUrl validates host/protocol/credentials and maps site', () => 
   }
 });
 
-test('normalizeParams defaults to all five sites with per-site profiles', () => {
+test('normalizeParams defaults to all sixteen sites with per-site profiles', () => {
   const defaults = normalizeParams({});
   assert.deepEqual(defaults.sites, [...SITE_IDS]);
-  assert.equal(defaults.targets.length, 5);
+  assert.equal(defaults.targets.length, 16);
   assert.equal(defaults.targets[0].siteId, 'africar-cargambia');
   assert.equal(defaults.targets[0].accountRef, 'africar-cargambia');
   assert.deepEqual(defaults.targets[0].urls, ['https://www.cargambia.com/en']);
@@ -158,6 +172,11 @@ test('price parsing supports each site currency', () => {
   assert.deepEqual(parsePriceText('12 500 000 FCFA', { defaultCurrency: 'XOF' }), { amount: 12500000, currency: 'XOF' });
   assert.deepEqual(parsePriceText('12 500 000 FCFA', { defaultCurrency: 'XAF' }), { amount: 12500000, currency: 'XAF' });
   assert.deepEqual(parsePriceText('1,200,000', { defaultCurrency: 'XAF' }), { amount: 1200000, currency: 'XAF' });
+  assert.deepEqual(parsePriceText('Birr 2,600,000', { defaultCurrency: 'ETB' }), { amount: 2600000, currency: 'ETB' });
+  assert.deepEqual(parsePriceText('GNF 350 000 000', { defaultCurrency: 'GNF' }), { amount: 350000000, currency: 'GNF' });
+  assert.deepEqual(parsePriceText('BIF 48 000 000', { defaultCurrency: 'BIF' }), { amount: 48000000, currency: 'BIF' });
+  assert.deepEqual(parsePriceText('MGA 34 637 866', { defaultCurrency: 'MGA' }), { amount: 34637866, currency: 'MGA' });
+  assert.deepEqual(parsePriceText('CFA 400 000', { defaultCurrency: 'XOF' }), { amount: 400000, currency: 'XOF' });
   assert.deepEqual(parsePriceText('US$ 12,000', { defaultCurrency: 'GMD' }), { amount: 12000, currency: 'USD' });
   assert.deepEqual(parsePriceText('Negotiable', { defaultCurrency: 'GMD' }), { amount: null, currency: 'GMD' });
   assert.deepEqual(parsePriceText('', { defaultCurrency: 'GMD' }), { amount: null, currency: null });

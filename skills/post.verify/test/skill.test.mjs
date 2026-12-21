@@ -11,7 +11,7 @@ const manifest = JSON.parse(readFileSync(path.join(here, '..', 'manifest.json'),
 
 test('post.verify manifest and exports stay aligned', () => {
   assert.equal(manifest.id, 'post.verify');
-  assert.equal(manifest.version, '0.1.0');
+  assert.equal(manifest.version, '0.1.1');
   assert.equal(skill.id, manifest.id);
   assert.equal(skill.version, manifest.version);
   assert.equal(typeof skill.execute, 'function');

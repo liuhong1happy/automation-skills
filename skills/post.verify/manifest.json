@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "post.verify",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "name": "已发布帖子回查",
   "summary": "用运营终端自己的 Chrome profile 打开已发布帖子链接，返回 HTTP 状态、最终地址、页面标题与正文片段，以及登录墙/Cloudflare 挑战标记；只读，不提交任何表单。",
   "description": "供服务端 publishcheck 回查使用：在每个运营终端本机用对应持久 profile（accountRef，如 nairaland-main / facebook-main）启动 Chrome 打开帖子 URL，记录 HTTP 状态码、跳转后的地址、页面标题、正文前 2000 字符，并识别 Cloudflare 挑战页与登录墙。走终端自己的出口 IP 与登录 Cookie，避免服务端裸 HTTP GET 被 Nairaland/Cloudflare 403 误判。只读：不登录、不发帖、不评论、不提交任何表单。错误码：invalid_params / url_not_allowed / browser_launch_failed / page_load_timeout。页面返回 403/404 不抛错，作为结构化结果返回给服务端判定。",
@@ -62,8 +62,7 @@
       "name": "headless",
       "type": "boolean",
       "required": false,
-      "default": true,
-      "description": "默认无头启动；调试时可设 false"
+      "description": "显式指定有头/无头；不传时 nairaland.com 默认有头（过 Cloudflare Turnstile），其它站点默认无头"
     },
     {
       "name": "timeoutMs",

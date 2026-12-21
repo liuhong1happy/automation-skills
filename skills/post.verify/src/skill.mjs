@@ -5,7 +5,7 @@
 // publishcheck 判定 live / missing / unreachable。只读，不提交任何表单。
 
 export const id = 'post.verify';
-export const version = '0.1.0';
+export const version = '0.1.1';
 
 const TIMEOUT_MIN = 5000;
 const TIMEOUT_MAX = 120000;
@@ -14,7 +14,7 @@ const SETTLE_MS = 2500;
 const CHALLENGE_WAIT_MS = 12000;
 const SNIPPET_CHARS = 2000;
 
-const CHALLENGE_RE = /just a moment|checking your browser|verify you are human|attention required|cf-browser-verification|cf-chl-|ddos-guard/i;
+const CHALLENGE_RE = /just a moment|checking your browser|verify you are human|attention required|cf-browser-verification|cf-chl-|ddos-guard|正在进行安全验证|请稍候|安全验证|不是自动程序|ray id:/i;
 const LOGIN_WALL_RE = /you must be logged in|please log ?in|login required|sign in to continue|you are not logged in|you need to (?:be logged in|log ?in)/i;
 
 function clamp(value, min, max) {
@@ -36,10 +36,21 @@ function normalizeParams(raw) {
   const accountRef = typeof input.accountRef === 'string' && input.accountRef.trim() !== ''
     ? input.accountRef.trim()
     : '';
+  let headless;
+  if (typeof input.headless === 'boolean') {
+    headless = input.headless;
+  } else {
+    // Nairaland runs Cloudflare Turnstile that blocks headless real Chrome;
+    // its publish/board skills already use headed Chrome, so default to headed
+    // for nairaland.com and headless everywhere else.
+    let host = '';
+    try { host = new URL(url).hostname.toLowerCase(); } catch { /* invalid url handled later */ }
+    headless = !host.endsWith('nairaland.com');
+  }
   return {
     url,
     accountRef,
-    headless: input.headless !== false,
+    headless,
     timeoutMs: clamp(parseIntOr(input.timeoutMs, TIMEOUT_DEFAULT), TIMEOUT_MIN, TIMEOUT_MAX),
   };
 }
@@ -171,8 +182,10 @@ export async function execute({ params, ctx }) {
       if (isAbort(sdk, error)) throw error;
     }
 
-    // Cloudflare 挑战页等一会儿再看一次，给已验证 profile 自动通过的机会。
-    if (httpStatus !== null && httpStatus >= 200 && httpStatus < 300 && looksLikeChallenge(snapshot.title, snapshot.text)) {
+    // Cloudflare 挑战页等一会儿再看一次，给已验证 profile 自动通过的机会
+    // （403 的挑战页也可能由 JS 跳转成正常帖子页）；通过后重新导航一次拿到真实状态码。
+    if (looksLikeChallenge(snapshot.title, snapshot.text)) {
+      let cleared = false;
       const deadline = Date.now() + CHALLENGE_WAIT_MS;
       while (Date.now() < deadline) {
         await sleep(sdk, signal, 1500);
@@ -182,7 +195,24 @@ export async function execute({ params, ctx }) {
           if (isAbort(sdk, error)) throw error;
           break;
         }
-        if (!looksLikeChallenge(snapshot.title, snapshot.text)) break;
+        if (!looksLikeChallenge(snapshot.title, snapshot.text)) {
+          cleared = true;
+          break;
+        }
+      }
+      if (cleared) {
+        try {
+          const resp = await sdk.abortable(
+            page.goto(url, { waitUntil: 'domcontentloaded', timeout: timeoutMs }),
+            signal,
+          );
+          if (resp && typeof resp.status === 'function') httpStatus = resp.status();
+          await sleep(sdk, signal, 800);
+          snapshot = await readSnapshot();
+        } catch (error) {
+          if (isAbort(sdk, error)) throw error;
+          log(ctx, 'warn', `post-challenge reload failed: ${error?.message ?? error}`);
+        }
       }
     }
 

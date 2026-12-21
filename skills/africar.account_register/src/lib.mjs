@@ -273,7 +273,7 @@ export function gmailSearchQueries(config) {
     `in:anywhere newer_than:2d (${parts.join(' OR ')})`,
     `in:anywhere newer_than:2d ${domain}`,
     `in:anywhere newer_than:2d (confirmation OR activate OR activation OR confirmer) ${domain}`,
-    `in:anywhere newer_than:2d (reset OR password OR réinitialiser OR "mot de passe") ${domain}`,
+    `in:anywhere newer_than:2d (reset OR password OR réinitialiser) ${domain}`,
   ];
 }
 

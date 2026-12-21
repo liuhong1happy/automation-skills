@@ -94,6 +94,19 @@ async function runSearch(page, box, query, sdk, signal) {
   );
   await sdk.abortable(box.fill(query, { timeout: 5000 }), signal);
   await sdk.abortable(box.press('Enter'), signal);
+  // 有些带引号短语的查询不会触发搜索结果页跳转，页面仍停在收件箱（50 行旧邮件）。
+  // 等 URL 进入 #search/ 才算提交成功，否则再按一次 Enter。
+  let submitted = false;
+  for (let i = 0; i < 15; i += 1) {
+    if (/#search\//.test(page.url())) {
+      submitted = true;
+      break;
+    }
+    await sdk.abortable(sleep(200), signal);
+  }
+  if (!submitted) {
+    await sdk.abortable(box.press('Enter'), signal);
+  }
 }
 
 async function collectResultRows(page, sdk, signal, deadline) {

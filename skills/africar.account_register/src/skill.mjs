@@ -1,4 +1,4 @@
-// skill: africar.account_register@0.1.7
+// skill: africar.account_register@0.1.8
 //
 // 在 AfriCar Group 16 个左舵国家站上自动注册账号并确认登录态：
 //   - 注册表单位于 /<lang>/users/sign_up?type=email（Devise form#new_user）；
@@ -30,7 +30,7 @@ import {
 import { waitForActivationEmail } from './gmail.mjs';
 
 export const id = 'africar.account_register';
-export const version = '0.1.7';
+export const version = '0.1.8';
 
 const NAV_TIMEOUT_MAX = 45000;
 const FORM_WAIT_MS = 25000;
@@ -562,11 +562,15 @@ async function resetPasswordViaEmail(page, ctx, params, creds, deadline, warning
   if (!formReady) return { ok: false, reason: 'reset_form_missing' };
 
   try {
-    await ctx.sdk.abortable(
-      page.locator('input[name="user[email]"], #user_email, input[type="email"]').first().fill(creds.username, { timeout: 15000 }),
-      ctx.signal,
-    );
-    const submit = page.locator('form#new_user input[type="submit"], form:has(input[name="user[email]"]) input[type="submit"], form:has(input[name="user[email]"]) button[type="submit"], form input[type="submit"]').first();
+    const resetForm = page.locator('form:has(input[name="user[email]"]), form:has(#user_email)').first();
+    const hasResetForm = (await resetForm.count().catch(() => 0)) > 0;
+    const emailInput = hasResetForm
+      ? resetForm.locator('input[name="user[email]"], #user_email').first()
+      : page.locator('input[name="user[email]"], #user_email, input[type="email"]').first();
+    await ctx.sdk.abortable(emailInput.fill(creds.username, { timeout: 15000 }), ctx.signal);
+    const submit = hasResetForm
+      ? resetForm.locator('input[type="submit"], button[type="submit"]').first()
+      : page.locator('form input[type="submit"], form button[type="submit"]').first();
     const nav = page.waitForNavigation({ waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => null);
     await ctx.sdk.abortable(submit.click({ timeout: 8000 }), ctx.signal);
     await nav;
@@ -613,16 +617,17 @@ async function resetPasswordViaEmail(page, ctx, params, creds, deadline, warning
   if (!passwordForm) return { ok: false, reason: 'reset_password_form_missing' };
 
   try {
-    const passwordInput = page.locator('input[name="user[password]"], #user_password, input[type="password"]').first();
+    const passwordForm = page.locator('form:has(input[name="user[password]"]), form:has(#user_password)').first();
+    const hasPasswordForm = (await passwordForm.count().catch(() => 0)) > 0;
+    const scope = hasPasswordForm ? passwordForm : page;
+    const passwordInput = scope.locator('input[name="user[password]"], #user_password, input[type="password"]').first();
     await ctx.sdk.abortable(passwordInput.fill(creds.password, { timeout: 15000 }), ctx.signal);
-    const confirmCount = await page.locator('input[name="user[password_confirmation]"], #user_password_confirmation').first().count().catch(() => 0);
+    const confirmInput = scope.locator('input[name="user[password_confirmation]"], #user_password_confirmation').first();
+    const confirmCount = await confirmInput.count().catch(() => 0);
     if (confirmCount > 0) {
-      await ctx.sdk.abortable(
-        page.locator('input[name="user[password_confirmation]"], #user_password_confirmation').first().fill(creds.password, { timeout: 15000 }),
-        ctx.signal,
-      );
+      await ctx.sdk.abortable(confirmInput.fill(creds.password, { timeout: 15000 }), ctx.signal);
     }
-    const submit = page.locator('form input[type="submit"], form button[type="submit"]').first();
+    const submit = scope.locator('input[type="submit"], button[type="submit"]').first();
     const nav = page.waitForNavigation({ waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => null);
     await ctx.sdk.abortable(submit.click({ timeout: 8000 }), ctx.signal);
     await nav;

@@ -135,6 +135,17 @@ test('classifyAuthOutcome recognizes submit outcomes', () => {
     }).kind,
     'confirmation_required',
   );
+  // A Cloudflare challenge rendered at /dashboard must not be mistaken for logged in.
+  assert.equal(
+    classifyAuthOutcome({
+      url: 'https://www.mobili.ml/fr/dashboard',
+      bodyText: 'www.mobili.ml 正在进行安全验证 本网站使用安全服务防护恶意自动程序',
+      signOutLink: false,
+      hasPasswordField: false,
+      hasLoginForm: false,
+    }).kind,
+    'need_human',
+  );
   // Signup page labels alone (“Confirmer le mot de passe”) must not look like confirmation email.
   assert.equal(
     classifyAuthOutcome({

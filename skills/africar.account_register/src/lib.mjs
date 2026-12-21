@@ -219,11 +219,15 @@ export const CAPTCHA_RE = /(?:captcha|turnstile|vérifiez que vous n['’]êtes 
 export function classifyAuthOutcome(state) {
   const url = typeof state?.url === 'string' ? state.url : '';
   const text = typeof state?.bodyText === 'string' ? state.bodyText : '';
-  const onDashboard = /\/dashboard(?:[/?#]|$)/i.test(url);
   const hasPasswordField = Boolean(state?.hasPasswordField);
   const hasLoginForm = Boolean(state?.hasLoginForm);
 
-  if ((Boolean(state?.signOutLink) || onDashboard) && !hasPasswordField && !hasLoginForm) {
+  // 验证挑战页可能停在 /dashboard URL 上（Cloudflare 渲染挑战时地址不变），
+  // 必须先于 logged_in/email_taken 等判定，避免把 /dashboard 挑战页误判为已登录。
+  if (CAPTCHA_RE.test(text)) {
+    return { kind: 'need_human', message: 'verification challenge present' };
+  }
+  if ((Boolean(state?.signOutLink) || LOGGED_IN_TEXT_RE.test(text)) && !hasPasswordField && !hasLoginForm) {
     return { kind: 'logged_in', message: REGISTRATION_SUCCESS_RE.test(text) ? 'registered and signed in' : 'signed in' };
   }
   if (EMAIL_TAKEN_RE.test(text)) {
@@ -234,9 +238,6 @@ export function classifyAuthOutcome(state) {
   }
   if (LOGIN_FAILED_RE.test(text)) {
     return { kind: 'login_failed', message: 'invalid email or password' };
-  }
-  if (CAPTCHA_RE.test(text)) {
-    return { kind: 'need_human', message: 'verification challenge present' };
   }
   if (RATE_LIMITED_RE.test(text)) {
     return { kind: 'rate_limited', message: 'site shows rate-limit notice' };

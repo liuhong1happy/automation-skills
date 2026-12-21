@@ -1,10 +1,10 @@
 # africar.account_register
 
-在 AfriCar Group 16 个左舵国家站上自动注册账号并确认登录态。
+在 AfriCar Group 20 个国家站上自动注册账号并确认登录态。
 
 ## 站点
 
-`cargambia / carliberia / angolacar / carisowo / carmunu / carsugu / carsuq / cargebeya / gaadhi / carasigbe / carguinee / carkugura / fiarakodia / mobili / carisoko / voituresci`
+`cargambia / carliberia / angolacar / carisowo / carmunu / carsugu / carsuq / cargebeya / gaadhi / carasigbe / carguinee / carkugura / fiarakodia / mobili / carisoko / voituresci / carghana / carsierraleone / carniger / carcameroun`
 
 注册入口统一为 `https://<站点>/<lang>/users/sign_up?type=email`（Devise `form#new_user`）。
 
@@ -14,7 +14,7 @@
    读取优先级：
    - `sites.json[<site>]`（该站已有条目）
    - `sites.json[registration]`（通用注册账号）
-   - 任一 AfriCar 国家站中 `username` 与 `email` 相同的条目（现有 5 站共用同一口令）
+   - 任一 AfriCar 国家站中 `username` 与 `email` 相同的条目（现有站共用同一口令）
 
    ```json
    {
@@ -35,7 +35,7 @@
 
 | 参数 | 默认 | 说明 |
 |---|---|---|
-| `site` | 必填 | 16 站之一 |
+| `site` | 必填 | 20 站之一 |
 | `email` | 必填 | 注册邮箱（同时是激活邮件收件地址） |
 | `name` | `刘红` | 注册姓名/Prénom |
 | `phone` | 空 | 可选电话 |
@@ -53,7 +53,7 @@
    - 跳到 dashboard / 出现退出链接 → 注册并登录成功 `createdThisRun=true`；
    - 邮箱已注册（“n'est pas disponible”等）→ 自动用本机口令登录，`alreadyRegistered=true`；
    - 提示需邮箱确认 → 通过 Gmail 网页 profile 搜索并打开激活链接（或填验证码），再登录；
-   - Cloudflare/验证码超过 30 秒 → `need_human`。
+   - Cloudflare/验证码等待人工点击超过 150 秒 → `need_human`。
 4. 登录时自动勾选「记住我」（Devise `remember_user_token`），Chrome 关闭后登录态仍保留。
 5. 最后在 dashboard 复核退出链接，确认登录态。
 

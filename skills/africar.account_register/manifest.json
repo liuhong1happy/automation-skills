@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
   "id": "africar.account_register",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "name": "AfriCar 国家站自动注册",
-  "summary": "在 AfriCar 16 个左舵国家站自动注册账号并确认登录；邮箱已注册自动登录，需激活时用 Gmail 网页登录态读取激活邮件。",
-  "description": "在 AfriCar Group 16 个左舵国家站（cargambia/carlib/angolacar/carisowo/carmunu/carsugu/carsuq/cargebeya/gaadhi/carasigbe/carguinee/carkugura/fiarakodia/mobili/carisoko/voituresci）自动注册账号并确认登录态。用该站持久 Chrome profile（默认 africar-<site>）打开 /<lang>/users/sign_up?type=email（Devise 表单 #new_user），填 name/email/phone/password/password_confirmation、勾选条款后提交；密码优先使用任务参数 password（后台注册表单填写），未传时从终端本机 ~/.ops/secrets/sites.json 读取（优先级：<site> → registration → 任一 username 相同的 AfriCar 站）；绝不写入日志或返回结果。实测 AfriCar 站点注册后直接 302 到 /<lang>/dashboard 并登录（无需邮箱激活）；Gmail 网页读取搜索结果先等待渲染避免把旧收件箱误判为结果；若站点提示需要邮箱确认，则用 gmailProfile（默认 gmail-main）的 Gmail 网页登录态搜索站点邮件、打开激活链接/填验证码（该 profile 需先用 ops-runner login --account gmail-main --url https://mail.google.com/ 登录）。邮箱已注册（“n'est pas disponible”等）时不报错：自动用本机口令登录并标记 alreadyRegistered=true（幂等）；若登录失败（历史游客账号/无密码）则走忘记密码流程，用 Gmail 网页 profile 读取重置邮件把口令重设为 sites.json 里的口令后再登录。自动勾选「记住我」保持登录态；注册前若 profile 已登录直接返回 alreadyLoggedIn=true。Cloudflare/Turnstile 不接受脚本模拟点击：有头模式首次遇到验证页会等待人工在打开的 Chrome 窗口里手动点一次（最多 150 秒，clearance 持久化在 profile，之后自动通过），headless 模式直接抛 need_human；/dashboard 上的挑战页也按 need_human 处理，绝不误判为已登录。错误码：invalid_params / missing_credentials / browser_launch_failed / page_load_timeout / need_human / rate_limited / email_taken / login_failed / login_not_verified / email_confirmation_required / activation_email_not_found / activation_failed / gmail_not_logged_in / gmail_read_failed / registration_failed。",
+  "summary": "在 AfriCar 20 个国家站自动注册账号并确认登录；邮箱已注册自动登录，需激活时用 Gmail 网页登录态读取激活邮件。",
+  "description": "在 AfriCar Group 20 个国家站（cargambia/carlib/angolacar/carisowo/carmunu/carsugu/carsuq/cargebeya/gaadhi/carasigbe/carguinee/carkugura/fiarakodia/mobili/carisoko/voituresci/carghana/carsierraleone/carniger/carcameroun）自动注册账号并确认登录态。用该站持久 Chrome profile（默认 africar-<site>）打开 /<lang>/users/sign_up?type=email（Devise 表单 #new_user），填 name/email/phone/password/password_confirmation、勾选条款后提交；密码优先使用任务参数 password（后台注册表单填写），未传时从终端本机 ~/.ops/secrets/sites.json 读取（优先级：<site> → registration → 任一 username 相同的 AfriCar 站）；绝不写入日志或返回结果。实测 AfriCar 站点注册后直接 302 到 /<lang>/dashboard 并登录（无需邮箱激活）；Gmail 网页读取搜索结果先等待渲染避免把旧收件箱误判为结果；若站点提示需要邮箱确认，则用 gmailProfile（默认 gmail-main）的 Gmail 网页登录态搜索站点邮件、打开激活链接/填验证码（该 profile 需先用 ops-runner login --account gmail-main --url https://mail.google.com/ 登录）。邮箱已注册（“n'est pas disponible”等）时不报错：自动用本机口令登录并标记 alreadyRegistered=true（幂等）；若登录失败（历史游客账号/无密码）则走忘记密码流程，用 Gmail 网页 profile 读取重置邮件把口令重设为 sites.json 里的口令后再登录。自动勾选「记住我」保持登录态；注册前若 profile 已登录直接返回 alreadyLoggedIn=true。Cloudflare/Turnstile 不接受脚本模拟点击：有头模式首次遇到验证页会等待人工在打开的 Chrome 窗口里手动点一次（最多 150 秒，clearance 持久化在 profile，之后自动通过），headless 模式直接抛 need_human；/dashboard 上的挑战页也按 need_human 处理，绝不误判为已登录。错误码：invalid_params / missing_credentials / browser_launch_failed / page_load_timeout / need_human / rate_limited / email_taken / login_failed / login_not_verified / email_confirmation_required / activation_email_not_found / activation_failed / gmail_not_logged_in / gmail_read_failed / registration_failed。",
   "icon": "icon.svg",
   "category": "account",
   "tags": [
@@ -38,7 +38,7 @@
   "params": [
     {
       "name": "site",
-      "type": "enum(cargambia,carliberia,angolacar,carisowo,carmunu,carsugu,carsuq,cargebeya,gaadhi,carasigbe,carguinee,carkugura,fiarakodia,mobili,carisoko,voituresci)",
+      "type": "enum(cargambia,carliberia,angolacar,carisowo,carmunu,carsugu,carsuq,cargebeya,gaadhi,carasigbe,carguinee,carkugura,fiarakodia,mobili,carisoko,voituresci,carghana,carsierraleone,carniger,carcameroun)",
       "required": true,
       "description": "目标 AfriCar 国家站"
     },
@@ -207,6 +207,10 @@
     "network:mobili.ml",
     "network:carisoko.com",
     "network:voitures.ci",
+    "network:carghana.com",
+    "network:carsierraleone.com",
+    "network:carniger.com",
+    "network:carcameroun.com",
     "network:mail.google.com",
     "network:accounts.google.com",
     "account:*"
@@ -228,6 +232,10 @@
     "mobili.ml",
     "carisoko.com",
     "voitures.ci",
+    "carghana.com",
+    "carsierraleone.com",
+    "carniger.com",
+    "carcameroun.com",
     "mail.google.com"
   ],
   "install": {

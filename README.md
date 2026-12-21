@@ -64,7 +64,7 @@ skills/<skill-id>/
 | `youtube.collect` | collect | 否 | YouTube 频道视频或单条视频评论采集（只读，输出 people 证据） |
 | `jiji.listing_collect` | collect | 否 | Jiji 只采不发：批量搜索/列表车源 + 详情页回复/询价（输出 items/replies） |
 | `nairaland.board_collect` | collect | 否 | Nairaland 版块/搜索列表页翻页采集（标题、摘要、回复数、意向分类） |
-| `africar.listing_collect` | collect | 否 | AfriCar 16 个左舵国家站车辆列表/详情采集（站点语言/本币；含 8 个 200 站与 3 个 403 站 skill 支持） |
+| `africar.listing_collect` | collect | 否 | AfriCar 20 个国家站车辆列表/详情采集（站点语言/本币；含 8 个 200 站与 3 个 403 站 skill 支持） |
 | `cari.listing_collect` | collect | 否 | Cari 13 个左舵国家汽车站车源采集（列表/总数/本币；只读） |
 | `drccars.listing_collect` | collect | 否 | DRCCARS（刚果金法语站）车辆列表/详情采集 |
 | `reddit.collect` | collect | 否 | Reddit 子版块/搜索帖子与前 N 条评论采集（只读，不发帖/评论/投票/私信） |
@@ -76,7 +76,7 @@ skills/<skill-id>/
 | `autosandcartalk.collect` | collect | 否 | Autos and Car Talk 版块采集 |
 | `autosandcartalk.post` | publish | **是** | Autos and Car Talk 发帖（默认只预览） |
 | `africar.listing_publish` | publish | **是** | AfriCar 五站（Gambia/Liberia/Angola/Benin/Congo-B）分类广告发布 |
-| `africar.account_register` | account | **是** | AfriCar 16 个左舵国家站自动注册账号并确认登录；邮箱已注册自动登录，需激活时用 Gmail 网页登录态读取激活邮件 |
+| `africar.account_register` | account | **是** | AfriCar 20 个国家站自动注册账号并确认登录；邮箱已注册自动登录，需激活时用 Gmail 网页登录态读取激活邮件 |
 | `drccars.listing_publish` | publish | **是** | DRCCARS（刚果金）法语分类广告发布，提交后待审核 |
 | `video.promo` | transform | 否 | 车辆图片 + ffmpeg 生成竖版营销短视频（可选 BGM/字幕卡） |
 | `social.video_publish` | publish | **是** | 视频分发到 Facebook Reels / TikTok / Instagram（默认只预览） |

@@ -1,6 +1,6 @@
-// AfriCar Group 16 个左舵国家站配置（纯函数、无副作用）。
+// AfriCar Group 20 个国家站配置（纯函数、无副作用）。
 //
-// 16 个站是同一套 Rails + Next 前端、同一个运营方，注册表单完全一样：
+// 20 个站是同一套 Rails + Next 前端、同一个运营方，注册表单完全一样：
 //   /<lang>/users/sign_up?type=email
 //   form#new_user → POST /<lang>/users
 //   user[name] / user[email] / user[phone] / user[password] /
@@ -32,6 +32,10 @@ const SITE_DEFS = [
   { key: 'mobili', domain: 'mobili.ml', origin: 'https://www.mobili.ml', lang: 'fr', name: 'Mobili', countryCode: 'ML' },
   { key: 'carisoko', domain: 'carisoko.com', origin: 'https://www.carisoko.com', lang: 'en', name: 'CarIsoko', countryCode: 'RW' },
   { key: 'voituresci', domain: 'voitures.ci', origin: 'https://voitures.ci', lang: 'fr', name: 'Voitures.ci', countryCode: 'CI' },
+  { key: 'carghana', domain: 'carghana.com', origin: 'https://www.carghana.com', lang: 'en', name: 'CarGhana', countryCode: 'GH' },
+  { key: 'carsierraleone', domain: 'carsierraleone.com', origin: 'https://www.carsierraleone.com', lang: 'en', name: 'CarSierraLeone', countryCode: 'SL' },
+  { key: 'carniger', domain: 'carniger.com', origin: 'https://www.carniger.com', lang: 'fr', name: 'CarNiger', countryCode: 'NE' },
+  { key: 'carcameroun', domain: 'carcameroun.com', origin: 'https://www.carcameroun.com', lang: 'fr', name: 'CarCameroun', countryCode: 'CM' },
 ];
 
 function freezeSite(def) {

@@ -1,10 +1,10 @@
 # africar.account_register
 
-在 AfriCar Group 20 个国家站上自动注册账号并确认登录态。
+在 AfriCar Group 20 个国家站及 CarYange（纳米比亚）上自动注册账号并确认登录态。
 
 ## 站点
 
-`cargambia / carliberia / angolacar / carisowo / carmunu / carsugu / carsuq / cargebeya / gaadhi / carasigbe / carguinee / carkugura / fiarakodia / mobili / carisoko / voituresci / carghana / carsierraleone / carniger / carcameroun`
+`cargambia / carliberia / angolacar / carisowo / carmunu / carsugu / carsuq / cargebeya / gaadhi / carasigbe / carguinee / carkugura / fiarakodia / mobili / carisoko / voituresci / carghana / carsierraleone / carniger / carcameroun / caryange`
 
 注册入口统一为 `https://<站点>/<lang>/users/sign_up?type=email`（Devise `form#new_user`）。
 
@@ -35,7 +35,7 @@
 
 | 参数 | 默认 | 说明 |
 |---|---|---|
-| `site` | 必填 | 20 站之一 |
+| `site` | 必填 | 21 站之一 |
 | `email` | 必填 | 注册邮箱（同时是激活邮件收件地址） |
 | `name` | `刘红` | 注册姓名/Prénom |
 | `phone` | 空 | 可选电话 |

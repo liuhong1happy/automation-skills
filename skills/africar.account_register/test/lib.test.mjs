@@ -19,8 +19,8 @@ import {
 } from '../src/lib.mjs';
 import { SITES, SITE_IDS, getSiteConfig, siteKeyForHost } from '../src/sites.mjs';
 
-test('all 20 AfriCar sites have signup URLs', () => {
-  assert.equal(SITE_IDS.length, 20);
+test('all 21 registration sites have signup URLs', () => {
+  assert.equal(SITE_IDS.length, 21);
   for (const key of SITE_IDS) {
     const site = SITES[key];
     assert.ok(site.signUpUrl.endsWith('/users/sign_up?type=email'), `${key} signup url`);

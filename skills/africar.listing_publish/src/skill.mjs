@@ -52,7 +52,7 @@ import {
 import { buildSiteUrls, SIGN_OUT_HREF_PATTERN, SITES } from './sites.mjs';
 
 export const id = 'africar.listing_publish';
-export const version = '0.2.5';
+export const version = '0.3.1';
 
 const NAV_TIMEOUT_MAX = 45000;
 const FORM_WAIT_MS = 25000;

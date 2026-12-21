@@ -16,7 +16,7 @@ const codeIs = (code) => (error) => error instanceof InputError && error.code ==
 
 test('identity: id and version match the package', () => {
   assert.equal(id, 'africar.listing_publish');
-  assert.equal(version, '0.2.5');
+  assert.equal(version, '0.3.1');
 });
 
 test('21 个 AfriCar / CarYange 站点全部登记，且顺序稳定', () => {

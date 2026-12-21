@@ -97,6 +97,9 @@ async function runSearch(page, box, query, sdk, signal) {
 }
 
 async function collectResultRows(page, sdk, signal, deadline) {
+  // Gmail 是 SPA：按 Enter 后旧收件箱列表会短暂留在 DOM 里，直接数
+  // tr.zA:visible 会把旧邮件当成搜索结果（曾把无结果误判为 50 封）。先等搜索结果渲染。
+  await sdk.abortable(sleep(2200), signal);
   const end = Math.min(deadline, Date.now() + SEARCH_RESULT_WAIT_MS);
   for (;;) {
     checkAbort(signal, sdk);

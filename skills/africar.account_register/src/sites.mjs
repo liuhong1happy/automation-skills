@@ -43,6 +43,7 @@ function freezeSite(def) {
     hostnames: Object.freeze([def.domain, `www.${def.domain}`]),
     signInUrl: `${def.origin}/${def.lang}/users/sign_in?type=email`,
     signUpUrl: `${def.origin}/${def.lang}/users/sign_up?type=email`,
+    passwordResetUrl: `${def.origin}/${def.lang}/users/password/new`,
     dashboardUrl: `${def.origin}/${def.lang}/dashboard`,
     homeUrl: `${def.origin}/${def.lang}`,
   });

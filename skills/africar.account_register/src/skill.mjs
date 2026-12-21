@@ -1,4 +1,4 @@
-// skill: africar.account_register@0.1.1
+// skill: africar.account_register@0.1.7
 //
 // 在 AfriCar Group 16 个左舵国家站上自动注册账号并确认登录态：
 //   - 注册表单位于 /<lang>/users/sign_up?type=email（Devise form#new_user）；
@@ -30,13 +30,21 @@ import {
 import { waitForActivationEmail } from './gmail.mjs';
 
 export const id = 'africar.account_register';
-export const version = '0.1.1';
+export const version = '0.1.7';
 
 const NAV_TIMEOUT_MAX = 45000;
 const FORM_WAIT_MS = 25000;
-const CHALLENGE_GRACE_MS = 30000;
+// 有头模式第一次遇到 Cloudflare 时需要人工在窗口里点一次验证（clearance 会留在
+// profile 里，之后自动通过），所以要留足等待时间。
+const HEADED_FORM_WAIT_MS = 180000;
+const CHALLENGE_GRACE_HEADLESS_MS = 10000;
+const CHALLENGE_GRACE_HEADED_MS = 150000;
+const CHALLENGE_NOTICE_INTERVAL_MS = 10000;
 const SUBMIT_WAIT_MS = 25000;
 const LOGIN_WAIT_MS = 20000;
+
+// 单次 skill 运行一个进程，用来让 settleChallenge 知道当前是 headed 还是 headless。
+let currentHeadless = true;
 
 const CHALLENGE_RE = /just a moment|checking your browser|verify you are human|attention required|vérification|verificação|正在进行安全验证|请稍候…|正在验证|安全验证/i;
 const CHALLENGE_MARKER_SELECTOR = '#challenge-form, #challenge-running, #challenge-stage, .cf-browser-verification, #cf-please-wait, #cf-chl-widget-aflvg_response';
@@ -101,16 +109,52 @@ async function looksLikeChallenge(page, sdk, signal) {
   }
 }
 
-async function settleChallenge(page, ctx, { deadline }) {
-  const started = Date.now();
+async function settleChallenge(page, ctx, { deadline, state }) {
+  // 挑战页的 title/body 会短暂闪断（Cloudflare 自己跳转），looksLikeChallenge
+  // 可能某一轮返回 false 让外层重新进入函数；把计时放在调用方传入的 state 里
+  // 持久化，避免每次重入都从 0 开始。
+  //
+  // Cloudflare Turnstile 不接受脚本模拟点击（实测 CDP mouse click 无效或反复
+  // 重试）；正确做法和人工操作一致：打开有头 Chrome 窗口，由操作人手动点一次
+  // 验证框；通过后 Cloudflare 的 cf_clearance 会持久化在 profile 里，后续任务/
+  // 重跑不再出现验证页。headless 模式不弹窗，直接交回 need_human。
+  const st = state && typeof state === 'object' ? state : {};
+  if (!st.started) st.started = Date.now();
+  const grace = currentHeadless ? CHALLENGE_GRACE_HEADLESS_MS : CHALLENGE_GRACE_HEADED_MS;
+
+  if (!st.prompted) {
+    st.prompted = true;
+    st.lastNotice = 0;
+    if (currentHeadless) {
+      log(ctx, 'warn', 'cloudflare challenge present (headless); manual click is required once');
+    } else {
+      log(
+        ctx,
+        'warn',
+        'Cloudflare 验证：请在打开的 Chrome 窗口里手动点一下验证框并等待通过（只需一次，clearance 会保存在 profile）',
+      );
+      try {
+        await page.bringToFront();
+      } catch {
+        // 置前失败不影响等待人工点击。
+      }
+    }
+  }
+
   while (await looksLikeChallenge(page, ctx.sdk, ctx.signal)) {
-    if (Date.now() - started >= CHALLENGE_GRACE_MS || Date.now() >= deadline) {
+    const elapsed = Date.now() - st.started;
+    if (elapsed >= grace || Date.now() >= deadline) {
       throw new ctx.sdk.SkillError(
         'need_human',
-        'Cloudflare 验证超过 30 秒仍未通过；请改用 headless=false 打开窗口手动完成验证后重跑',
+        currentHeadless
+          ? 'Cloudflare 验证未通过（headless）；请改用 headless=false 打开窗口，人工点一次验证后重跑'
+          : `等待人工完成 Cloudflare 验证超时（${Math.round(grace / 1000)} 秒）；请重跑并在打开的 Chrome 窗口里点一下验证框`,
       );
     }
-    log(ctx, 'info', 'cloudflare challenge in progress');
+    if (!currentHeadless && Date.now() - st.lastNotice >= CHALLENGE_NOTICE_INTERVAL_MS) {
+      st.lastNotice = Date.now();
+      log(ctx, 'info', `等待人工完成 Cloudflare 验证（已等待 ${Math.round(elapsed / 1000)}s）...`);
+    }
     await ctx.sdk.abortable(ctx.sdk.sleep(800), ctx.signal);
   }
 }
@@ -198,30 +242,54 @@ function classifyState(state) {
 }
 
 async function waitForSignupForm(page, ctx, deadline) {
-  const selectors = ['input[name="user[email]"]', '#user_email', 'form#new_user', 'input[type="password"]'];
-  const end = Math.min(deadline, Date.now() + FORM_WAIT_MS);
+  const budget = currentHeadless ? FORM_WAIT_MS : HEADED_FORM_WAIT_MS;
+  const end = Math.min(deadline, Date.now() + budget);
+  const challengeState = {};
   while (Date.now() < end) {
     if (await looksLikeChallenge(page, ctx.sdk, ctx.signal)) {
-      await settleChallenge(page, ctx, { deadline });
+      await settleChallenge(page, ctx, { deadline, state: challengeState });
       continue;
     }
-    for (const selector of selectors) {
-      try {
-        if (await page.locator(selector).first().count() > 0) return true;
-      } catch (error) {
-        if (isAbort(ctx.sdk, error)) throw error;
-      }
+    let probe;
+    try {
+      probe = await ctx.sdk.abortable(
+        page.evaluate(() => {
+          const hasForm = Boolean(
+            document.querySelector('input[name="user[email]"]')
+              || document.querySelector('form#new_user')
+          );
+          const hasPassword = Boolean(document.querySelector('input[type="password"]'));
+          const signOut = [...document.querySelectorAll('a[href]')].some((a) => {
+            const href = a.getAttribute('href') || '';
+            const text = (a.innerText || a.textContent || '').replace(/\s+/g, ' ').trim();
+            return /sign_out|logout|log_out|deconnexion|deconnexion/i.test(href)
+              || /^(?:log out|logout|sign out|退出|déconnexion|deconnexion|se déconnecter)$/i.test(text);
+          });
+          return { hasForm, hasPassword, signOut };
+        }),
+        ctx.signal,
+      );
+    } catch (error) {
+      if (isAbort(ctx.sdk, error)) throw error;
+      probe = null;
     }
+    if (probe?.hasForm) return 'form';
+    if (probe?.signOut && !probe.hasPassword) return 'logged_in';
     await sleep(ctx, 500);
+  }
+  if (await looksLikeChallenge(page, ctx.sdk, ctx.signal)) {
+    await settleChallenge(page, ctx, { deadline, state: challengeState });
   }
   return false;
 }
 
 async function waitForLoginForm(page, ctx, deadline) {
-  const end = Math.min(deadline, Date.now() + FORM_WAIT_MS);
+  const budget = currentHeadless ? FORM_WAIT_MS : HEADED_FORM_WAIT_MS;
+  const end = Math.min(deadline, Date.now() + budget);
+  const challengeState = {};
   while (Date.now() < end) {
     if (await looksLikeChallenge(page, ctx.sdk, ctx.signal)) {
-      await settleChallenge(page, ctx, { deadline });
+      await settleChallenge(page, ctx, { deadline, state: challengeState });
       continue;
     }
     try {
@@ -231,6 +299,9 @@ async function waitForLoginForm(page, ctx, deadline) {
     }
     await sleep(ctx, 500);
   }
+  if (await looksLikeChallenge(page, ctx.sdk, ctx.signal)) {
+    await settleChallenge(page, ctx, { deadline, state: challengeState });
+  }
   return false;
 }
 
@@ -238,9 +309,10 @@ async function waitForAuthOutcome(page, ctx, deadline) {
   const end = Math.min(deadline, Date.now() + SUBMIT_WAIT_MS);
   let lastState = null;
   let lastOutcome = null;
+  const challengeState = {};
   while (Date.now() < end) {
     if (await looksLikeChallenge(page, ctx.sdk, ctx.signal)) {
-      await settleChallenge(page, ctx, { deadline });
+      await settleChallenge(page, ctx, { deadline, state: challengeState });
       continue;
     }
     try {
@@ -452,6 +524,133 @@ async function submitSignup(page, ctx) {
   throw new ctx.sdk.SkillError('registration_failed', 'signup submit button not found');
 }
 
+async function waitForAnyForm(page, ctx, deadline, selectors) {
+  const budget = currentHeadless ? FORM_WAIT_MS : HEADED_FORM_WAIT_MS;
+  const end = Math.min(deadline, Date.now() + budget);
+  const challengeState = {};
+  while (Date.now() < end) {
+    if (await looksLikeChallenge(page, ctx.sdk, ctx.signal)) {
+      await settleChallenge(page, ctx, { deadline, state: challengeState });
+      continue;
+    }
+    for (const selector of selectors) {
+      try {
+        if (await page.locator(selector).first().count() > 0) return true;
+      } catch (error) {
+        if (isAbort(ctx.sdk, error)) throw error;
+      }
+    }
+    await sleep(ctx, 500);
+  }
+  if (await looksLikeChallenge(page, ctx.sdk, ctx.signal)) {
+    await settleChallenge(page, ctx, { deadline, state: challengeState });
+  }
+  return false;
+}
+
+/**
+ * 邮箱已被站点占用但本机口令登录失败（例如历史上游客投稿自动建的号没有密码）：
+ * 走 Devise 忘记密码流程 + Gmail 网页 profile 读重置邮件，把口令重设为
+ * ~/.ops/secrets/sites.json 里的口令，再登录。密码只写进表单，不打印。
+ */
+async function resetPasswordViaEmail(page, ctx, params, creds, deadline, warnings) {
+  progress(ctx, 72, 'requesting password reset');
+  await navigate(page, params.config.passwordResetUrl, ctx, deadline);
+  const formReady = await waitForAnyForm(page, ctx, deadline, [
+    'input[name="user[email]"]', '#user_email', 'form#new_user', 'input[type="email"]',
+  ]);
+  if (!formReady) return { ok: false, reason: 'reset_form_missing' };
+
+  try {
+    await ctx.sdk.abortable(
+      page.locator('input[name="user[email]"], #user_email, input[type="email"]').first().fill(creds.username, { timeout: 15000 }),
+      ctx.signal,
+    );
+    const submit = page.locator('form#new_user input[type="submit"], form:has(input[name="user[email]"]) input[type="submit"], form:has(input[name="user[email]"]) button[type="submit"], form input[type="submit"]').first();
+    const nav = page.waitForNavigation({ waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => null);
+    await ctx.sdk.abortable(submit.click({ timeout: 8000 }), ctx.signal);
+    await nav;
+    await sleep(ctx, 800);
+  } catch (error) {
+    if (isAbort(ctx.sdk, error)) throw error;
+    return { ok: false, reason: 'reset_form_submit_failed' };
+  }
+
+  progress(ctx, 76, 'waiting for password reset email');
+  let gmailProfileDir;
+  try {
+    gmailProfileDir = ctx.sdk.ensureProfileDir(params.gmailProfile);
+  } catch (error) {
+    return { ok: false, reason: 'gmail_profile_unavailable' };
+  }
+  const waitMs = Math.max(
+    5000,
+    Math.min(params.activationTimeoutSec * 1000, deadline - Date.now() - 15000),
+  );
+  let mail;
+  try {
+    mail = await waitForActivationEmail({
+      sdk: ctx.sdk,
+      signal: ctx.signal,
+      ctx,
+      profileDir: gmailProfileDir,
+      config: params.config,
+      timeoutMs: waitMs,
+    });
+  } catch (error) {
+    if (isAbort(ctx.sdk, error)) throw error;
+    return { ok: false, reason: `reset_email_read_failed:${error?.message ?? error}` };
+  }
+  if (!mail) return { ok: false, reason: 'reset_email_not_found' };
+  if (!mail.link) return { ok: false, reason: 'reset_link_not_found' };
+  log(ctx, 'info', `password reset email found: subject=${JSON.stringify(mail.subject)}`);
+
+  progress(ctx, 82, 'setting new password from reset email');
+  await navigate(page, mail.link, ctx, deadline);
+  const passwordForm = await waitForAnyForm(page, ctx, deadline, [
+    'input[name="user[password]"]', '#user_password', 'input[type="password"]',
+  ]);
+  if (!passwordForm) return { ok: false, reason: 'reset_password_form_missing' };
+
+  try {
+    const passwordInput = page.locator('input[name="user[password]"], #user_password, input[type="password"]').first();
+    await ctx.sdk.abortable(passwordInput.fill(creds.password, { timeout: 15000 }), ctx.signal);
+    const confirmCount = await page.locator('input[name="user[password_confirmation]"], #user_password_confirmation').first().count().catch(() => 0);
+    if (confirmCount > 0) {
+      await ctx.sdk.abortable(
+        page.locator('input[name="user[password_confirmation]"], #user_password_confirmation').first().fill(creds.password, { timeout: 15000 }),
+        ctx.signal,
+      );
+    }
+    const submit = page.locator('form input[type="submit"], form button[type="submit"]').first();
+    const nav = page.waitForNavigation({ waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => null);
+    await ctx.sdk.abortable(submit.click({ timeout: 8000 }), ctx.signal);
+    await nav;
+    await sleep(ctx, 800);
+  } catch (error) {
+    if (isAbort(ctx.sdk, error)) throw error;
+    return { ok: false, reason: 'reset_password_submit_failed' };
+  }
+
+  let state = null;
+  try {
+    state = await readAuthState(page, ctx);
+  } catch (error) {
+    if (isAbort(ctx.sdk, error)) throw error;
+  }
+  if (state && classifyState(state).kind === 'logged_in') {
+    warnings.push('password reset via Gmail email');
+    return { ok: true, username: state.username ?? null };
+  }
+  const login = await loginWithStoredCredentials(page, ctx, params.config, creds, deadline);
+  if (!login.ok) return { ok: false, reason: `login_after_reset_${login.reason}` };
+  await navigate(page, params.config.dashboardUrl, ctx, deadline);
+  const checked = await checkLoggedIn(page, ctx, deadline);
+  if (!checked.loggedIn) return { ok: false, reason: 'login_not_verified_after_reset' };
+  warnings.push('password reset via Gmail email');
+  return { ok: true, username: checked.state?.username ?? login.state?.username ?? null };
+}
+
 async function activateFromEmail(page, ctx, params, deadline, warnings) {
   if (!params.autoActivate) {
     throw new ctx.sdk.SkillError(
@@ -528,21 +727,25 @@ async function activateFromEmail(page, ctx, params, deadline, warnings) {
 
 async function run(params, ctx) {
   const { sdk, signal } = ctx;
+  currentHeadless = params.headless;
   const deadline = Date.now() + params.timeoutMs;
   const warnings = [];
   const checkedAt = new Date().toISOString();
 
-  const creds = loadRegistrationCredentials({ site: params.site, email: params.email });
-  if (!creds) {
+  const stored = loadRegistrationCredentials({ site: params.site, email: params.email });
+  const effectivePassword = params.password || stored?.password || '';
+  if (!effectivePassword) {
     throw new sdk.SkillError(
       'missing_credentials',
-      `未在 ~/.ops/secrets/sites.json 找到 ${params.site} 或 registration 的注册口令；`
-        + '请把 {"registration":{"username":"<email>","password":"<口令>"}} 或该站点条目写入本机 secrets（密码不要放进任务参数）',
+      `没有 ${params.site} 的注册口令：后台表单未填密码，且本机 ~/.ops/secrets/sites.json 也没有 ${params.site} / registration 条目；`
+        + '请通过注册表单传入密码，或在本机 secrets 写入 {"registration":{"username":"<email>","password":"<口令>"}}',
     );
   }
-  if (creds.username.toLowerCase() !== params.email.toLowerCase()) {
-    warnings.push(`credential username ${maskEmail(creds.username)} differs from email param`);
-  }
+  const creds = {
+    username: params.email,
+    password: effectivePassword,
+    source: params.password ? 'task_param' : (stored?.source || 'sites.json'),
+  };
 
   let profileDir;
   try {
@@ -563,13 +766,16 @@ async function run(params, ctx) {
   try {
     const page = launcher.page;
 
-    // 已经登录过该站：直接视为注册完成（幂等）。
-    progress(ctx, 20, 'checking existing login');
-    await navigate(page, params.config.dashboardUrl, ctx, deadline);
-    await sleep(ctx, 600);
-    let state = await readAuthState(page, ctx);
-    if (classifyState(state).kind === 'logged_in') {
+    // 直接打开注册页：不再先访问 /dashboard，避免 Cloudflare 在另一个导航上
+    // 先发一轮挑战导致挑战中途被离开、反复出现机器人判断页。
+    // 已登录时 Devise 注册页会重定向到首页/仪表盘（页面有退出链接、无注册表单），
+    // waitForSignupForm 会返回 'logged_in'。
+    progress(ctx, 20, 'opening signup page');
+    await navigate(page, params.config.signUpUrl, ctx, deadline);
+    const formReady = await waitForSignupForm(page, ctx, deadline);
+    if (formReady === 'logged_in') {
       log(ctx, 'info', `${params.site}: already logged in (profile ${params.accountRef})`);
+      const state = await readAuthState(page, ctx).catch(() => null);
       return {
         site: params.site,
         domain: params.config.domain,
@@ -580,19 +786,18 @@ async function run(params, ctx) {
         alreadyRegistered: true,
         alreadyLoggedIn: true,
         loggedIn: true,
-        username: state.username ?? null,
+        username: state?.username ?? null,
         activation: { required: false, used: false, emailFound: false, activated: false, via: 'none' },
         credentialsSource: creds.source,
         checkedAt,
         warnings,
       };
     }
-
-    progress(ctx, 30, 'opening signup page');
-    await navigate(page, params.config.signUpUrl, ctx, deadline);
-    const formReady = await waitForSignupForm(page, ctx, deadline);
-    if (!formReady) {
+    if (formReady !== 'form') {
       const current = await readAuthState(page, ctx);
+      if (classifyState(current).kind === 'need_human') {
+        throw new sdk.SkillError('need_human', `注册页仍被 Cloudflare 验证拦截（当前 ${current.url}）`);
+      }
       throw new sdk.SkillError(
         'registration_failed',
         `注册表单未出现（当前 ${current.url}，标题 ${current.title}）`,
@@ -624,11 +829,25 @@ async function run(params, ctx) {
         alreadyRegistered = true;
         const login = await loginWithStoredCredentials(page, ctx, params.config, creds, deadline);
         if (!login.ok) {
-          throw new sdk.SkillError(
-            'email_taken',
-            `邮箱 ${maskEmail(params.email)} 已在 ${params.site} 注册，但用本机保存的口令登录失败（${login.reason}）；`
-              + `请核对 ~/.ops/secrets/sites.json 中 ${params.site} / registration 的口令`,
-          );
+          if (!params.autoActivate) {
+            throw new sdk.SkillError(
+              'email_taken',
+              `邮箱 ${maskEmail(params.email)} 已在 ${params.site} 注册，但用本机保存的口令登录失败（${login.reason}）；`
+                + `请核对 ~/.ops/secrets/sites.json 中 ${params.site} / registration 的口令`,
+            );
+          }
+          log(ctx, 'info', `${params.site}: stored login failed (${login.reason}), trying password reset via Gmail`);
+          const reset = await resetPasswordViaEmail(page, ctx, params, creds, deadline, warnings);
+          if (!reset.ok) {
+            throw new sdk.SkillError(
+              'email_taken',
+              `邮箱 ${maskEmail(params.email)} 已在 ${params.site} 注册，但用本机保存的口令登录失败（${login.reason}），`
+                + `邮箱重置密码也失败（${reset.reason}）；请人工核对站点账号或 ~/.ops/secrets/sites.json 凭据`,
+            );
+          }
+          loggedIn = true;
+          username = reset.username ?? null;
+          break;
         }
         await navigate(page, params.config.dashboardUrl, ctx, deadline);
         const checked = await checkLoggedIn(page, ctx, deadline);
@@ -719,7 +938,7 @@ export async function execute(params, ctx) {
   } catch (error) {
     if (isAbort(ctx.sdk, error)) throw error;
     const mapped = toSkillError(ctx.sdk, error);
-    if (mapped === error && !isAbort(ctx.sdk, error)) {
+    if (mapped === error && !isSkillError(error) && !isAbort(ctx.sdk, error)) {
       throw new ctx.sdk.SkillError('registration_failed', error?.message ?? String(error));
     }
     throw mapped;

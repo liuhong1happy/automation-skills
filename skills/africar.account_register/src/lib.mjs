@@ -72,6 +72,15 @@ export function normalizeParams(raw) {
   if (!email) throw invalid('email is required');
   if (!EMAIL_RE.test(email)) throw invalid(`email is not a valid address: ${email}`);
 
+  // 可选密码（后台注册表单填写）；未传时从终端本机 ~/.ops/secrets/sites.json 读取。
+  // 不 trim：密码里的空格可能是有意义的；只校验类型与长度。
+  let password = null;
+  if (input.password !== undefined && input.password !== null && input.password !== '') {
+    if (typeof input.password !== 'string') throw invalid('password must be a string');
+    if (input.password.length > 256) throw invalid('password is too long (max 256)');
+    password = input.password;
+  }
+
   const name = optionalText(input.name, 'name', 80) ?? DEFAULT_NAME;
   const phone = optionalText(input.phone, 'phone', 40) ?? '';
 
@@ -100,6 +109,7 @@ export function normalizeParams(raw) {
     site: config.key,
     config,
     email,
+    password,
     name,
     phone,
     newsletter: asBoolean(input.newsletter, false),
@@ -263,6 +273,7 @@ export function gmailSearchQueries(config) {
     `in:anywhere newer_than:2d (${parts.join(' OR ')})`,
     `in:anywhere newer_than:2d ${domain}`,
     `in:anywhere newer_than:2d (confirmation OR activate OR activation OR confirmer) ${domain}`,
+    `in:anywhere newer_than:2d (reset OR password OR réinitialiser OR "mot de passe") ${domain}`,
   ];
 }
 
@@ -308,7 +319,7 @@ function isExcludedHost(hostname) {
   return EXCLUDED_LINK_HOSTS.some((blocked) => host === blocked || host.endsWith(`.${blocked}`));
 }
 
-const ACTIVATION_PATH_RE = /(?:confirm|confirmation|activate|activation|verify|verification|validate|validation|token|email[_-]?verification|account[_-]?verification)/i;
+const ACTIVATION_PATH_RE = /(?:confirm|confirmation|activate|activation|verify|verification|validate|validation|token|email[_-]?verification|account[_-]?verification|password|reset|r[eé]initialis|reinitialis|redefinir|redefini|recuperar|restablecer)/i;
 const IGNORE_PATH_RE = /(?:unsubscribe|desinscri|désinscri|preferences|privacy|confidentialit|terms|conditions|help|support|contact|abmelden|optout)/i;
 
 /**

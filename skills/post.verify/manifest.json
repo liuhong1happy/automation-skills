@@ -1,0 +1,142 @@
+{
+  "schemaVersion": 1,
+  "id": "post.verify",
+  "version": "0.1.0",
+  "name": "已发布帖子回查",
+  "summary": "用运营终端自己的 Chrome profile 打开已发布帖子链接，返回 HTTP 状态、最终地址、页面标题与正文片段，以及登录墙/Cloudflare 挑战标记；只读，不提交任何表单。",
+  "description": "供服务端 publishcheck 回查使用：在每个运营终端本机用对应持久 profile（accountRef，如 nairaland-main / facebook-main）启动 Chrome 打开帖子 URL，记录 HTTP 状态码、跳转后的地址、页面标题、正文前 2000 字符，并识别 Cloudflare 挑战页与登录墙。走终端自己的出口 IP 与登录 Cookie，避免服务端裸 HTTP GET 被 Nairaland/Cloudflare 403 误判。只读：不登录、不发帖、不评论、不提交任何表单。错误码：invalid_params / url_not_allowed / browser_launch_failed / page_load_timeout。页面返回 403/404 不抛错，作为结构化结果返回给服务端判定。",
+  "icon": "icon.svg",
+  "category": "collect",
+  "tags": [
+    "回查",
+    "帖子",
+    "只读",
+    "登录态"
+  ],
+  "author": "ops-platform",
+  "homepage": null,
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": false,
+  "accountRef": "",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 90000,
+    "maxMs": 180000
+  },
+  "params": [
+    {
+      "name": "url",
+      "type": "string(uri)",
+      "required": true,
+      "description": "已发布帖子 URL（公网 http/https）"
+    },
+    {
+      "name": "accountRef",
+      "type": "string",
+      "required": false,
+      "default": "facebook-main",
+      "description": "终端上的持久 Chrome profile 名（如 nairaland-main / facebook-main）"
+    },
+    {
+      "name": "postId",
+      "type": "string",
+      "required": false,
+      "description": "服务端回查记录 id（仅透传，不参与页面采集）"
+    },
+    {
+      "name": "site",
+      "type": "string",
+      "required": false,
+      "description": "站点标识（仅透传）"
+    },
+    {
+      "name": "headless",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "默认无头启动；调试时可设 false"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 60000,
+      "description": "页面加载超时（5000–120000 毫秒），默认 60000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "url",
+      "type": "string",
+      "description": "请求的帖子 URL"
+    },
+    {
+      "name": "finalUrl",
+      "type": "string",
+      "description": "跳转后的最终 URL"
+    },
+    {
+      "name": "httpStatus",
+      "type": "integer",
+      "description": "主文档 HTTP 状态码，拿不到时为 null"
+    },
+    {
+      "name": "pageTitle",
+      "type": "string",
+      "description": "页面标题"
+    },
+    {
+      "name": "textSnippet",
+      "type": "string",
+      "description": "正文前 2000 字符"
+    },
+    {
+      "name": "challenge",
+      "type": "boolean",
+      "description": "是否命中 Cloudflare/人机挑战页"
+    },
+    {
+      "name": "loginWall",
+      "type": "boolean",
+      "description": "是否命中登录墙"
+    },
+    {
+      "name": "navigationError",
+      "type": "string",
+      "description": "导航异常（超时/网络错误）文本，没有时为 null"
+    },
+    {
+      "name": "tookMs",
+      "type": "integer",
+      "description": "执行耗时"
+    }
+  ],
+  "permissions": [
+    "network:public",
+    "account:read"
+  ],
+  "sites": [
+    "*"
+  ],
+  "install": {
+    "source": "market",
+    "verified": false,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  },
+  "files": [
+    "icon.svg",
+    "src/skill.mjs"
+  ]
+}

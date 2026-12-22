@@ -52,7 +52,7 @@ const codeIs = (code) => (error) => error.code === code;
 
 test('identity: id and version match the package', () => {
   assert.equal(id, 'drccars.listing_publish');
-  assert.equal(version, '0.1.0');
+  assert.equal(version, '0.1.1');
 });
 
 test('normalizeCurrency 只接受 USD / CDF，并识别 $ / FC / franc congolais', () => {

@@ -46,7 +46,7 @@ import {
 } from './lib.mjs';
 
 export const id = 'drccars.listing_publish';
-export const version = '0.1.0';
+export const version = '0.1.1';
 
 const NAV_TIMEOUT_MAX = 45000;
 const FORM_WAIT_MS = 30000;
@@ -225,7 +225,7 @@ async function waitForNewListingForm(page, sdk, signal, deadline) {
     try {
       ready = await sdk.abortable(page.evaluate(() => {
         const text = document.body?.innerText || '';
-        const hasLanguage = /Type d'annonce|Prix de vente|État|Titre/i.test(text);
+        const hasLanguage = /Type d'annonce|Prix de vente|État|Titre|Listing type|Sale price|Condition|Title|Description/i.test(text);
         const hasControls = Boolean(
           document.querySelector('input[type="file"]')
           || document.querySelector('textarea')
@@ -247,11 +247,13 @@ async function waitForNewListingForm(page, sdk, signal, deadline) {
 
 async function clickAdType(page, sdk, signal, ctx) {
   try {
-    const locator = page.getByText('À vendre', { exact: true }).first();
-    if ((await locator.count()) > 0) {
-      await sdk.abortable(locator.click({ timeout: 8000 }), signal);
-      ctx.log('info', 'ad type: À vendre');
-      return true;
+    for (const label of ['À vendre', 'For sale']) {
+      const locator = page.getByText(label, { exact: true }).first();
+      if ((await locator.count()) > 0) {
+        await sdk.abortable(locator.click({ timeout: 8000 }), signal);
+        ctx.log('info', `ad type: ${label}`);
+        return true;
+      }
     }
   } catch (error) {
     if (isAbortError(sdk, error)) throw error;
@@ -262,9 +264,9 @@ async function clickAdType(page, sdk, signal, ctx) {
       const norm = (value) => String(value ?? '')
         .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
         .replace(/\s+/g, ' ').trim();
-      const needle = norm('À vendre');
+      const needles = [norm('À vendre'), norm('For sale')];
       const elements = [...document.querySelectorAll('button, label, [role="button"], [role="radio"], span, div')];
-      const matches = elements.filter((element) => norm(element.textContent) === needle);
+      const matches = elements.filter((element) => needles.includes(norm(element.textContent)));
       const target = matches.sort((a, b) => (a.textContent || '').length - (b.textContent || '').length)[0];
       if (!target) return false;
       target.scrollIntoView({ block: 'center' });
@@ -326,8 +328,31 @@ async function pickSelectByOption(page, wanted, sdk, signal, timeoutMs = 8000) {
   return { ok: false, index: -1 };
 }
 
+const SELECT_ALIASES = Object.freeze({
+  condition: { occasion: ['Used', 'Occasion'], neuf: ['New', 'Neuf'] },
+  transmission: { automatique: ['Automatic', 'Automatique'], manuelle: ['Manual', 'Manuelle'] },
+  fuel: {
+    essence: ['Petrol', 'Essence', 'Gasoline'],
+    diesel: ['Diesel'],
+    electrique: ['Electric', 'Électrique'],
+    hybride: ['Hybrid', 'Hybride'],
+  },
+  bodyType: {
+    'coupé': ['Coupe', 'Coupé'],
+    'pick-up': ['Pick up', 'Pickup', 'Pick-up'],
+    'break': ['Wagon', 'Break'],
+  },
+});
+
 async function fillSelect(page, name, value, { sdk, signal, ctx, required = false }) {
   let picked = await pickSelectByOption(page, value, sdk, signal);
+  if (!picked.ok) {
+    const aliases = SELECT_ALIASES[name]?.[String(value).toLowerCase()] || [];
+    for (const alias of aliases) {
+      picked = await pickSelectByOption(page, alias, sdk, signal, 3000);
+      if (picked.ok) break;
+    }
+  }
   if (!picked.ok && name === 'make') {
     // 品牌不在站点列表时，旧脚本的做法是选 Autre 再补填品牌名。
     for (const fallback of ['Autre', 'Autres']) {
@@ -615,13 +640,13 @@ async function clickSubmit(page, { sdk, signal }) {
       );
       const controls = [...document.querySelectorAll('button, input[type="submit"], [role="button"]')]
         .filter((element) => isVisible(element) && !element.disabled);
-      const submitRe = /^(publier|publier l'annonce|soumettre|soumettre l'annonce|enregistrer|enregistrer l'annonce|ajouter l'annonce|creer l'annonce|mettre en ligne)$/;
+      const submitRe = /^(publier|publier l'annonce|soumettre|soumettre l'annonce|enregistrer|enregistrer l'annonce|ajouter l'annonce|creer l'annonce|mettre en ligne|submit for approval|publish|publish listing|post ad)$/;
       let target = controls.find((element) => submitRe.test(textOf(element)));
       if (!target) {
         // 旧脚本的宽松匹配：包含 Publier / Soumettre / Enregistrer 的可见按钮。
         target = controls.find((element) => {
           const text = textOf(element);
-          return /publier|soumettre|enregistrer/.test(text)
+          return /publier|soumettre|enregistrer|submit for approval|publish/.test(text)
             && !/photo|image|supprimer|retour|annuler|precedent|brouillon/.test(text);
         });
       }

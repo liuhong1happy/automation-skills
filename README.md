@@ -45,6 +45,7 @@ skills/<skill-id>/
 
 - `executor` 目前为 `sidecar`；`entry` 相对 skill 目录且禁止 `..`；
 - `sites` 填 `automation-sites` 里的站点域名（`["*"]` 表示任意公网），站点详情据此显示关联 skill；
+- `domains` 声明允许运行的营销域编码（`["*"]` 表示任意域），`offer_kind` 声明依赖的标的类型，`account_scoped=true` 表示账号由服务端按域注入、skill 不得自行选号；类目 skill 包须声明 `domains`（见 `automation/docs/01-需求/28-跨类目营销域设计.md` §6）；
 - `sideEffects=true` 的发布类 skill：`dryRun` 默认 `true`，提交后必须回查，拿不到确认抛
   `need_human`，**不能**报 failed（否则服务端重试会重复发布）；
 - 代码与日志不允许出现用户名、密码、Cookie、token 明文；

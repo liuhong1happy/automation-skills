@@ -1,4 +1,4 @@
-// skill: africar.listing_publish@0.1.0
+// skill: africar.listing_publish@0.3.2
 //
 // 用已登录的持久 Chrome profile，在 AfriCar Group 的国家站发布一条车源：
 //   CarGambia / CarLiberia / AngolaCar / CarIsowo / CarMunu
@@ -52,7 +52,7 @@ import {
 import { buildSiteUrls, SIGN_OUT_HREF_PATTERN, SITES } from './sites.mjs';
 
 export const id = 'africar.listing_publish';
-export const version = '0.3.1';
+export const version = '0.3.2';
 
 const NAV_TIMEOUT_MAX = 45000;
 const FORM_WAIT_MS = 25000;
@@ -739,7 +739,18 @@ async function fillCascading(page, normalized, ctx) {
         log(ctx, 'warn', `${target.label} "${target.aliases[0]}" not in site list; falling back to "other"`);
         target.aliases = ['other'];
         target.reverseContains = false;
-        await setSelect(page, { ...target }, ctx);
+        try {
+          await setSelect(page, { ...target }, ctx);
+        } catch (fallbackError) {
+          if (target.label === 'model' && /nooption/.test(String(fallbackError?.message ?? fallbackError))) {
+            throw new ctx.sdk.SkillError(
+              'model_not_supported',
+              `${normalized.site} 不支持车型 ${normalized.make} ${normalized.model}（车型下拉无匹配项：` +
+                `${String(error?.message ?? error).slice(0, 260)}）`,
+            );
+          }
+          throw fallbackError;
+        }
       }
       await sleep(ctx, 1800);
     }
@@ -1059,9 +1070,9 @@ export async function execute({ params, ctx }) {
   const { sdk, signal } = ctx;
   let launcher = null;
   let submitted = false;
+  let normalized = null;
 
   try {
-    let normalized;
     try {
       normalized = normalizeParams(params);
     } catch (error) {
@@ -1405,6 +1416,20 @@ export async function execute({ params, ctx }) {
       sourceUrl: normalized.sourceUrl,
     });
   } catch (error) {
+    if (error?.code === 'model_not_supported' && !submitted) {
+      log(ctx, 'warn', `skip posting: ${error.message}`);
+      progress(ctx, 100, '车型不支持，已跳过');
+      return {
+        site: normalized?.site ?? params?.site ?? null,
+        dryRun: normalized?.dryRun ?? true,
+        status: 'skipped',
+        skipReason: 'model_not_supported',
+        errorCode: 'model_not_supported',
+        errorMessage: error.message,
+        submitted: false,
+        checkedAt: new Date().toISOString(),
+      };
+    }
     throw toSkillError(error, sdk, { submitted });
   } finally {
     if (launcher?.close) {

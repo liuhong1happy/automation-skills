@@ -1,0 +1,102 @@
+{
+  "schemaVersion": 1,
+  "id": "china-usedcar.vehicle_discover",
+  "version": "0.1.0",
+  "name": "China Used Car 最新车源发现",
+  "summary": "只读发现 china-usedcar.com 最新上架车源：调用站点公开目录接口按上架时间倒序返回候选车源（含 VIN、详情链接、标题/价格/年份等），供定时发帖选择车辆。",
+  "description": "只读发现 China Used Car（china-usedcar.com）最新车源。调用站点公开目录接口 POST https://api.china-usedcar.com/v1/web/car/search（orderBy=DATE 按上架时间倒序，不受置顶车排序影响；可选 includePinned=false 只看非置顶车源），把记录标准化为 items[]：{vin,url,title,brand,saleType,price,exwPrice,currency,createdTime,status,mile,oilType,color,recommendStatus}；url 为详情页 https://www.china-usedcar.com/en/vehicle/<VIN>。不打开浏览器、不登录、不写入任何站点数据。新增独立站时复制本 skill 包，只改 src/lib.mjs 里的 SITE_ID / API_BASE / DETAIL_BASE（或按新站接口改写 src/skill.mjs），服务端无需改动。错误码：invalid_params / page_load_timeout / upstream_error / rate_limited。",
+  "icon": "icon.svg",
+  "category": "collect",
+  "tags": [
+    "自有站点",
+    "独立站",
+    "车辆发现",
+    "最新车源",
+    "只读"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://www.china-usedcar.com",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": false,
+  "accountRef": "",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": []
+  },
+  "timeout": {
+    "defaultMs": 30000,
+    "maxMs": 120000
+  },
+  "params": [
+    {
+      "name": "maxItems",
+      "type": "integer",
+      "required": false,
+      "default": 100,
+      "description": "最多返回条数，默认 100，范围 1–200"
+    },
+    {
+      "name": "includePinned",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "是否包含置顶车辆，默认 true；false 时只取非置顶车源"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 30000,
+      "description": "接口请求超时（毫秒），默认 30000，范围 3000–120000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "site",
+      "type": "string",
+      "description": "固定 china-usedcar"
+    },
+    {
+      "name": "sourceUrl",
+      "type": "string(uri)",
+      "description": "实际调用的目录接口地址"
+    },
+    {
+      "name": "items",
+      "type": "array<{vin,url,title,brand,saleType,price,exwPrice,currency,createdTime,status,mile,oilType,color,recommendStatus}>",
+      "description": "按上架时间倒序的候选车源；url 为车辆详情页链接"
+    },
+    {
+      "name": "count",
+      "type": "integer",
+      "description": "返回条数"
+    },
+    {
+      "name": "fetchedAt",
+      "type": "string",
+      "description": "采集时间（ISO 8601）"
+    }
+  ],
+  "permissions": [
+    "network:api.china-usedcar.com"
+  ],
+  "sites": [
+    "china-usedcar.com"
+  ],
+  "install": {
+    "source": "market",
+    "verified": false,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  },
+  "files": [
+    "icon.svg",
+    "src/lib.mjs",
+    "src/skill.mjs"
+  ]
+}

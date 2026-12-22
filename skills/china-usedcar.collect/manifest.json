@@ -1,0 +1,129 @@
+{
+  "schemaVersion": 1,
+  "id": "china-usedcar.collect",
+  "version": "1.2.0",
+  "name": "China Used Car 车辆采集",
+  "summary": "用真实 Chrome 打开 china-usedcar.com 车辆详情页，抽取 VIN、标题、价格与规格，并把图片逐张下载到本机素材目录。只读站点，会写本地磁盘。",
+  "description": "独立站车辆详情采集 skill（china-usedcar.com）：打开 /<语言>/vehicle/<VIN> 详情页，抽取 VIN、标题、价格、规格与图集，按站点图片 CDN 白名单下载图片到本次任务 artifact 目录，并生成 96×96 缩略图供后台结果卡片展示。站点配置（主机、路径、选择器、图片 CDN 白名单）全部在本 skill 的 src/site.mjs 内；新增独立站时复制本 skill 包为新站点 id，无需修改 sidecar 或服务端代码。自有站点无 Cloudflare，默认无头。抽不到的字段给 null，不整条失败；单张图片失败只计入 skipped。错误码：url_not_allowed / page_load_timeout / artifact_write_failed / browser_launch_failed。",
+  "icon": "icon.svg",
+  "category": "collect",
+  "tags": [
+    "车辆",
+    "采集",
+    "自有站点",
+    "独立站"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://www.china-usedcar.com",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": false,
+  "accountRef": "",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 60000,
+    "maxMs": 120000
+  },
+  "params": [
+    {
+      "name": "url",
+      "type": "string(uri)",
+      "required": true,
+      "description": "china-usedcar.com 的 /<语言>/vehicle/<VIN> 详情页"
+    },
+    {
+      "name": "maxImages",
+      "type": "integer",
+      "required": false,
+      "default": 12,
+      "description": "最多下载张数，默认 12"
+    },
+    {
+      "name": "maxTotalMB",
+      "type": "integer",
+      "required": false,
+      "default": 60,
+      "description": "累计字节上限，默认 60MB"
+    },
+    {
+      "name": "headless",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "默认 true"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 60000,
+      "description": "默认 60000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "site",
+      "type": "string",
+      "description": "站点 id：china-usedcar"
+    },
+    {
+      "name": "vin",
+      "type": "string",
+      "description": "从详情页地址解析的 VIN"
+    },
+    {
+      "name": "title",
+      "type": "string",
+      "description": "车辆标题"
+    },
+    {
+      "name": "price",
+      "type": "string",
+      "description": "挂牌价，站点给什么就记什么"
+    },
+    {
+      "name": "specs",
+      "type": "array<{label,value}>",
+      "description": "参数项"
+    },
+    {
+      "name": "images",
+      "type": "array<{name,bytes,sourceUrl}>",
+      "description": "落盘图片"
+    },
+    {
+      "name": "skipped",
+      "type": "integer",
+      "description": "被跳过的图片数（超限/非白名单主机/下载失败）"
+    }
+  ],
+  "permissions": [
+    "network:china-usedcar.com",
+    "disk:artifact"
+  ],
+  "sites": [
+    "china-usedcar.com"
+  ],
+  "install": {
+    "source": "market",
+    "verified": false,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  },
+  "files": [
+    "icon.svg",
+    "src/extract.mjs",
+    "src/site.mjs",
+    "src/skill.mjs"
+  ]
+}

@@ -12,6 +12,16 @@
 - 本仓库只放**额外的市场 skill**（Facebook / Jiji / Autos and Car Talk / Nairaland 帖子与回帖等）；
 - 同一 `id` 同时出现在两处时，内置优先，市场同步会在 `warnings` 里提示并忽略市场副本。
 
+## 独立站 skill 化约定
+
+独立站（china-usedcar、sinoautocars 及后续新增独立站）的采集与车源发现**全部以市场 skill 提供**，
+服务端不再维护站点 API 地址、域名白名单或详情页 URL 模板：
+
+- `<site>.collect`：详情页采集 skill（manifest 的 `sites` 声明域名、`params` 必须有必填的 `url`）；
+- `<site>.vehicle_discover`：最新车源发现 skill（接受 `maxItems`，输出 `items[]`，每条带 `vin` 与 `url`）；
+- 新增独立站只需新建这两个 skill 包（或先提供 `*.collect`），注册市场并分发到终端；
+  定时任务选择对应的发现 skill 即可自动进入车源发现与发帖流程。
+
 ## 目录结构
 
 ```
@@ -46,6 +56,10 @@ skills/<skill-id>/
 
 | skill | 分类 | 副作用 | 说明 |
 |---|---|---|---|
+| `china-usedcar.collect` | collect | 否 | 独立站 China Used Car 车辆详情采集（VIN/标题/价格/规格/图片 + 缩略图；站点配置在 skill 内） |
+| `sinoautocars.collect` | collect | 否 | 独立站 SinoAutoCars 车辆详情采集（2026-12 新版 SPA 适配；站点配置在 skill 内） |
+| `china-usedcar.vehicle_discover` | collect | 否 | 独立站 China Used Car 最新车源发现（目录接口按上架时间倒序，返回 VIN/详情 URL/价格等；供定时发帖发现车源） |
+| `sinoautocars.vehicle_discover` | collect | 否 | 独立站 SinoAutoCars 最新车源发现（同上） |
 | `facebook.audience_analyze` | collect | 否 | Facebook 关注/好友逐人画像（dealer/importer/buyer_intent + 证据链接 + 国家标签，只读） |
 | `facebook.market_scan` | collect | 否 | 车商调研 0.2.x：多采集面（关注/好友名单、首页推荐流、群组、Reels、帖子关键词搜索）→ 本地术语表判定在售/求购/采购与评论询价，产出线索批次报告（求购优先、单线程、随机间隔、只读） |
 | `facebook.region_discover` | collect | 否 | 按国家/城市/关键词搜索 Facebook 车商主页、个人与群组候选（关键词可单独驱动、可选 targets，只读，供 market_scan / join_groups 或人工筛选） |

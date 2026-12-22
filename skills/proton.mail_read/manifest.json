@@ -1,0 +1,135 @@
+{
+  "schemaVersion": 1,
+  "id": "proton.mail_read",
+  "version": "0.1.0",
+  "name": "Proton Mail 收件箱读取",
+  "summary": "用 Proton Mail 网页登录态只读搜索/读取邮件，抽取验证码与链接（注册/重置密码邮件）。",
+  "description": "只读读取 Proton Mail 网页收件箱：用持久 Chrome profile（默认 proton-main）打开 https://mail.proton.me/，判断登录态（未登录/被重定向到 account.proton.me 登录页时抛 not_logged_in，不自动登录、不绕过验证码）；可选 query 在搜索框输入并按回车等待结果；读取邮件列表（最多 maxItems 封），逐封打开抽取主题、发件人、日期、摘要与正文，并用纯函数抽取 6 位数字/上下文验证码与 http(s) 链接；输出 emails[]={index,subject,from,date,snippet,bodyText?,codes[],links[]}、count、loggedIn、checkedAt。只读：不发送、不删除、不标已读、不点击邮件内链接；不读取或回传账号密码、cookie。0 封邮件返回 count=0。错误码：invalid_params（参数校验失败）、browser_launch_failed（Chrome 启动失败）、page_load_timeout（导航失败）、not_logged_in（profile 未登录，需 ops-runner login 人工登录）、need_human（页面停在验证挑战/两步验证）、selector_timeout（收件箱结构无法识别）。",
+  "icon": "icon.svg",
+  "category": "collect",
+  "tags": [
+    "proton",
+    "邮箱",
+    "收件箱",
+    "验证码",
+    "只读"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://mail.proton.me/",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": false,
+  "accountRef": "proton-main",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 120000,
+    "maxMs": 600000
+  },
+  "params": [
+    {
+      "name": "accountRef",
+      "type": "string",
+      "required": false,
+      "default": "proton-main",
+      "description": "持久 profile 名称，仅允许 A-Za-z0-9_-（最长 128），默认 proton-main"
+    },
+    {
+      "name": "query",
+      "type": "string",
+      "required": false,
+      "default": "",
+      "description": "可选搜索词（如 facebook、truvikauto、verification code）；空 = 读取当前收件箱最近邮件"
+    },
+    {
+      "name": "maxItems",
+      "type": "integer",
+      "required": false,
+      "default": 10,
+      "description": "最多读取邮件数，默认 10，范围 1–50"
+    },
+    {
+      "name": "includeBody",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "是否在输出中返回正文（截断 4000 字符），默认 true"
+    },
+    {
+      "name": "headless",
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "是否无头运行，默认 false（有头更稳定）"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 120000,
+      "description": "执行预算，默认 120000，范围 15000–600000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "accountRef",
+      "type": "string",
+      "description": "本次使用的持久 profile 名称"
+    },
+    {
+      "name": "query",
+      "type": "string",
+      "description": "搜索词；空表示未搜索"
+    },
+    {
+      "name": "loggedIn",
+      "type": "boolean",
+      "description": "是否进入 Proton Mail 收件箱"
+    },
+    {
+      "name": "count",
+      "type": "integer",
+      "description": "读取到的邮件数"
+    },
+    {
+      "name": "emails",
+      "type": "array<object>",
+      "description": "邮件列表：index/subject/from/date/snippet/bodyText?/codes[]/links[]"
+    },
+    {
+      "name": "checkedAt",
+      "type": "string(datetime)",
+      "description": "读取时间（ISO 8601）"
+    }
+  ],
+  "permissions": [
+    "network:mail.proton.me",
+    "network:account.proton.me",
+    "account:*"
+  ],
+  "sites": [
+    "proton.me",
+    "account.proton.me",
+    "mail.proton.me"
+  ],
+  "install": {
+    "source": "market",
+    "verified": true,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  },
+  "files": [
+    "icon.svg",
+    "src/lib.mjs",
+    "src/skill.mjs"
+  ]
+}

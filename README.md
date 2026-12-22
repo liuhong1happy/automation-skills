@@ -93,6 +93,8 @@ skills/<skill-id>/
 | `africar.listing_publish` | publish | **是** | AfriCar 五站（Gambia/Liberia/Angola/Benin/Congo-B）分类广告发布 |
 | `auto24.listing_publish` | publish | **是** | AUTO24（ci/ma/sn/za）Sell Your Car 回电线索表单；默认只预览不提交；非公开车源广告 |
 | `africar.account_register` | account | **是** | AfriCar 20 个国家站自动注册账号并确认登录；邮箱已注册自动登录，需激活时用 Gmail 网页登录态读取激活邮件 |
+| `proton.account_register` | account | **是** | Proton Mail 账号注册（account.proton.me；用户名在 challenge iframe 内）；默认 dryRun 只填表不提交；口令可取 `~/.ops/secrets/sites.json`；遇到邮箱/手机验证码转 need_human，网络被反滥用拦截（Code 2028）报 rate_limited |
+| `proton.mail_read` | collect | 否 | 只读读取 Proton Mail 网页收件箱（可搜索），抽取邮件中的验证码与链接；未登录/验证挑战抛 need_human/not_logged_in |
 | `drccars.listing_publish` | publish | **是** | DRCCARS（刚果金）法语分类广告发布，提交后待审核 |
 | `video.promo` | transform | 否 | 车辆图片 + ffmpeg 生成竖版营销短视频（可选 BGM/字幕卡） |
 | `social.video_publish` | publish | **是** | 视频分发到 Facebook Reels / TikTok / Instagram（默认只预览） |

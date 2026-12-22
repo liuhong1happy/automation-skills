@@ -1,0 +1,143 @@
+{
+  "schemaVersion": 1,
+  "id": "proton.account_register",
+  "version": "0.1.0",
+  "name": "Proton Mail 账号注册",
+  "summary": "在 account.proton.me 注册 Proton 邮箱账号（dryRun 默认只填表，不提交；不绕过验证码）。",
+  "description": "在 account.proton.me/signup 注册新的 Proton 邮箱账号。Proton 注册页的用户名输入框位于 challenge iframe（account-api.proton.me）内，密码与确认密码在主页面表单；skill 按此结构填写后按 dryRun 决定是否提交（默认 dryRun=true 只填表并校验提交按钮，不点提交）。口令优先用任务参数 password，缺省从本机 ~/.ops/secrets/sites.json 读取（proton-<username> → <username> → proton，且 username 必须一致），绝不写入日志或返回结果。提交后观察 POST /api/core/v4/users 响应：2xx 且进入 mail.proton.me 返回 status=created、loggedIn=true；422 Code 2028（Proton 检测到网络滥用流量、阻止注册）抛 rate_limited；用户名不可用抛 username_taken；需要邮箱/手机验证码或人机验证抛 need_human，不自动完成验证码。错误码：invalid_params / missing_credentials / browser_launch_failed / page_load_timeout / need_human / rate_limited / username_taken / registration_failed / selector_timeout。",
+  "icon": "icon.svg",
+  "category": "account",
+  "tags": [
+    "proton",
+    "邮箱",
+    "注册",
+    "账号",
+    "有副作用"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://account.proton.me/signup",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": true,
+  "accountRef": "proton-main",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 300000,
+    "maxMs": 900000
+  },
+  "params": [
+    {
+      "name": "username",
+      "type": "string",
+      "required": true,
+      "description": "Proton 用户名（小写 3–40 位：字母、数字、. _ -，以字母/数字开头），生成的邮箱为 <username>@proton.me"
+    },
+    {
+      "name": "password",
+      "type": "string",
+      "required": false,
+      "description": "可选口令；未传时从终端本机 ~/.ops/secrets/sites.json 读取（proton-<username> / <username> / proton，username 需一致）；绝不写日志或结果"
+    },
+    {
+      "name": "accountRef",
+      "type": "string",
+      "required": false,
+      "description": "持久 profile 名称，默认 proton-<username>（非字母数字替换为 -），仅允许 A-Za-z0-9_-"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "默认 true：只填表与校验，不点提交；显式 false 才提交注册"
+    },
+    {
+      "name": "headless",
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "是否无头运行，默认 false（需要人工验证时有头窗口可操作）"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 300000,
+      "description": "执行预算，默认 300000，范围 30000–900000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "accountRef",
+      "type": "string",
+      "description": "本次使用的持久 profile 名称"
+    },
+    {
+      "name": "username",
+      "type": "string",
+      "description": "Proton 用户名"
+    },
+    {
+      "name": "email",
+      "type": "string",
+      "description": "<username>@proton.me"
+    },
+    {
+      "name": "status",
+      "type": "enum(created,dry_run_ready,dry_run_blocked)",
+      "description": "注册结果或 dryRun 状态"
+    },
+    {
+      "name": "loggedIn",
+      "type": "boolean",
+      "description": "注册后是否已进入 Proton Mail 登录态"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "description": "是否只预览未提交"
+    },
+    {
+      "name": "nextStep",
+      "type": "string",
+      "description": "下一步提示（dryRun 时提示如何提交）"
+    },
+    {
+      "name": "checkedAt",
+      "type": "string(datetime)",
+      "description": "完成时间（ISO 8601）"
+    }
+  ],
+  "permissions": [
+    "network:account.proton.me",
+    "network:account-api.proton.me",
+    "network:mail.proton.me",
+    "account:*"
+  ],
+  "sites": [
+    "proton.me",
+    "account.proton.me",
+    "mail.proton.me"
+  ],
+  "install": {
+    "source": "market",
+    "verified": true,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  },
+  "files": [
+    "icon.svg",
+    "src/lib.mjs",
+    "src/skill.mjs"
+  ]
+}

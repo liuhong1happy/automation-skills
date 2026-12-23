@@ -1,0 +1,273 @@
+{
+  "schemaVersion": 1,
+  "id": "video.generate",
+  "version": "0.1.0",
+  "name": "AI 车辆视频生成",
+  "summary": "车辆图片（必须大于 7 张）→ 全部下载到本地临时目录（成片后清理） → DeepSeek 视觉识图 → 自动组合分镜与提示词 → 一次性生成 15s+ 竖版视频并超分 1080p，输出 videoPath 直接供 social.video_publish 等后续 skill 使用。",
+  "description": "按 5 步流水线一次成片：1) 先校验车辆图片数量必须大于 7 张（至少 8 张，不足直接报错，不下载不调用模型）；2) 把所有图片下载到本地临时目录（仅用于识图；远端图片先经 assertPublicHttpUrl SSRF 校验，再交给 downloadImages；本地路径校验存在后复制到临时目录），成片写入或失败后都会清理临时目录与下载的图片，artifactDir 只保留 video.mp4，避免磁盘占用累积；3) 调用 DeepSeek 视觉模型（默认 deepseek-v4.1-flash，经 hfsyapi 兼容 /v1/chat/completions，图片以 base64 data URL 发送）逐张识图，解读外观/细节/内饰场景并标注可用性，输出 photos[] 与 summary；4) 从识图结果挑选最多 10 张关键参考图（外观→细节→内饰优先级），按「由远及近 + 查看内饰」自动组装分镜时间线中文提示词（时间轴严格等于 durationSec，15–30s，默认 16s），调用 sd-2.6-flash-480 一次性生成视频；5) 可选 video-upscale 超分到 720p/1080p/4k（默认 1080p），成片写入 artifactDir/video.mp4，返回 path 与 videoPath，并给出 next 字段（social.video_publish 的 params 建议：videoPath/caption/sourceUrl），可直接串到发布视频帖的 skill。密钥不进参数、不进日志：读取 HFSY_API_KEY 环境变量，或 ~/.ops/secrets/hfsyapi.json 的 {\"apiKey\":\"...\",\"baseUrl\":\"...\"}。除契约内置错误码外还使用：invalid_params（参数/图片数量/本地路径校验失败）、url_not_allowed（非 https、带凭据或被 SSRF 校验拒绝）、missing_credentials（找不到 hfsyapi 密钥）、analysis_failed（DeepSeek 未识别出任何可用参考图）、upstream_error（hfsyapi 接口错误或非 200）、upstream_timeout（单次请求超时）、generation_failed（视频/超分任务失败）、timeout（超过 timeoutMs 仍未生成完成）、artifact_write_failed（成片下载或落盘失败）。",
+  "icon": "icon.svg",
+  "category": "transform",
+  "tags": [
+    "视频",
+    "AI视频",
+    "AIGC",
+    "DeepSeek",
+    "车辆图集",
+    "Reels",
+    "TikTok"
+  ],
+  "author": "ops-platform",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": false,
+  "requires": {
+    "runtimes": [
+      "node"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 1500000,
+    "maxMs": 2400000
+  },
+  "params": [
+    {
+      "name": "images",
+      "type": "array<string>",
+      "required": true,
+      "description": "车辆图片，必须大于 7 张（8–60 张）；每项为 https 图片地址或本地绝对路径；至少 8 个公网 https 地址才能作为视频模型参考图"
+    },
+    {
+      "name": "title",
+      "type": "string",
+      "required": false,
+      "description": "车型标题（如 2021 Tesla Model Y），最多 200 字符，写入提示词主题"
+    },
+    {
+      "name": "price",
+      "type": "string",
+      "required": false,
+      "description": "价格文案（如 USD 24,561 FOB），最多 60 字符；仅作提示词上下文，不叠加到画面"
+    },
+    {
+      "name": "vin",
+      "type": "string",
+      "required": false,
+      "description": "VIN，最多 64 字符，透传到输出供下游发布幂等使用"
+    },
+    {
+      "name": "sourceUrl",
+      "type": "string(uri)",
+      "required": false,
+      "description": "车源详情页 https 地址（仅透传，用于回溯发布来源）"
+    },
+    {
+      "name": "caption",
+      "type": "string",
+      "required": false,
+      "description": "发布文案，最多 2200 字符；透传到输出 next.params.caption，供 social.video_publish 使用"
+    },
+    {
+      "name": "durationSec",
+      "type": "integer",
+      "required": false,
+      "default": 16,
+      "description": "成片时长（秒），15–30，默认 16（一次性生成 15s+）"
+    },
+    {
+      "name": "aspect",
+      "type": "enum(9:16,16:9)",
+      "required": false,
+      "default": "9:16",
+      "description": "画幅，默认 9:16 竖版（portrait）；16:9 对应 landscape"
+    },
+    {
+      "name": "upscale",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "是否用 video-upscale 超分成片，默认 true"
+    },
+    {
+      "name": "upscaleResolution",
+      "type": "enum(720p,1080p,4k)",
+      "required": false,
+      "default": "1080p",
+      "description": "超分目标分辨率，默认 1080p"
+    },
+    {
+      "name": "analysisModel",
+      "type": "string",
+      "required": false,
+      "default": "deepseek-v4.1-flash",
+      "description": "DeepSeek 视觉识图模型名，默认 deepseek-v4.1-flash"
+    },
+    {
+      "name": "videoModel",
+      "type": "string",
+      "required": false,
+      "default": "sd-2.6-flash-480",
+      "description": "视频生成模型名，默认 sd-2.6-flash-480（4–30s，最多 10 参考图）"
+    },
+    {
+      "name": "style",
+      "type": "string",
+      "required": false,
+      "description": "风格提示词覆盖，最多 3000 字符；不传用内置高燃冷夜汽车广告风格"
+    },
+    {
+      "name": "extraPrompt",
+      "type": "string",
+      "required": false,
+      "description": "追加到分镜之后的提示词，最多 2000 字符"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 1500000,
+      "description": "执行预算（毫秒），默认 1500000，范围 60000–2400000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "ok",
+      "type": "boolean",
+      "description": "成功固定为 true"
+    },
+    {
+      "name": "path",
+      "type": "string",
+      "description": "成片绝对路径（artifactDir/video.mp4），与 video.promo 的输出字段兼容"
+    },
+    {
+      "name": "videoPath",
+      "type": "string",
+      "description": "同 path，可直接作为 social.video_publish 的 videoPath 参数"
+    },
+    {
+      "name": "width",
+      "type": "integer",
+      "description": "成片宽度（9:16 超分后 1080）"
+    },
+    {
+      "name": "height",
+      "type": "integer",
+      "description": "成片高度（9:16 超分后 1920）"
+    },
+    {
+      "name": "durationSec",
+      "type": "integer",
+      "description": "请求生成的时长（15–30 秒）"
+    },
+    {
+      "name": "aspect",
+      "type": "string",
+      "description": "画幅 9:16 / 16:9"
+    },
+    {
+      "name": "orientation",
+      "type": "string",
+      "description": "portrait / landscape"
+    },
+    {
+      "name": "imageCount",
+      "type": "integer",
+      "description": "输入的车辆图片总数（>7）"
+    },
+    {
+      "name": "referenceCount",
+      "type": "integer",
+      "description": "实际用作视频参考图的张数（≤10）"
+    },
+    {
+      "name": "photos",
+      "type": "array<{index,name,kind,view,description,usable,referenceIndex}>",
+      "description": "全部图片的 DeepSeek 识图结果；referenceIndex 非空表示被选为 @imageN 参考图（下载的本地图片在成片后已清理）"
+    },
+    {
+      "name": "summary",
+      "type": "string",
+      "description": "识图汇总（外观/细节/内饰张数）"
+    },
+    {
+      "name": "scenes",
+      "type": "array<{id,label,startSec,endSec,refIndices,refs,text}>",
+      "description": "自动生成的分镜时间线（由远及近 + 查看内饰）"
+    },
+    {
+      "name": "videoPrompt",
+      "type": "string",
+      "description": "最终提交给视频模型的中文提示词"
+    },
+    {
+      "name": "videoTaskId",
+      "type": "string",
+      "description": "hfsyapi 视频生成任务 id"
+    },
+    {
+      "name": "upscaleTaskId",
+      "type": "string",
+      "description": "hfsyapi 超分任务 id（upscale=false 时为空）"
+    },
+    {
+      "name": "model",
+      "type": "string",
+      "description": "实际使用的视频模型"
+    },
+    {
+      "name": "upscaleModel",
+      "type": "string",
+      "description": "超分模型（video-upscale；未超分为空）"
+    },
+    {
+      "name": "upscaleResolution",
+      "type": "string",
+      "description": "超分目标分辨率"
+    },
+    {
+      "name": "bytes",
+      "type": "integer",
+      "description": "成片文件大小（字节）"
+    },
+    {
+      "name": "vin",
+      "type": "string",
+      "description": "透传的 VIN"
+    },
+    {
+      "name": "sourceUrl",
+      "type": "string",
+      "description": "透传的源站详情页 URL"
+    },
+    {
+      "name": "caption",
+      "type": "string",
+      "description": "透传的发布文案"
+    },
+    {
+      "name": "next",
+      "type": "object",
+      "description": "后续 skill 输入建议：{ skill: 'social.video_publish', params: { videoPath, caption, sourceUrl } }"
+    }
+  ],
+  "permissions": [
+    "network:public",
+    "disk:artifact"
+  ],
+  "sites": [
+    "*"
+  ],
+  "install": {
+    "source": "market",
+    "verified": false,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  },
+  "files": [
+    "icon.svg",
+    "src/params.mjs",
+    "src/skill.mjs"
+  ]
+}

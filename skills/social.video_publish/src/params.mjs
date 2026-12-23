@@ -1,6 +1,7 @@
 // social.video_publish 的纯函数层：平台校验、路径/文案校验、dryRun 门控与结果整形。
 // 不启动浏览器，不读写文件，可在 `node --test` 中直接单测。
 
+import os from 'node:os';
 import path from 'node:path';
 
 import { PLATFORMS, PLATFORM_IDS } from './platforms/index.mjs';
@@ -215,6 +216,29 @@ export function normalizeVisibility(value, platform) {
   return visibility;
 }
 
+/** child 是否等于 parent 或位于 parent 目录内（两者都先 resolve）。 */
+export function isPathInside(child, parent) {
+  if (typeof child !== 'string' || typeof parent !== 'string' || !child || !parent) return false;
+  const rel = path.relative(path.resolve(parent), path.resolve(child));
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+/** 运营终端 artifact 根目录：$OPS_HOME/artifacts（默认 ~/.ops/artifacts）。 */
+export function opsArtifactsDir({ env = process.env, home = os.homedir() } = {}) {
+  const opsHome = (env.OPS_HOME && env.OPS_HOME.trim()) || path.join(home, '.ops');
+  return path.join(opsHome, 'artifacts');
+}
+
+/**
+ * 发布成功后是否允许删除本地视频：只删 artifact 目录内（runner 注入的 artifactDir
+ * 或 $OPS_HOME/artifacts 之下）的文件，避免误删用户传入的其它路径。
+ */
+export function shouldDeletePublishedVideo(videoPath, { artifactDir, env = process.env, home = os.homedir() } = {}) {
+  if (typeof videoPath !== 'string' || !path.isAbsolute(videoPath)) return false;
+  if (artifactDir && isPathInside(videoPath, artifactDir)) return true;
+  return isPathInside(videoPath, opsArtifactsDir({ env, home }));
+}
+
 export function normalizeParams(raw) {
   const input = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const platform = normalizePlatform(input.platform);
@@ -232,6 +256,7 @@ export function normalizeParams(raw) {
     dryRun: asBoolean(input.dryRun, true, 'dryRun'),
     visibility: normalizeVisibility(input.visibility, platform),
     sourceUrl: normalizeSourceUrl(input.sourceUrl),
+    deleteVideoAfterPublish: asBoolean(input.deleteVideoAfterPublish, true, 'deleteVideoAfterPublish'),
     timeoutMs,
     profileDir: asOptionalAbsolutePath(input.profileDir, 'profileDir'),
     artifactDir: asOptionalAbsolutePath(input.artifactDir, 'artifactDir'),
@@ -252,6 +277,7 @@ export function buildPublishResult({
   verifiedBy,
   coverPath,
   visibility,
+  videoDeleted,
 } = {}) {
   if (!PLATFORMS[platform]) throw invalid(`unknown platform: ${platform}`);
   if (!RESULT_STATUSES.includes(status)) throw invalid(`unknown result status: ${status}`);
@@ -267,6 +293,7 @@ export function buildPublishResult({
   if (typeof verifiedBy === 'string' && verifiedBy !== '') result.verifiedBy = verifiedBy;
   if (typeof coverPath === 'string' && coverPath !== '') result.coverPath = coverPath;
   if (typeof visibility === 'string' && visibility !== '') result.visibility = visibility;
+  if (typeof videoDeleted === 'boolean') result.videoDeleted = videoDeleted;
   return result;
 }
 

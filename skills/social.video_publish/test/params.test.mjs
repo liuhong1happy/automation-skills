@@ -15,6 +15,8 @@ import {
   matchesSuccessText,
   normalizeParams,
   normalizePlatform,
+  opsArtifactsDir,
+  shouldDeletePublishedVideo,
   normalizeVisibility,
   platformIds,
   platformMeta,
@@ -408,4 +410,30 @@ test('buildPublishResult: visibility is carried when provided', () => {
   assert.equal(result.visibility, 'public');
   const without = buildPublishResult({ platform: 'tiktok', status: 'published', videoPath: VIDEO });
   assert.equal(without.visibility, undefined);
+});
+
+
+test('shouldDeletePublishedVideo only allows paths inside artifact directories', () => {
+  const env = { OPS_HOME: '/tmp/ops-home' };
+  const home = '/tmp/home';
+  assert.equal(opsArtifactsDir({ env, home }), '/tmp/ops-home/artifacts');
+  assert.equal(shouldDeletePublishedVideo('/data/artifacts/run1/video.mp4', { artifactDir: '/data/artifacts/run1', env, home }), true);
+  assert.equal(shouldDeletePublishedVideo('/tmp/ops-home/artifacts/t1/video.mp4', { env, home }), true);
+  assert.equal(shouldDeletePublishedVideo('/tmp/ops-home/artifacts-evil/video.mp4', { env, home }), false);
+  assert.equal(shouldDeletePublishedVideo('/Users/me/Desktop/video.mp4', { artifactDir: '/data/artifacts/run1', env, home }), false);
+  assert.equal(shouldDeletePublishedVideo('relative/video.mp4', { artifactDir: '/data/artifacts/run1', env, home }), false);
+});
+
+test('normalizeParams: deleteVideoAfterPublish defaults true and can be disabled', () => {
+  const base = { platform: 'tiktok', videoPath: VIDEO };
+  assert.equal(normalizeParams(base).deleteVideoAfterPublish, true);
+  assert.equal(normalizeParams({ ...base, deleteVideoAfterPublish: false }).deleteVideoAfterPublish, false);
+  assert.throws(() => normalizeParams({ ...base, deleteVideoAfterPublish: 'yes' }), /deleteVideoAfterPublish/);
+});
+
+test('buildPublishResult carries videoDeleted only when provided', () => {
+  const a = buildPublishResult({ platform: 'tiktok', status: 'published', videoPath: VIDEO, videoDeleted: true });
+  assert.equal(a.videoDeleted, true);
+  const b = buildPublishResult({ platform: 'tiktok', status: 'dry_run', videoPath: VIDEO });
+  assert.equal('videoDeleted' in b, false);
 });

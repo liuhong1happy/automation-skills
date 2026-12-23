@@ -1,4 +1,4 @@
-// skill: social.video_publish@0.2.0
+// skill: social.video_publish@0.2.6
 //
 // 用 runner 注入的持久 Chrome profile，把本地视频上传到 Facebook Reels / TikTok /
 // Instagram Reels / YouTube 之一。
@@ -30,12 +30,13 @@ import {
   matchesSuccessText,
   normalizeParams,
   resolveEffectiveAccountRef,
+  shouldDeletePublishedVideo,
   shouldPublish,
 } from './params.mjs';
 import { getPlatform } from './platforms/index.mjs';
 
 export const id = 'social.video_publish';
-export const version = '0.2.5';
+export const version = '0.2.6';
 
 const NAV_TIMEOUT_MAX = 45000;
 const PREVIEW_DIR_NAME = 'social-video-publish';
@@ -770,11 +771,28 @@ export async function execute({ params, ctx }) {
       }
     }
 
+    // 视频帖子发布完成后删除本地视频，避免 artifact 目录磁盘占用越来越大。
+    let videoDeleted = false;
+    if (options.deleteVideoAfterPublish) {
+      if (shouldDeletePublishedVideo(options.videoPath, { artifactDir: options.artifactDir })) {
+        try {
+          fs.rmSync(options.videoPath, { force: true });
+          videoDeleted = true;
+          log(ctx, 'info', `deleted local video after publish: ${path.basename(options.videoPath)}`);
+        } catch (error) {
+          log(ctx, 'warn', `failed to delete local video: ${error?.message ?? error}`);
+        }
+      } else {
+        log(ctx, 'warn', 'skip deleting local video: path is outside artifact directories');
+      }
+    }
+
     return buildPublishResult({
       platform: options.platform,
       dryRun: false,
       status: 'published',
       videoPath: options.videoPath,
+      videoDeleted,
       captionLength: captionLength(options.caption),
       postUrl: outcome?.postUrl,
       verifiedBy: outcome?.verifiedBy,

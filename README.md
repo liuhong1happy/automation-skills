@@ -97,7 +97,8 @@ skills/<skill-id>/
 | `proton.mail_read` | collect | 否 | 只读读取 Proton Mail 网页收件箱（可搜索），抽取邮件中的验证码与链接；未登录/验证挑战抛 need_human/not_logged_in |
 | `drccars.listing_publish` | publish | **是** | DRCCARS（刚果金）法语分类广告发布，提交后待审核 |
 | `video.promo` | transform | 否 | 车辆图片 + ffmpeg 生成竖版营销短视频（可选 BGM/字幕卡） |
-| `social.video_publish` | publish | **是** | 视频分发到 Facebook Reels / TikTok / Instagram（默认只预览） |
+| `video.generate` | transform | 否 | AI 车辆视频生成：图片须 >7 张 → 下载到本地 → DeepSeek 识图 → 自动分镜/提示词 → 一次生成 15s+ 视频并超分 1080p，输出 videoPath 供 social.video_publish 使用（0.1.0） |
+| `social.video_publish` | publish | **是** | 视频分发到 Facebook Reels / TikTok / Instagram / YouTube（默认只预览；发布成功后默认删除本地视频文件） |
 | `vehicle.normalize` | transform | 否 | 品牌/车型/年款/价格/里程/变速箱/币种/单位归一 |
 | `vehicle.images` | transform | 否 | 下载/缩放/压缩/水印车辆图片，输出有序产物 |
 | `content.ad_copy` | transform | 否 | 按渠道生成标题/正文/话题标签（模板优先，LLM 可选） |

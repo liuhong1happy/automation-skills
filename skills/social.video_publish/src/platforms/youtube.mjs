@@ -215,5 +215,32 @@ export async function verifyPublished({ page, caption = '', sleep, log }) {
   };
 }
 
+/**
+ * 大文件（AI 成片 40MB+）上传较慢，必须等到上传进度 100% 再继续，否则向导被
+ * 关闭后 Studio 会把视频标记为「上传已中断」。轮询向导里的上传进度文案。
+ */
+export async function afterAttach({ page, sleep, log, timeoutMs = 900000 }) {
+  const end = Date.now() + timeoutMs;
+  let last = '';
+  while (Date.now() < end) {
+    const text = await page.evaluate(() => (document.body.innerText || '').replace(/\s+/g, ' ')).catch(() => '');
+    if (/上传已中断|上传已暂停|Upload interrupted|Upload paused/i.test(text)) {
+      throw new Error('YouTube upload interrupted');
+    }
+    const m = text.match(/上传，已完成\s*(\d+)%/) || text.match(/(?:Upload|Uploading)[^%]{0,30}?(\d+)%/i);
+    const pct = m ? Number(m[1]) : null;
+    if (pct !== null && String(pct) !== last) {
+      log('info', `YouTube upload progress ${pct}%`);
+      last = String(pct);
+    }
+    if (/上传，已完成\s*100%|上传完成|Upload complete/i.test(text)) {
+      log('info', 'YouTube upload complete 100%');
+      return;
+    }
+    await sleep(3000);
+  }
+  throw new Error('YouTube upload did not complete in time');
+}
+
 /** 点击发布后 YouTube 通常直接关闭向导，没有二次确认。 */
 export async function confirmPublish() {}

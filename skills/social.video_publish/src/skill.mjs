@@ -1,4 +1,4 @@
-// skill: social.video_publish@0.2.10
+// skill: social.video_publish@0.2.11
 //
 // 用 runner 注入的持久 Chrome profile，把本地视频上传到 Facebook Reels / TikTok /
 // Instagram Reels / YouTube 之一。
@@ -36,7 +36,7 @@ import {
 import { getPlatform } from './platforms/index.mjs';
 
 export const id = 'social.video_publish';
-export const version = '0.2.10';
+export const version = '0.2.11';
 
 const NAV_TIMEOUT_MAX = 45000;
 const PREVIEW_DIR_NAME = 'social-video-publish';
@@ -630,8 +630,24 @@ export async function execute({ params, ctx }) {
     progress(ctx, 35, 'attaching video');
     await setVideoFile(page, config, options.videoPath, ctx, deadline);
 
-    progress(ctx, 50, 'waiting for upload');
-    await sleepAbortable(ctx, config.timings.uploadWaitMs);
+    if (typeof config.afterAttach === 'function') {
+      progress(ctx, 50, 'waiting for upload');
+      try {
+        await config.afterAttach({
+          page,
+          timeoutMs: config.timings.uploadCompleteMs ?? 900000,
+          sleep: (ms) => sleepAbortable(ctx, ms),
+          log: (level, message) => log(ctx, level, message),
+        });
+      } catch (error) {
+        if (isAbort(error, sdk) || signal?.aborted) throw error;
+        throw new sdk.SkillError('post_failed', `${config.label} upload failed: ${error?.message ?? error}`);
+      }
+      await sleepAbortable(ctx, 1500);
+    } else {
+      progress(ctx, 50, 'waiting for upload');
+      await sleepAbortable(ctx, config.timings.uploadWaitMs);
+    }
     await dismissModals(page, ctx);
     await assertLoggedIn(page, config, options.platform, options.accountRef, ctx);
 

@@ -1,4 +1,4 @@
-// skill: social.video_publish@0.2.8
+// skill: social.video_publish@0.2.9
 //
 // 用 runner 注入的持久 Chrome profile，把本地视频上传到 Facebook Reels / TikTok /
 // Instagram Reels / YouTube 之一。
@@ -36,7 +36,7 @@ import {
 import { getPlatform } from './platforms/index.mjs';
 
 export const id = 'social.video_publish';
-export const version = '0.2.8';
+export const version = '0.2.9';
 
 const NAV_TIMEOUT_MAX = 45000;
 const PREVIEW_DIR_NAME = 'social-video-publish';
@@ -480,7 +480,8 @@ async function confirmOutcome(page, config, platform, ctx, deadline, before) {
     }
 
     // 编辑器还开着时不去扫页面上的旧帖子链接；扫描时也只认提交前不存在的新链接。
-    if (!(await editorStillOpen(page, config, ctx))) {
+    // 有些平台（Instagram）不允许扫描：分享后信息流会异步加载别人的 /p/ 链接。
+    if (config.allowHrefScan !== false && !(await editorStillOpen(page, config, ctx))) {
       const hrefs = await collectHrefs(page, ctx);
       for (const href of hrefs) {
         if (href === before.url || before.hrefs.has(href)) continue;
@@ -703,6 +704,19 @@ export async function execute({ params, ctx }) {
       url: page.url(),
       hrefs: new Set(await collectHrefs(page, ctx)),
     };
+    if (typeof config.captureBaseline === 'function') {
+      try {
+        const baseline = await config.captureBaseline({
+          page,
+          sleep: (ms) => sleepAbortable(ctx, ms),
+          log: (level, message) => log(ctx, level, message),
+        });
+        if (baseline && typeof baseline === 'object') Object.assign(before, baseline);
+      } catch (error) {
+        if (isAbort(error, sdk)) throw error;
+        log(ctx, 'warn', `${config.label} baseline capture failed: ${error?.message ?? error}`);
+      }
+    }
     publishClicked = true;
     let clicked = false;
     try {

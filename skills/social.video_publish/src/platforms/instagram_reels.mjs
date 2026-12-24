@@ -8,6 +8,8 @@ export const config = {
   label: 'Instagram Reels',
   uploadUrl: 'https://www.instagram.com/',
   captionMax: 2200,
+  // 点击发布后页面上任何新出现的 /p/ 链接都可能是信息流里的别人帖子，不能作为发布凭证。
+  allowHrefScan: false,
   videoExtensions: ['.mp4', '.mov', '.m4v', '.webm'],
   maxAdvanceSteps: 4,
   timings: {
@@ -197,10 +199,8 @@ export async function prepare({ page, firstVisible, sleep, log }) {
  * 发布确认兜底：Instagram 的“已分享”提示经常在弹窗里一闪而过，30 秒轮询抓不到。
  * 直接打开自己的主页，取最新一条帖子；只要不是提交前就存在的链接，就认定本次发布。
  */
-export async function verifyPublished({ page, before, sleep, log }) {
-  // 2026-12 起 /api/v1/accounts/edit/web_form_data/ 经常不再返回 form_data，
-  // 改从首页左侧导航里的个人主页链接取用户名。
-  const username = await page.evaluate(async () => {
+async function currentUsername(page) {
+  return page.evaluate(async () => {
     try {
       const response = await fetch('https://www.instagram.com/api/v1/accounts/edit/web_form_data/', {
         headers: { 'x-ig-app-id': '936619743392459' },
@@ -223,29 +223,75 @@ export async function verifyPublished({ page, before, sleep, log }) {
     }
     return null;
   }).catch(() => null);
+}
+
+async function profilePostHrefs(page) {
+  return page.evaluate(() => [...document.querySelectorAll('a[href*="/p/"], a[href*="/reel/"]')]
+    .map((anchor) => {
+      try { return new URL(anchor.getAttribute('href'), location.origin).href; } catch { return null; }
+    })
+    .filter(Boolean));
+}
+
+/**
+ * 发布前记录主页已有帖子，供 verifyPublished 判断「哪条是这次新发的」。
+ * 新建一个标签页抓主页，不能动正在编辑/上传的弹窗页面。
+ */
+export async function captureBaseline({ page, sleep, log }) {
+  try {
+    const username = await currentUsername(page);
+    if (!username || typeof page.context !== 'function') return null;
+    const tab = await page.context().newPage();
+    try {
+      await tab.goto(`https://www.instagram.com/${username}/`, { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
+      let hrefs = [];
+      for (let i = 0; i < 10 && hrefs.length === 0; i += 1) {
+        await sleep(1500);
+        hrefs = await profilePostHrefs(tab).catch(() => []);
+      }
+      log('info', `Instagram baseline profile ${username}: ${hrefs.length} existing post link(s)`);
+      return { profileUsername: username, profileHrefs: new Set(hrefs) };
+    } finally {
+      await tab.close().catch(() => {});
+    }
+  } catch (error) {
+    log('warn', `Instagram baseline capture failed: ${error?.message ?? error}`);
+    return null;
+  }
+}
+
+/**
+ * 发布确认兜底：分享后弹窗可能停在「正在分享」较久，且信息流里新出现的 /p/ 链接
+ * 不是我们的帖子（2026-12 实测误把别人的帖子当成了发布结果）。所以只认自己主页上
+ * 相对「发布前基线」新增的帖子链接；没有基线时不放行，交给服务端按 post_unknown 处理。
+ */
+export async function verifyPublished({ page, before, sleep, log }) {
+  const username = before?.profileUsername || await currentUsername(page);
   if (!username) {
     log('warn', 'Instagram profile verification: username not available');
+    return null;
+  }
+  const baseline = before?.profileHrefs instanceof Set ? before.profileHrefs : null;
+  if (!baseline) {
+    log('warn', 'Instagram profile verification: no baseline captured; cannot tell which post is new');
     return null;
   }
   await page.goto(`https://www.instagram.com/${username}/`, {
     waitUntil: 'domcontentloaded',
     timeout: 60000,
   }).catch(() => {});
-  // 主页首屏渲染常常要 20–30 秒，固定 7 秒会误判「没有帖子链接」。
+  // 主页首屏渲染 + 分享转码完成需要时间：最多等 90s，每 16s 刷新一次。
   let href = null;
-  for (let i = 0; i < 20 && !href; i++) {
+  for (let i = 0; i < 45 && !href; i += 1) {
     await sleep(2000);
-    href = await page.evaluate(() => {
-      const anchor = document.querySelector('a[href*="/p/"], a[href*="/reel/"]');
-      return anchor ? new URL(anchor.getAttribute('href'), location.origin).href : null;
-    }).catch(() => null);
+    const hrefs = await profilePostHrefs(page).catch(() => []);
+    href = hrefs.find((h) => !baseline.has(h)) ?? null;
+    if (!href && i > 0 && i % 8 === 0) {
+      await page.reload({ waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
+    }
   }
   if (!href) {
-    log('warn', 'Instagram profile verification: no post link on profile');
-    return null;
-  }
-  if (before?.hrefs?.has?.(href)) {
-    log('warn', 'Instagram profile verification: newest post predates this run');
+    log('warn', 'Instagram profile verification: no new post link on profile');
     return null;
   }
   log('info', `Instagram profile verification: ${href}`);

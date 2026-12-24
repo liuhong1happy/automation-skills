@@ -33,6 +33,10 @@ export const config = {
       'a[aria-label="New post"]',
       'svg[aria-label="新帖子"]',
       'svg[aria-label="New post"]',
+      // 2026-12 实测（liuhong3398 中文界面）：左栏创建入口图标 svg aria-label 是「帖子」，
+      // 点击后弹「创建新帖子」对话框（加载约 5s，出现 file input），没有「新帖子」文案。
+      'svg[aria-label="帖子"]',
+      'svg[aria-label="Posts"]',
       'div[role="button"]:has-text("创建")',
       'div[role="button"]:has-text("Create")',
     ],

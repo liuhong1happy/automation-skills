@@ -1,4 +1,4 @@
-// skill: social.video_publish@0.2.6
+// skill: social.video_publish@0.2.7
 //
 // 用 runner 注入的持久 Chrome profile，把本地视频上传到 Facebook Reels / TikTok /
 // Instagram Reels / YouTube 之一。
@@ -36,7 +36,7 @@ import {
 import { getPlatform } from './platforms/index.mjs';
 
 export const id = 'social.video_publish';
-export const version = '0.2.6';
+export const version = '0.2.7';
 
 const NAV_TIMEOUT_MAX = 45000;
 const PREVIEW_DIR_NAME = 'social-video-publish';

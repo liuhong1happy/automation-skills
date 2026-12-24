@@ -23,6 +23,7 @@ import {
   confirmPublish as ytConfirm,
   captionFor as ytCaptionFor,
   afterCaption as ytAfterCaption,
+  afterAttach as ytAfterAttach,
   verifyPublished as ytVerifyPublished,
 } from './youtube.mjs';
 
@@ -40,6 +41,7 @@ export const PLATFORMS = Object.freeze({
     confirmPublish: ytConfirm,
     captionFor: ytCaptionFor,
     afterCaption: ytAfterCaption,
+    afterAttach: ytAfterAttach,
     verifyPublished: ytVerifyPublished,
   }),
 });

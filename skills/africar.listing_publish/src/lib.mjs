@@ -123,6 +123,11 @@ export function matchOption(options, aliases, { contains = true } = {}) {
 // 多语言下拉选项别名（按标签文字选，绝不按 id / 顺序）
 // ---------------------------------------------------------------------------
 
+// 部分中国品牌在非洲站没有独立品牌项：先按母品牌匹配，再退回 other。
+export const BRAND_FALLBACK_ALIASES = Object.freeze({
+  tank: Object.freeze(['great wall', 'gwm', 'haval']),
+});
+
 export const FUEL_ALIASES = Object.freeze({
   petrol: Object.freeze(['petrol', 'gasoline', 'gasolina', 'essence', 'benzine', 'benzina']),
   diesel: Object.freeze(['diesel', 'gasoleo', 'gasóleo', 'gasoil', 'gazole']),

@@ -1,4 +1,4 @@
-// skill: africar.listing_publish@0.3.3
+// skill: africar.listing_publish@0.3.4
 //
 // 用已登录的持久 Chrome profile，在 AfriCar Group 的国家站发布一条车源：
 //   CarGambia / CarLiberia / AngolaCar / CarIsowo / CarMunu
@@ -35,6 +35,7 @@ import path from 'node:path';
 
 import { loadSiteCredentials } from './login.mjs';
 import {
+  BRAND_FALLBACK_ALIASES,
   IMAGE_MAX_BYTES,
   InputError,
   buildResult,
@@ -52,7 +53,7 @@ import {
 import { buildSiteUrls, SIGN_OUT_HREF_PATTERN, SITES } from './sites.mjs';
 
 export const id = 'africar.listing_publish';
-export const version = '0.3.3';
+export const version = '0.3.4';
 
 const NAV_TIMEOUT_MAX = 45000;
 const FORM_WAIT_MS = 25000;
@@ -734,22 +735,34 @@ async function fillCascading(page, normalized, ctx) {
         await setSelect(page, { ...target }, ctx);
       } catch (error) {
         if (!/nooption/.test(String(error?.message ?? error))) throw error;
-        // 中国品牌/车型通常不在这些非洲站的车型库里；退回「other」并把
-        // 具体型号留在标题和正文里，比直接失败更符合投放需要。
-        log(ctx, 'warn', `${target.label} "${target.aliases[0]}" not in site list; falling back to "other"`);
-        target.aliases = ['other'];
-        target.reverseContains = false;
-        try {
-          await setSelect(page, { ...target }, ctx);
-        } catch (fallbackError) {
-          if (target.label === 'model' && /nooption/.test(String(fallbackError?.message ?? fallbackError))) {
+        // 中国品牌/车型通常不在这些非洲站的车型库里；品牌先试母品牌别名，
+        // 再退回「other」；把具体型号留在标题和正文里，比直接失败更符合投放需要。
+        const fallbacks = target.label === 'brand'
+          ? [...(BRAND_FALLBACK_ALIASES[String(normalized.make || '').trim().toLowerCase()] || []), 'other']
+          : ['other'];
+        let lastError = error;
+        for (const alias of fallbacks) {
+          log(ctx, 'warn', `${target.label} "${target.aliases[0]}" not in site list; falling back to "${alias}"`);
+          target.aliases = [alias];
+          target.reverseContains = false;
+          try {
+            await setSelect(page, { ...target }, ctx);
+            lastError = null;
+            break;
+          } catch (fallbackError) {
+            lastError = fallbackError;
+            if (!/nooption/.test(String(fallbackError?.message ?? fallbackError))) throw fallbackError;
+          }
+        }
+        if (lastError) {
+          if (target.label === 'model' && /nooption/.test(String(lastError?.message ?? lastError))) {
             throw new ctx.sdk.SkillError(
               'model_not_supported',
               `${normalized.site} 不支持车型 ${normalized.make} ${normalized.model}（车型下拉无匹配项：` +
                 `${String(error?.message ?? error).slice(0, 260)}）`,
             );
           }
-          throw fallbackError;
+          throw lastError;
         }
       }
       await sleep(ctx, 1800);

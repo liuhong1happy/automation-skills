@@ -1,4 +1,4 @@
-// skill: social.video_publish@0.2.9
+// skill: social.video_publish@0.2.10
 //
 // 用 runner 注入的持久 Chrome profile，把本地视频上传到 Facebook Reels / TikTok /
 // Instagram Reels / YouTube 之一。
@@ -36,7 +36,7 @@ import {
 import { getPlatform } from './platforms/index.mjs';
 
 export const id = 'social.video_publish';
-export const version = '0.2.9';
+export const version = '0.2.10';
 
 const NAV_TIMEOUT_MAX = 45000;
 const PREVIEW_DIR_NAME = 'social-video-publish';
@@ -744,7 +744,8 @@ export async function execute({ params, ctx }) {
     }
 
     let outcome = await confirmOutcome(page, config, options.platform, ctx, deadline, before);
-    if (!outcome?.postUrl && !outcome?.successSignal && typeof config.verifyPublished === 'function') {
+    // 即便 toast 已确认成功，也尽量用平台的兜底校验补出可回查的帖子 URL（如 Instagram 主页新增帖子）。
+    if (!outcome?.postUrl && typeof config.verifyPublished === 'function') {
       // YouTube 的确认弹窗在 shadow DOM 里；打开内容列表按标题兜底确认。
       try {
         outcome = await config.verifyPublished({

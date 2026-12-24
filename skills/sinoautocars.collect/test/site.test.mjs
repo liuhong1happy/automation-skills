@@ -13,7 +13,7 @@ class TestSkillError extends Error {
 
 test('collect skill exposes expected id/version and site hosts', () => {
   assert.equal(id, 'sinoautocars.collect');
-  assert.equal(version, '1.2.0');
+  assert.equal(version, '1.2.1');
   assert.deepEqual([...site.hosts], ['sinoautocars.com', 'www.sinoautocars.com']);
 });
 

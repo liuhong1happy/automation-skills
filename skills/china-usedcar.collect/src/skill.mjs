@@ -1,4 +1,4 @@
-// skill: china-usedcar.collect@1.2.0
+// skill: china-usedcar.collect@1.2.1
 //
 // 用真实 Chrome 打开 china-usedcar.com 车辆详情页（/<lang>/vehicle/<VIN>），
 // 抽取 VIN、标题、价格与规格，并把图片逐张下载到本机素材目录。
@@ -16,7 +16,7 @@ import { extractVehiclePage } from './extract.mjs';
 import { site } from './site.mjs';
 
 export const id = 'china-usedcar.collect';
-export const version = '1.2.0';
+export const version = '1.2.1';
 
 const MAX_IMAGES_MIN = 1;
 const MAX_IMAGES_MAX = 30;

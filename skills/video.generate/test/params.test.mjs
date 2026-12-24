@@ -54,7 +54,7 @@ test('normalizeParams applies duration/aspect/upscale defaults and bounds', () =
   assert.equal(o.orientation, 'portrait');
   assert.equal(o.upscale, true);
   assert.equal(o.upscaleResolution, '1080p');
-  assert.equal(o.analysisModel, 'deepseek-v4.1-flash');
+  assert.equal(o.analysisModel, 'deepseek-v4.1-flash-pj');
   assert.equal(o.videoModel, 'sd-2.6-flash-480');
   assert.equal(o.timeoutMs, 1500000);
 

@@ -1,4 +1,4 @@
-// skill: video.generate@0.1.1
+// skill: video.generate@0.1.2
 //
 // AI 车辆视频生成（一次成片）：
 //   1. 校验车辆图片数量 > 7（至少 8 张，不足直接拒绝，不下载不调用模型）；
@@ -35,7 +35,7 @@ import {
 } from './params.mjs';
 
 export const id = 'video.generate';
-export const version = '0.1.1';
+export const version = '0.1.2';
 
 const DEFAULT_BASE_URL = 'https://api.hfsyapi.cn';
 const POLL_INTERVAL_MS = 8000;

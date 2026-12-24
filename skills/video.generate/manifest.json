@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
   "id": "video.generate",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "name": "AI 车辆视频生成",
   "summary": "车辆图片（必须大于 7 张）→ 全部下载到本地临时目录（成片后清理） → DeepSeek 视觉识图 → 自动组合分镜与提示词 → 一次性生成 15s+ 竖版视频并超分 1080p，输出 videoPath 直接供 social.video_publish 等后续 skill 使用。",
-  "description": "按 5 步流水线一次成片：1) 先校验车辆图片数量必须大于 7 张（至少 8 张，不足直接报错，不下载不调用模型）；2) 把所有图片下载到本地临时目录（仅用于识图；远端图片先经 assertPublicHttpUrl SSRF 校验，再交给 downloadImages；本地路径校验存在后复制到临时目录），成片写入或失败后都会清理临时目录与下载的图片，artifactDir 只保留 video.mp4，避免磁盘占用累积；3) 调用 DeepSeek 视觉模型（默认 deepseek-v4.1-flash，经 hfsyapi 兼容 /v1/chat/completions，图片以 base64 data URL 发送）逐张识图，解读外观/细节/内饰场景并标注可用性，输出 photos[] 与 summary；4) 从识图结果挑选最多 10 张关键参考图（外观→细节→内饰优先级），按「由远及近 + 查看内饰」自动组装分镜时间线中文提示词（时间轴严格等于 durationSec，15–30s，默认 16s），调用 sd-2.6-flash-480 一次性生成视频；5) 可选 video-upscale 超分到 720p/1080p/4k（默认 1080p），成片写入 artifactDir/video.mp4，返回 path 与 videoPath，并给出 next 字段（social.video_publish 的 params 建议：videoPath/caption/sourceUrl），可直接串到发布视频帖的 skill。密钥不进参数、不进日志：读取 HFSY_API_KEY 环境变量，或 ~/.ops/secrets/hfsyapi.json 的 {\"apiKey\":\"...\",\"baseUrl\":\"...\"}。DeepSeek 识图单张最多重试 3 次、失败才降级标记不可用，至少 4 张可用参考图才继续生成；轮询视频/超分任务遇到网络抖动/超时/5xx 会在 deadline 内继续重试（4xx 直接失败）。除契约内置错误码外还使用：invalid_params（参数/图片数量/本地路径校验失败）、url_not_allowed（非 https、带凭据或被 SSRF 校验拒绝）、missing_credentials（找不到 hfsyapi 密钥）、analysis_failed（DeepSeek 未识别出任何可用参考图）、upstream_error（hfsyapi 接口错误或非 200）、upstream_timeout（单次请求超时）、generation_failed（视频/超分任务失败）、timeout（超过 timeoutMs 仍未生成完成）、artifact_write_failed（成片下载或落盘失败）。",
+  "description": "按 5 步流水线一次成片：1) 先校验车辆图片数量必须大于 7 张（至少 8 张，不足直接报错，不下载不调用模型）；2) 把所有图片下载到本地临时目录（仅用于识图；远端图片先经 assertPublicHttpUrl SSRF 校验，再交给 downloadImages；本地路径校验存在后复制到临时目录），成片写入或失败后都会清理临时目录与下载的图片，artifactDir 只保留 video.mp4，避免磁盘占用累积；3) 调用 DeepSeek 视觉模型（默认 deepseek-v4.1-flash-pj，经 hfsyapi 兼容 /v1/chat/completions，图片以 base64 data URL 发送）逐张识图，解读外观/细节/内饰场景并标注可用性，输出 photos[] 与 summary；4) 从识图结果挑选最多 10 张关键参考图（外观→细节→内饰优先级），按「由远及近 + 查看内饰」自动组装分镜时间线中文提示词（时间轴严格等于 durationSec，15–30s，默认 16s），调用 sd-2.6-flash-480 一次性生成视频；5) 可选 video-upscale 超分到 720p/1080p/4k（默认 1080p），成片写入 artifactDir/video.mp4，返回 path 与 videoPath，并给出 next 字段（social.video_publish 的 params 建议：videoPath/caption/sourceUrl），可直接串到发布视频帖的 skill。密钥不进参数、不进日志：读取 HFSY_API_KEY 环境变量，或 ~/.ops/secrets/hfsyapi.json 的 {\"apiKey\":\"...\",\"baseUrl\":\"...\"}。DeepSeek 识图单张最多重试 3 次、失败才降级标记不可用，至少 4 张可用参考图才继续生成；轮询视频/超分任务遇到网络抖动/超时/5xx 会在 deadline 内继续重试（4xx 直接失败）。除契约内置错误码外还使用：invalid_params（参数/图片数量/本地路径校验失败）、url_not_allowed（非 https、带凭据或被 SSRF 校验拒绝）、missing_credentials（找不到 hfsyapi 密钥）、analysis_failed（DeepSeek 未识别出任何可用参考图）、upstream_error（hfsyapi 接口错误或非 200）、upstream_timeout（单次请求超时）、generation_failed（视频/超分任务失败）、timeout（超过 timeoutMs 仍未生成完成）、artifact_write_failed（成片下载或落盘失败）。",
   "icon": "icon.svg",
   "category": "transform",
   "tags": [
@@ -98,8 +98,8 @@
       "name": "analysisModel",
       "type": "string",
       "required": false,
-      "default": "deepseek-v4.1-flash",
-      "description": "DeepSeek 视觉识图模型名，默认 deepseek-v4.1-flash"
+      "default": "deepseek-v4.1-flash-pj",
+      "description": "DeepSeek 视觉识图模型名，默认 deepseek-v4.1-flash-pj（hfsyapi 中转的 deepseek-v4.1-flash 可用通道；默认通道 502 时用这个）"
     },
     {
       "name": "videoModel",

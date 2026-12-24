@@ -1,4 +1,4 @@
-// skill: social.video_publish@0.2.7
+// skill: social.video_publish@0.2.8
 //
 // 用 runner 注入的持久 Chrome profile，把本地视频上传到 Facebook Reels / TikTok /
 // Instagram Reels / YouTube 之一。
@@ -36,7 +36,7 @@ import {
 import { getPlatform } from './platforms/index.mjs';
 
 export const id = 'social.video_publish';
-export const version = '0.2.7';
+export const version = '0.2.8';
 
 const NAV_TIMEOUT_MAX = 45000;
 const PREVIEW_DIR_NAME = 'social-video-publish';
@@ -291,7 +291,24 @@ async function advanceToCaption(page, config, ctx, deadline) {
         log(ctx, 'info', `clicked next step ${step + 1}`);
       } catch (error) {
         if (isAbort(error, ctx.sdk)) throw error;
-        log(ctx, 'warn', `next step click failed: ${error?.message ?? error}`);
+        // 2026-12 Instagram 新版向导的「继续」是 div[role=button]，Playwright 的
+        // actionability 检查会一直等不到可点击而超时（元素被过渡层覆盖/尺寸判定异常），
+        // 但直接派发 DOM click 能正常进入下一步。这里降级为 evaluate click。
+        let domClicked = false;
+        try {
+          domClicked = await ctx.sdk.abortable(
+            next.evaluate((el) => { el.click(); return true; }),
+            ctx.signal,
+          ).catch(() => false);
+        } catch (fallbackError) {
+          if (isAbort(fallbackError, ctx.sdk)) throw fallbackError;
+        }
+        if (domClicked) {
+          log(ctx, 'warn', `next step click timed out; dispatched DOM click instead (${error?.message ?? error})`);
+          log(ctx, 'info', `clicked next step ${step + 1}`);
+        } else {
+          log(ctx, 'warn', `next step click failed: ${error?.message ?? error}`);
+        }
       }
       await dismissModals(page, ctx);
       await sleepAbortable(ctx, 2500);

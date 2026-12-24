@@ -1,4 +1,4 @@
-// skill: video.generate@0.1.0
+// skill: video.generate@0.1.1
 //
 // AI 车辆视频生成（一次成片）：
 //   1. 校验车辆图片数量 > 7（至少 8 张，不足直接拒绝，不下载不调用模型）；
@@ -35,12 +35,14 @@ import {
 } from './params.mjs';
 
 export const id = 'video.generate';
-export const version = '0.1.0';
+export const version = '0.1.1';
 
 const DEFAULT_BASE_URL = 'https://api.hfsyapi.cn';
 const POLL_INTERVAL_MS = 8000;
-const ANALYSIS_CONCURRENCY = 4;
+const ANALYSIS_CONCURRENCY = 3;
 const ANALYSIS_TIMEOUT_MS = 120000;
+const ANALYSIS_ATTEMPTS = 3;
+const MIN_USABLE_REFS = 4;
 const VIDEO_CREATE_TIMEOUT_MS = 60000;
 const VIDEO_POLL_TIMEOUT_MS = 30000;
 const DOWNLOAD_TIMEOUT_MS = 300000;
@@ -332,7 +334,7 @@ function imageDataUrl(filePath) {
 async function analyzeOne(ctx, cfg, model, photo) {
   if (!photo.localPath) return fallbackAnalysis(photo, 'missing_local_file');
   let lastErr = '';
-  for (let attempt = 1; attempt <= 2; attempt += 1) {
+  for (let attempt = 1; attempt <= ANALYSIS_ATTEMPTS; attempt += 1) {
     try {
       const payload = buildAnalysisPayload({ model, imageDataUrl: imageDataUrl(photo.localPath) });
       const resp = await requestJson(ctx, cfg, 'POST', '/v1/chat/completions', payload, {
@@ -350,6 +352,7 @@ async function analyzeOne(ctx, cfg, model, photo) {
       if (error?.code === 'missing_credentials') throw error;
       lastErr = error?.message ?? String(error);
     }
+    if (attempt < ANALYSIS_ATTEMPTS) await abortableSleep(800 * attempt, ctx);
   }
   return fallbackAnalysis(photo, lastErr);
 }
@@ -363,6 +366,9 @@ async function analyzeAll(ctx, cfg, model, photos) {
       const i = cursor;
       cursor += 1;
       results[i] = await analyzeOne(ctx, cfg, model, photos[i]);
+      if (results[i].error) {
+        log(ctx, 'warn', `photo ${i} analysis fallback (${results[i].error})`);
+      }
       done += 1;
       progress(ctx, 20 + Math.round((done / photos.length) * 25), `interpreting photos ${done}/${photos.length}`);
       log(ctx, 'info', `photo ${i} interpreted: ${results[i].kind}/${results[i].view} usable=${results[i].usable}`);
@@ -379,14 +385,28 @@ async function analyzeAll(ctx, cfg, model, photos) {
 
 async function waitVideoTask(ctx, cfg, taskId, label, deadline) {
   let lastNote = '';
+  let pollErrors = 0;
   while (true) {
     if (ctx.signal?.aborted) throw new ctx.sdk.AbortError();
     if (Date.now() > deadline) {
       throw new ctx.sdk.SkillError('timeout', `${label} task ${taskId} not finished before deadline`);
     }
-    const resp = await requestJson(ctx, cfg, 'GET', `/v1/video/query/${encodeURIComponent(taskId)}`, null, {
-      timeoutMs: VIDEO_POLL_TIMEOUT_MS,
-    });
+    let resp;
+    try {
+      resp = await requestJson(ctx, cfg, 'GET', `/v1/video/query/${encodeURIComponent(taskId)}`, null, {
+        timeoutMs: VIDEO_POLL_TIMEOUT_MS,
+      });
+      pollErrors = 0;
+    } catch (error) {
+      if (isAbort(error, ctx.sdk) || ctx.signal?.aborted) throw error;
+      const msg = error?.message ?? String(error);
+      // 4xx（除 429 限流）是确定性错误，直接失败；网络抖动/超时/5xx 继续轮询到 deadline。
+      if (/HTTP 4\d\d/.test(msg) && !/HTTP 429/.test(msg)) throw error;
+      pollErrors += 1;
+      log(ctx, 'warn', `${label} poll error #${pollErrors}: ${msg}`);
+      await abortableSleep(Math.min(POLL_INTERVAL_MS * (1 + pollErrors), 30000), ctx);
+      continue;
+    }
     const r = extractVideoResult(resp);
     const note = `${label} ${r.status || 'pending'}${r.progress != null ? ` ${r.progress}%` : ''}`;
     if (note !== lastNote) {
@@ -509,8 +529,11 @@ export async function execute({ params, ctx }) {
 
     // 3) 组合场景与提示词。
     const references = selectReferenceImages(analyzed, MAX_VIDEO_REF_IMAGES);
-    if (references.length === 0) {
-      throw new sdk.SkillError('analysis_failed', 'no usable public reference image after analysis');
+    if (references.length < MIN_USABLE_REFS) {
+      throw new sdk.SkillError(
+        'analysis_failed',
+        `only ${references.length} usable reference image(s) after DeepSeek analysis (need >= ${MIN_USABLE_REFS})`,
+      );
     }
     const scenes = buildStoryboard(references, options.durationSec);
     const videoPrompt = buildVideoPrompt({

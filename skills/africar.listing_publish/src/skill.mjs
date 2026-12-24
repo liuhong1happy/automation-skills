@@ -1,4 +1,4 @@
-// skill: africar.listing_publish@0.3.2
+// skill: africar.listing_publish@0.3.3
 //
 // 用已登录的持久 Chrome profile，在 AfriCar Group 的国家站发布一条车源：
 //   CarGambia / CarLiberia / AngolaCar / CarIsowo / CarMunu
@@ -52,7 +52,7 @@ import {
 import { buildSiteUrls, SIGN_OUT_HREF_PATTERN, SITES } from './sites.mjs';
 
 export const id = 'africar.listing_publish';
-export const version = '0.3.2';
+export const version = '0.3.3';
 
 const NAV_TIMEOUT_MAX = 45000;
 const FORM_WAIT_MS = 25000;
@@ -805,11 +805,30 @@ async function fillStepOne(page, normalized, ctx) {
   }, ctx);
 
   // 2. 燃料必须按标签选（fuel_id_2 在 Liberia/Angola/Isowo 是 Diesel）。
-  const fuelResult = await setRadio(page, {
-    ids: [],
-    aliases: optionAliases('fuel', normalized.fuel),
-    label: 'fuel',
-  }, ctx);
+  // 部分站点没有 Hybrid/Electric 选项（如 Gaadhi/CarCameroun 只有 Petrol/Diesel/Gas），
+  // 此时退回到最接近的常规燃料并告警，避免整条发布失败。
+  let fuelResult;
+  try {
+    fuelResult = await setRadio(page, {
+      ids: [],
+      aliases: optionAliases('fuel', normalized.fuel),
+      label: 'fuel',
+    }, ctx);
+  } catch (error) {
+    const fallbackChain = { hybrid: ['petrol'], electric: ['hybrid', 'petrol'] }[normalized.fuel] || [];
+    for (const fallbackFuel of fallbackChain) {
+      try {
+        fuelResult = await setRadio(page, {
+          ids: [],
+          aliases: optionAliases('fuel', fallbackFuel),
+          label: 'fuel',
+        }, ctx);
+        log(ctx, 'warn', `fuel ${normalized.fuel} not offered by ${normalized.site}; fell back to ${fallbackFuel}`);
+        break;
+      } catch { /* try next fallback */ }
+    }
+    if (!fuelResult) throw error;
+  }
   log(ctx, 'info', `fuel selected: ${fuelResult.label ?? fuelResult.id ?? normalized.fuel}`);
 
   // 3. 自由文本。

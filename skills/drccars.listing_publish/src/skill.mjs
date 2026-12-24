@@ -1,4 +1,4 @@
-// skill: drccars.listing_publish@0.1.0
+// skill: drccars.listing_publish@0.1.2
 //
 // 用 drccars-main 的持久登录 profile 在 DRCCARS（drccars.com，刚果金，仅法语）发布车源：
 //   /dashboard/cars/new（店铺页「Ajouter un véhicule」同一页）。
@@ -46,7 +46,7 @@ import {
 } from './lib.mjs';
 
 export const id = 'drccars.listing_publish';
-export const version = '0.1.1';
+export const version = '0.1.2';
 
 const NAV_TIMEOUT_MAX = 45000;
 const FORM_WAIT_MS = 30000;
@@ -354,12 +354,12 @@ async function fillSelect(page, name, value, { sdk, signal, ctx, required = fals
     }
   }
   if (!picked.ok && name === 'make') {
-    // 品牌不在站点列表时，旧脚本的做法是选 Autre 再补填品牌名。
-    for (const fallback of ['Autre', 'Autres']) {
+    // 品牌不在站点列表时，旧脚本的做法是选 Autre/Other 再补填品牌名。
+    for (const fallback of ['Autre', 'Autres', 'Other']) {
       picked = await pickSelectByOption(page, fallback, sdk, signal);
       if (picked.ok) {
         await fillMakeTextInput(page, value, { sdk, signal, ctx });
-        ctx.log('info', `make "${value}" not listed; selected ${fallback} and filled the brand text input`);
+        ctx.log('info', `make "${value}" not listed; selected ${fallback} (brand text input if present)`);
         return;
       }
     }

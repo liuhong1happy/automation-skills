@@ -19,22 +19,25 @@ import {
 const URL_IMG = (i) => `https://cdn.example.com/car/photo-${i}.jpg`;
 const EIGHT = Array.from({ length: 8 }, (_, i) => URL_IMG(i));
 
-test('normalizeParams rejects 7 images or fewer (must be > 7)', () => {
-  assert.throws(() => normalizeParams({ images: EIGHT.slice(0, 7) }), (e) => {
-    assert.ok(e instanceof InputError);
-    assert.equal(e.code, 'invalid_params');
-    assert.match(e.message, /至少需要 8 张/);
-    return true;
-  });
-  assert.equal(normalizeParams({ images: EIGHT }).images.length, 8);
+test('normalizeParams allows <=7 images (slideshow fallback) and requires images or videoUrl', () => {
+  const seven = normalizeParams({ images: EIGHT.slice(0, 7) });
+  assert.equal(seven.images.length, 7);
+  assert.equal(seven.videoUrl, '');
+  assert.throws(() => normalizeParams({}), /images is required/);
+  assert.throws(() => normalizeParams({ images: [] }), /images is required/);
+  const video = normalizeParams({ videoUrl: 'https://cdn.example.com/car.mp4' });
+  assert.equal(video.videoUrl, 'https://cdn.example.com/car.mp4');
+  assert.equal(video.images.length, 0);
+  assert.throws(() => normalizeParams({ videoUrl: 'http://x.com/a.mp4' }), (e) => e.code === 'url_not_allowed');
+  assert.throws(() => normalizeParams({ videoUrl: 'https://u:p@x.com/a.mp4' }), (e) => e.code === 'url_not_allowed');
 });
 
-test('normalizeParams requires at least 8 public URLs', () => {
+test('normalizeParams accepts mixed local paths and urls', () => {
   const mixed = [
     ...Array.from({ length: 7 }, (_, i) => URL_IMG(i)),
     ...Array.from({ length: 3 }, (_, i) => `/tmp/local-${i}.jpg`),
   ];
-  assert.throws(() => normalizeParams({ images: mixed }), /公网 https/);
+  assert.equal(normalizeParams({ images: mixed }).images.length, 10);
 });
 
 test('normalizeParams validates image sources', () => {

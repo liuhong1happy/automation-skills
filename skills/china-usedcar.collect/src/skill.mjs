@@ -193,7 +193,8 @@ export async function execute({ params, ctx }) {
     const candidates = (extracted.imageUrls ?? []).slice(0, maxImages);
     ctx.log?.(
       'info',
-      `extracted title=${JSON.stringify(extracted.title)} specs=${extracted.specs.length} images=${candidates.length}`,
+      `extracted title=${JSON.stringify(extracted.title)} specs=${extracted.specs.length} images=${candidates.length} `
+        + `videos=${Array.isArray(extracted.videoUrls) ? extracted.videoUrls.length : 0}`,
     );
     ctx.progress?.(70, 'downloading images');
 
@@ -230,6 +231,8 @@ export async function execute({ params, ctx }) {
       images,
       thumbnails,
       imageCount: images.length,
+      videoUrls: Array.isArray(extracted.videoUrls) ? extracted.videoUrls : [],
+      videoUrl: (Array.isArray(extracted.videoUrls) && extracted.videoUrls.length > 0) ? extracted.videoUrls[0] : null,
       skipped,
       totalBytes,
       tookMs: Date.now() - started,

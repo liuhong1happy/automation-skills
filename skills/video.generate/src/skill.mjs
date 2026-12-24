@@ -1,4 +1,4 @@
-// skill: video.generate@0.1.2
+// skill: video.generate@0.2.0
 //
 // AI 车辆视频生成（一次成片）：
 //   1. 校验车辆图片数量 > 7（至少 8 张，不足直接拒绝，不下载不调用模型）；
@@ -21,6 +21,7 @@ import path from 'node:path';
 import {
   InputError,
   MAX_VIDEO_REF_IMAGES,
+  MIN_IMAGES,
   UPSCALE_MODEL,
   buildAnalysisPayload,
   buildGenerateResult,
@@ -33,9 +34,10 @@ import {
   parseAnalysisText,
   selectReferenceImages,
 } from './params.mjs';
+import { buildSlideshowPlan, resolveFfmpeg, runFfmpeg } from './slideshow.mjs';
 
 export const id = 'video.generate';
-export const version = '0.1.2';
+export const version = '0.2.0';
 
 const DEFAULT_BASE_URL = 'https://api.hfsyapi.cn';
 const POLL_INTERVAL_MS = 8000;
@@ -480,133 +482,251 @@ export async function execute({ params, ctx }) {
     throw new sdk.SkillError('invalid_params', 'artifactDir is required (injected by runner as an absolute path)');
   }
 
-  let config;
-  try {
-    config = resolveHfsyConfig();
-  } catch (error) {
-    throw toSkillError(error, sdk);
-  }
-
   const deadline = Date.now() + options.timeoutMs;
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'video-generate-'));
   // 下载的图片只放在临时目录，成片后随 workDir 一起清理，不在 artifactDir 长期堆积。
   const photosDir = path.join(workDir, 'photos');
   const outputPath = path.join(artifactDir, 'video.mp4');
+  const width = options.aspect === '9:16' ? 1080 : 1920;
+  const height = options.aspect === '9:16' ? 1920 : 1080;
   let wroteOutput = false;
+  const fallbackReasons = [];
+  // 清理上一次失败尝试可能留下的成片，避免把旧文件当成新成片。
+  try { fs.rmSync(outputPath, { force: true }); } catch { /* ignore */ }
 
   try {
     fs.mkdirSync(artifactDir, { recursive: true });
     log(
       ctx,
       'info',
-      `start: ${options.images.length} images, ${options.durationSec}s, ${options.aspect}, `
-        + `video=${options.videoModel}, analysis=${options.analysisModel}`,
+      `start: ${options.images.length} images, sourceVideo=${options.videoUrl ? 'yes' : 'no'}, `
+        + `${options.durationSec}s, ${options.aspect}, video=${options.videoModel}, analysis=${options.analysisModel}`,
     );
 
-    // 1) 数量已由 normalizeParams 校验（> 7 张）。
-    progress(ctx, 5, 'downloading images');
-    const photos = await downloadAllImages(options, photosDir, ctx);
-    const missing = photos.filter((p) => !p.localPath);
-    if (missing.length > 0) {
+    // ---- 第一层：车辆详情自带视频 → 直接下载使用 ----
+    if (options.videoUrl) {
+      progress(ctx, 15, 'downloading source video');
+      try {
+        if (typeof ctx.sdk.assertPublicHttpUrl === 'function') {
+          await ctx.sdk.assertPublicHttpUrl(options.videoUrl);
+        }
+        const bytes = await downloadVideo(ctx, options.videoUrl, outputPath);
+        wroteOutput = true;
+        log(ctx, 'info', `layer1: using source vehicle video ${options.videoUrl} (${(bytes / 1e6).toFixed(1)} MB)`);
+        progress(ctx, 100, 'done');
+        return buildGenerateResult({
+          options,
+          mode: 'video',
+          fallback: false,
+          sourceVideoUrl: options.videoUrl,
+          outputPath,
+          outputBytes: bytes,
+          upscale: { width, height },
+        });
+      } catch (error) {
+        if (isAbort(error, sdk) || signal?.aborted) throw error;
+        const reason = `video_download_failed: ${error?.message ?? error}`;
+        fallbackReasons.push(reason);
+        log(ctx, 'warn', `layer1 source video failed, falling back: ${reason}`);
+      }
+    }
+
+    if (options.images.length === 0) {
+      throw new sdk.SkillError(
+        'artifact_write_failed',
+        `no source video available and no images to fall back to (${fallbackReasons.join('; ') || 'no input'})`,
+      );
+    }
+
+    // ---- 下载全部图片到临时目录（第二/三层共用）----
+    progress(ctx, 8, 'downloading images');
+    let photos = await downloadAllImages(options, photosDir, ctx);
+    const localPhotos = photos.filter((p) => p.localPath);
+    if (localPhotos.length === 0) {
       throw new sdk.SkillError(
         'invalid_params',
-        `${missing.length} image(s) could not be downloaded: indexes ${missing.map((m) => m.index).join(',')}`,
+        `none of the ${options.images.length} images could be downloaded: indexes ${photos.map((m) => m.index).join(',')}`,
       );
     }
-    log(ctx, 'info', `downloaded ${photos.length} images to ${photosDir}`);
+    photos = localPhotos;
+    log(ctx, 'info', `downloaded ${photos.length}/${options.images.length} images to ${photosDir}`);
 
-    // 2) DeepSeek 识图。
-    progress(ctx, 20, 'interpreting photos with DeepSeek');
-    const analyzed = await analyzeAll(ctx, config, options.analysisModel, photos);
-    const usableCount = analyzed.filter((p) => p.usable).length;
-    if (usableCount === 0) {
-      throw new sdk.SkillError(
-        'analysis_failed',
-        `DeepSeek could not interpret any of the ${analyzed.length} photos as usable reference images`,
-      );
-    }
-    log(ctx, 'info', `DeepSeek analysis done: usable=${usableCount}/${analyzed.length}`);
+    // ---- 第二层：无视频且图片 > 7 张 → DeepSeek 识图 + AI 生成 ----
+    const publicUrlCount = photos.filter((p) => p.publicUrl).length;
+    const imagesOverSeven = photos.length > MIN_IMAGES - 1;
+    let analyzed = photos.map((p) => ({
+      ...p, kind: 'other', view: 'other', description: '', usable: false,
+    }));
+    let references = [];
+    let scenes = [];
+    let videoPrompt = '';
+    let videoTaskId = '';
+    let upscaleTaskId = '';
 
-    // 3) 组合场景与提示词。
-    const references = selectReferenceImages(analyzed, MAX_VIDEO_REF_IMAGES);
-    if (references.length < MIN_USABLE_REFS) {
+    if (imagesOverSeven && publicUrlCount > MIN_IMAGES - 1) {
+      try {
+        const config = resolveHfsyConfig();
+
+        progress(ctx, 20, 'interpreting photos with DeepSeek');
+        analyzed = await analyzeAll(ctx, config, options.analysisModel, photos);
+        const usableCount = analyzed.filter((p) => p.usable).length;
+        if (usableCount === 0) {
+          throw new sdk.SkillError(
+            'analysis_failed',
+            `DeepSeek could not interpret any of the ${analyzed.length} photos as usable reference images`,
+          );
+        }
+        log(ctx, 'info', `DeepSeek analysis done: usable=${usableCount}/${analyzed.length}`);
+
+        references = selectReferenceImages(analyzed, MAX_VIDEO_REF_IMAGES);
+        if (references.length < MIN_USABLE_REFS) {
+          throw new sdk.SkillError(
+            'analysis_failed',
+            `only ${references.length} usable reference image(s) after DeepSeek analysis (need >= ${MIN_USABLE_REFS})`,
+          );
+        }
+        scenes = buildStoryboard(references, options.durationSec);
+        videoPrompt = buildVideoPrompt({
+          references,
+          scenes,
+          title: options.title,
+          price: options.price,
+          style: options.style,
+          extraPrompt: options.extraPrompt,
+        });
+        const refUrls = orderedRefUrls(references);
+        log(
+          ctx,
+          'info',
+          `storyboard: ${scenes.map((s) => `${s.id}@${s.startSec}-${s.endSec}s`).join(', ')}; refs=${refUrls.length}`,
+        );
+
+        progress(ctx, 50, 'generating video');
+        videoTaskId = await createVideoTask(ctx, config, {
+          model: options.videoModel,
+          prompt: videoPrompt,
+          images: refUrls,
+          orientation: options.orientation,
+          duration: options.durationSec,
+        });
+        log(ctx, 'info', `video task created: ${videoTaskId}`);
+        const videoResult = await waitVideoTask(ctx, config, videoTaskId, 'video', deadline);
+
+        let upscaleResult = null;
+        let finalUrl = videoResult.url;
+        if (options.upscale) {
+          progress(ctx, 80, 'upscaling video');
+          upscaleTaskId = await createVideoTask(ctx, config, {
+            model: UPSCALE_MODEL,
+            video_url: videoResult.url,
+            resolution: options.upscaleResolution,
+          });
+          log(ctx, 'info', `upscale task created: ${upscaleTaskId}`);
+          upscaleResult = await waitVideoTask(ctx, config, upscaleTaskId, 'upscale', deadline);
+          finalUrl = upscaleResult.url;
+        }
+
+        progress(ctx, 92, 'downloading final video');
+        const bytes = await downloadVideo(ctx, finalUrl, outputPath);
+        wroteOutput = true;
+        log(ctx, 'info', `layer2 AI video saved: ${outputPath} (${(bytes / 1e6).toFixed(1)} MB)`);
+        progress(ctx, 100, 'done');
+        return buildGenerateResult({
+          options,
+          photos: analyzed,
+          references,
+          scenes: scenes.map((s) => ({
+            ...s,
+            refs: s.refIndices.map((ri) => {
+              const r = references.find((x) => x.refIndex === ri);
+              return r ? `@image${ri}(${r.view})` : `@image${ri}`;
+            }),
+          })),
+          prompt: videoPrompt,
+          video: { taskId: videoTaskId },
+          upscale: options.upscale
+            ? { taskId: upscaleTaskId, width, height }
+            : { taskId: '', width, height },
+          mode: 'ai',
+          fallback: fallbackReasons.length > 0,
+          fallbackReason: fallbackReasons.join('; '),
+          outputPath,
+          outputBytes: bytes,
+        });
+      } catch (error) {
+        if (isAbort(error, sdk) || signal?.aborted) throw error;
+        const reason = `ai_generation_failed: ${error?.message ?? error}`;
+        fallbackReasons.push(reason);
+        log(ctx, 'warn', `layer2 AI generation failed, falling back to local slideshow: ${reason}`);
+        if (wroteOutput) {
+          try { fs.rmSync(outputPath, { force: true }); } catch { /* ignore */ }
+          wroteOutput = false;
+        }
+      }
+    } else {
+      const reason = imagesOverSeven
+        ? `ai_skipped: only ${publicUrlCount} public https image(s)`
+        : `images_not_enough_for_ai (${photos.length} <= 7)`;
+      fallbackReasons.push(reason);
+      log(ctx, 'info', `layer2 skipped: ${reason}`);
+    }
+
+    // ---- 第三层：本机 ffmpeg 图片轮播（多种运镜/转场/切图风格）----
+    progress(ctx, 80, 'rendering local slideshow');
+    const ffmpeg = resolveFfmpeg();
+    if (!ffmpeg) {
       throw new sdk.SkillError(
-        'analysis_failed',
-        `only ${references.length} usable reference image(s) after DeepSeek analysis (need >= ${MIN_USABLE_REFS})`,
+        'ffmpeg_not_found',
+        'ffmpeg not found: install it (brew install ffmpeg), set VIDEO_GENERATE_FFMPEG_BIN / VIDEO_PROMO_FFMPEG_BIN, '
+          + 'or install imageio-ffmpeg (python3 -m pip install imageio-ffmpeg)',
       );
     }
-    const scenes = buildStoryboard(references, options.durationSec);
-    const videoPrompt = buildVideoPrompt({
-      references,
-      scenes,
-      title: options.title,
-      price: options.price,
-      style: options.style,
-      extraPrompt: options.extraPrompt,
+    log(ctx, 'info', `layer3 slideshow ffmpeg: ${ffmpeg.path} (${ffmpeg.source})`);
+    const plan = buildSlideshowPlan({
+      ffmpeg: ffmpeg.path,
+      imagePaths: photos.map((p) => p.localPath),
+      width,
+      height,
+      durationSec: options.durationSec,
+      outputPath,
     });
-    const refUrls = orderedRefUrls(references);
+    try {
+      await runFfmpeg(plan.args, {
+        signal,
+        timeoutMs: Math.max(5000, deadline - Date.now()),
+        onAbort: () => new sdk.AbortError(),
+      });
+    } catch (error) {
+      if (isAbort(error, sdk) || signal?.aborted) throw error;
+      throw new sdk.SkillError('render_failed', `slideshow ffmpeg failed: ${error?.message ?? error}`);
+    }
+    let stat;
+    try {
+      stat = fs.statSync(outputPath);
+    } catch {
+      throw new sdk.SkillError('render_failed', `ffmpeg finished but ${outputPath} is missing`);
+    }
+    if (!stat.isFile() || stat.size < MIN_VIDEO_BYTES) {
+      throw new sdk.SkillError('render_failed', `slideshow output is empty: ${outputPath}`);
+    }
+    wroteOutput = true;
     log(
       ctx,
       'info',
-      `storyboard: ${scenes.map((s) => `${s.id}@${s.startSec}-${s.endSec}s`).join(', ')}; refs=${refUrls.length}`,
+      `layer3 slideshow saved: ${outputPath} (${(stat.size / 1e6).toFixed(1)} MB, `
+        + `${plan.effects.length} images, effects=${plan.effects.map((e) => `${e.motion}/${e.style}/${e.transition}`).join(',')})`,
     );
-
-    // 4) 一次性生成 15s+ 视频。
-    progress(ctx, 50, 'generating video');
-    const videoTaskId = await createVideoTask(ctx, config, {
-      model: options.videoModel,
-      prompt: videoPrompt,
-      images: refUrls,
-      orientation: options.orientation,
-      duration: options.durationSec,
-    });
-    log(ctx, 'info', `video task created: ${videoTaskId}`);
-    const videoResult = await waitVideoTask(ctx, config, videoTaskId, 'video', deadline);
-
-    // 5) 可选超分。
-    let upscaleResult = null;
-    let upscaleTaskId = '';
-    let finalUrl = videoResult.url;
-    if (options.upscale) {
-      progress(ctx, 80, 'upscaling video');
-      upscaleTaskId = await createVideoTask(ctx, config, {
-        model: UPSCALE_MODEL,
-        video_url: videoResult.url,
-        resolution: options.upscaleResolution,
-      });
-      log(ctx, 'info', `upscale task created: ${upscaleTaskId}`);
-      upscaleResult = await waitVideoTask(ctx, config, upscaleTaskId, 'upscale', deadline);
-      finalUrl = upscaleResult.url;
-    }
-
-    progress(ctx, 92, 'downloading final video');
-    const bytes = await downloadVideo(ctx, finalUrl, outputPath);
-    wroteOutput = true;
-    log(ctx, 'info', `final video saved: ${outputPath} (${(bytes / 1e6).toFixed(1)} MB)`);
     progress(ctx, 100, 'done');
-
-    const upscaleDims = {
-      width: options.aspect === '9:16' ? 1080 : 1920,
-      height: options.aspect === '9:16' ? 1920 : 1080,
-    };
     return buildGenerateResult({
       options,
       photos: analyzed,
-      references,
-      scenes: scenes.map((s) => ({
-        ...s,
-        refs: s.refIndices.map((ri) => {
-          const r = references.find((x) => x.refIndex === ri);
-          return r ? `@image${ri}(${r.view})` : `@image${ri}`;
-        }),
-      })),
-      prompt: videoPrompt,
-      video: { taskId: videoTaskId },
-      upscale: options.upscale
-        ? { taskId: upscaleTaskId, ...upscaleDims }
-        : { taskId: '', width: upscaleDims.width, height: upscaleDims.height },
+      mode: 'slideshow',
+      fallback: true,
+      fallbackReason: fallbackReasons.join('; ') || 'slideshow_selected',
+      slideshowEffects: plan.effects,
+      upscale: { width, height },
       outputPath,
-      outputBytes: bytes,
+      outputBytes: stat.size,
     });
   } catch (error) {
     if (isAbort(error, sdk) || signal?.aborted) throw error;

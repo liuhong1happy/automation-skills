@@ -116,24 +116,29 @@ export function normalizeParams(raw) {
     throw invalid('params must be an object');
   }
   const input = raw ?? {};
-  const imagesRaw = input.images;
-  if (!Array.isArray(imagesRaw)) throw invalid('images is required and must be an array');
 
-  // 需求第 1 步：先判断图片数量 > 7（在下载/调用模型之前）。
-  if (imagesRaw.length <= MIN_IMAGES - 1) {
-    throw invalid(`至少需要 ${MIN_IMAGES} 张车辆图片（当前 ${imagesRaw.length} 张），不足 8 张不生成视频`);
+  // 第一层：车辆详情自带视频时，直接下载使用。
+  let videoUrl = '';
+  if (input.videoUrl !== undefined && input.videoUrl !== null && input.videoUrl !== '') {
+    videoUrl = cleanText(input.videoUrl, 1000, 'videoUrl');
+    let vu;
+    try {
+      vu = new URL(videoUrl);
+    } catch {
+      throw invalid('videoUrl must be a valid URL');
+    }
+    if (vu.protocol !== 'https:') throw new InputError('url_not_allowed', 'videoUrl must use https');
+    if (vu.username || vu.password) throw new InputError('url_not_allowed', 'videoUrl must not contain credentials');
   }
+
+  const imagesRaw = input.images === undefined || input.images === null ? [] : input.images;
+  if (!Array.isArray(imagesRaw)) throw invalid('images must be an array');
   if (imagesRaw.length > IMAGES_MAX) {
     throw invalid(`images supports at most ${IMAGES_MAX} items (got ${imagesRaw.length})`);
   }
   const images = imagesRaw.map((item, i) => classifyImageSource(item, i));
-  const urlImages = images.filter((item) => item.kind === 'url');
-  // 视频模型只接受公网 HTTPS 参考图，本地路径无法作为参考图上传。
-  if (urlImages.length < MIN_IMAGES) {
-    throw invalid(
-      `视频生成需要至少 ${MIN_IMAGES} 个公网 https 图片地址（当前可用 ${urlImages.length} 个）；`
-      + '本地路径只能用于识图，无法作为生成参考图',
-    );
+  if (!videoUrl && images.length === 0) {
+    throw invalid('images is required when videoUrl is not provided');
   }
 
   const aspect = input.aspect === undefined || input.aspect === null || input.aspect === ''
@@ -172,6 +177,7 @@ export function normalizeParams(raw) {
   }
 
   return {
+    videoUrl,
     images,
     title: cleanText(input.title, TITLE_MAX, 'title'),
     price: cleanText(input.price, PRICE_MAX, 'price'),
@@ -601,29 +607,38 @@ export function orderedRefUrls(references) {
 
 export function buildGenerateResult({
   options, photos, references, scenes, prompt, video, upscale, outputPath, outputBytes,
+  mode = 'ai', fallback = false, fallbackReason = '', sourceVideoUrl = '', slideshowEffects = [],
 }) {
+  const safePhotos = photos ?? [];
+  const safeReferences = references ?? [];
+  const safeScenes = scenes ?? [];
   return {
     ok: true,
     path: outputPath,
     videoPath: outputPath,
+    mode,
+    fallback: Boolean(fallback),
+    fallbackReason: fallbackReason || '',
+    sourceVideoUrl: sourceVideoUrl || '',
+    slideshowEffects,
     width: upscale?.width ?? video?.width ?? OUTPUT_WIDTH,
     height: upscale?.height ?? video?.height ?? OUTPUT_HEIGHT,
     durationSec: options.durationSec,
     aspect: options.aspect,
     orientation: options.orientation,
-    imageCount: photos.length,
-    referenceCount: references.length,
-    photos: photos.map((p) => ({
+    imageCount: safePhotos.length,
+    referenceCount: safeReferences.length,
+    photos: safePhotos.map((p) => ({
       index: p.index,
       name: p.name ?? '',
       kind: p.kind,
       view: p.view,
       description: p.description ?? '',
       usable: Boolean(p.usable),
-      referenceIndex: references.find((r) => r.photoIndex === p.index)?.refIndex ?? null,
+      referenceIndex: safeReferences.find((r) => r.photoIndex === p.index)?.refIndex ?? null,
     })),
-    summary: summarizePhotos(photos),
-    scenes,
+    summary: summarizePhotos(safePhotos),
+    scenes: safeScenes,
     videoPrompt: prompt,
     videoTaskId: video?.taskId ?? '',
     upscaleTaskId: upscale?.taskId ?? '',

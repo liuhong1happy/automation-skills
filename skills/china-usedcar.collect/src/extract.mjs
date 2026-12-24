@@ -161,5 +161,47 @@ export function extractVehiclePage(selectors) {
     }
   }
 
-  return { pageTitle, title, vin, price, specs, imageUrls };
+  // 视频：详情页可能带车况/实车视频（video 标签、og:video、a[href$=.mp4]、脚本里的 mp4 链接）。
+  const videoUrls = [];
+  const seenVideos = new Set();
+  const addVideo = (value) => {
+    if (typeof value !== 'string') return;
+    const raw = value.trim();
+    if (raw === '' || raw.startsWith('data:') || raw.startsWith('blob:')) return;
+    try {
+      const absolute = new URL(raw, window.location.href).href;
+      if (!/^https:\/\//i.test(absolute)) return;
+      if (!/\.(mp4|mov|m3u8)(\?|#|$)/i.test(absolute)) return;
+      if (!seenVideos.has(absolute)) {
+        seenVideos.add(absolute);
+        videoUrls.push(absolute);
+      }
+    } catch {
+      // 忽略非法 URL。
+    }
+  };
+  document.querySelectorAll('video').forEach((video) => {
+    addVideo(video.currentSrc);
+    addVideo(video.getAttribute('src'));
+    addVideo(video.getAttribute('data-src'));
+    video.querySelectorAll('source').forEach((source) => {
+      addVideo(source.getAttribute('src'));
+      addVideo(source.getAttribute('data-src'));
+    });
+  });
+  ['og:video', 'og:video:url', 'og:video:secure_url', 'twitter:player:stream'].forEach((prop) => {
+    document.querySelectorAll(`meta[property="${prop}"], meta[name="${prop}"]`).forEach((meta) => addVideo(meta.content));
+  });
+  document.querySelectorAll('a[href]').forEach((anchor) => {
+    const href = anchor.getAttribute('href') || '';
+    if (/\.(mp4|mov|m3u8)(\?|#|$)/i.test(href)) addVideo(href);
+  });
+  document.querySelectorAll('script:not([type="application/ld+json"])').forEach((script) => {
+    const text = script.textContent || '';
+    if (!/mp4|mov/i.test(text)) return;
+    const matches = text.match(/https?:\/\/[^"'\s<>]+?\.(?:mp4|mov)(?:\?[^"'\s<>]*)?/gi) || [];
+    matches.slice(0, 8).forEach((m) => addVideo(m));
+  });
+
+  return { pageTitle, title, vin, price, specs, imageUrls, videoUrls };
 }

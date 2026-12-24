@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "id": "sinoautocars.collect",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "name": "SinoAutoCars 车辆采集",
-  "summary": "用真实 Chrome 打开 sinoautocars.com 车辆详情页，抽取 VIN、标题、价格与规格，并把图片逐张下载到本机素材目录。只读站点，会写本地磁盘。",
+  "summary": "用真实 Chrome 打开 sinoautocars.com 车辆详情页，抽取 VIN、标题、价格与规格，并把图片逐张下载到本机素材目录。只读站点，会写本地磁盘。（1.2.1：同时抽取详情页视频链接 videoUrls/videoUrl）",
   "description": "独立站车辆详情采集 skill（sinoautocars.com）：打开 /<语言>/vehicle/<VIN> 详情页，抽取 VIN、标题、价格、规格与图集，按站点图片 CDN 白名单下载图片到本次任务 artifact 目录，并生成 96×96 缩略图供后台结果卡片展示。站点配置（主机、路径、选择器、图片 CDN 白名单）全部在本 skill 的 src/site.mjs 内；新增独立站时复制本 skill 包为新站点 id，无需修改 sidecar 或服务端代码。自有站点无 Cloudflare，默认无头。抽不到的字段给 null，不整条失败；单张图片失败只计入 skipped。错误码：url_not_allowed / page_load_timeout / artifact_write_failed / browser_launch_failed。",
   "icon": "icon.svg",
   "category": "collect",
@@ -103,6 +103,16 @@
       "name": "skipped",
       "type": "integer",
       "description": "被跳过的图片数（超限/非白名单主机/下载失败）"
+    },
+    {
+      "name": "videoUrls",
+      "type": "array<string>",
+      "description": "详情页抽取到的车辆视频 https 地址（mp4/mov/m3u8），按出现顺序去重；无视频为 []"
+    },
+    {
+      "name": "videoUrl",
+      "type": "string",
+      "description": "首个车辆视频地址（videoUrls[0]），无视频为 null；供视频发布流水线优先直接发布"
     }
   ],
   "permissions": [

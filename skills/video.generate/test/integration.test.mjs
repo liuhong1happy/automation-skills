@@ -35,6 +35,27 @@ const VIEWS = [
 ];
 const URLS = VIEWS.map((_, i) => `https://cdn.example.com/car/${i}.jpg`);
 
+function makeFakeFfmpeg() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-ffmpeg-'));
+  const script = path.join(dir, 'ffmpeg');
+  fs.writeFileSync(script, `#!/bin/sh\nfor last; do true; done\nhead -c 20000 /dev/zero > "$last"\nexit 0\n`);
+  fs.chmodSync(script, 0o755);
+  return { dir, script };
+}
+
+async function withFakeFfmpeg(fn) {
+  const prev = process.env.VIDEO_GENERATE_FFMPEG_BIN;
+  const { dir, script } = makeFakeFfmpeg();
+  process.env.VIDEO_GENERATE_FFMPEG_BIN = script;
+  try {
+    return await fn();
+  } finally {
+    if (prev === undefined) delete process.env.VIDEO_GENERATE_FFMPEG_BIN;
+    else process.env.VIDEO_GENERATE_FFMPEG_BIN = prev;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 function makeCtx(artifactDir, calls) {
   const sdk = {
     SkillError,
@@ -72,6 +93,9 @@ function mockFetch(calls) {
   globalThis.fetch = async (url, init = {}) => {
     const u = String(url);
     calls.fetch.push({ url: u, body: init.body ? JSON.parse(init.body) : null });
+    if (u === 'https://cdn.example.com/source.mp4') {
+      return new Response(Buffer.alloc(30000, 3), { status: 200 });
+    }
     if (u.endsWith('/v1/chat/completions')) {
       const b64 = init.body.match(/base64,([A-Za-z0-9+/=]+)/)[1];
       const text = Buffer.from(b64, 'base64').toString('utf8');
@@ -113,6 +137,8 @@ test('execute runs the 5-step pipeline end-to-end (mocked)', async () => {
     });
 
     // 1) 图片全部下载（8 张）
+    assert.equal(result.mode, 'ai');
+    assert.equal(result.fallback, false);
     assert.equal(result.imageCount, 8);
     assert.equal(result.referenceCount, 8);
     // 生成完成后本地下载的图片与临时目录必须清理，artifactDir 只保留成片
@@ -171,7 +197,7 @@ test('execute runs the 5-step pipeline end-to-end (mocked)', async () => {
   }
 });
 
-test('execute rejects 7 images before downloading or calling any API', async () => {
+test('execute layer1: source video from vehicle detail is used directly (no AI/slideshow)', async () => {
   const prevKey = process.env.HFSY_API_KEY;
   process.env.HFSY_API_KEY = 'test-key';
   const artifactDir = fs.mkdtempSync(path.join(os.tmpdir(), 'video-gen-test-'));
@@ -179,18 +205,74 @@ test('execute rejects 7 images before downloading or calling any API', async () 
   const restore = mockFetch(calls);
   try {
     const ctx = makeCtx(artifactDir, calls);
-    await assert.rejects(
-      () => execute({ params: { images: URLS.slice(0, 7), artifactDir }, ctx }),
-      (e) => e.code === 'invalid_params' && /至少需要 8 张/.test(e.message),
-    );
-    assert.equal(calls.fetch.length, 0);
-    assert.equal(fs.readdirSync(artifactDir).length, 0);
+    const result = await execute({
+      params: { videoUrl: 'https://cdn.example.com/source.mp4', artifactDir },
+      ctx,
+    });
+    assert.equal(result.mode, 'video');
+    assert.equal(result.fallback, false);
+    assert.equal(result.sourceVideoUrl, 'https://cdn.example.com/source.mp4');
+    assert.equal(fs.statSync(result.path).size, 30000);
+    assert.equal(calls.fetch.filter((f) => f.url.includes('/v1/')).length, 0);
   } finally {
     restore();
     if (prevKey === undefined) delete process.env.HFSY_API_KEY;
     else process.env.HFSY_API_KEY = prevKey;
     fs.rmSync(artifactDir, { recursive: true, force: true });
   }
+});
+
+test('execute layer3: <=7 images skips AI and renders local slideshow', async () => {
+  const artifactDir = fs.mkdtempSync(path.join(os.tmpdir(), 'video-gen-test-'));
+  const calls = { logs: [], progress: [], fetch: [] };
+  const restore = mockFetch(calls);
+  await withFakeFfmpeg(async () => {
+    try {
+      const prevKey = process.env.HFSY_API_KEY;
+      delete process.env.HFSY_API_KEY;
+      const ctx = makeCtx(artifactDir, calls);
+      const result = await execute({ params: { images: URLS.slice(0, 7), artifactDir }, ctx });
+      assert.equal(result.mode, 'slideshow');
+      assert.equal(result.fallback, true);
+      assert.match(result.fallbackReason, /images_not_enough_for_ai/);
+      assert.equal(result.slideshowEffects.length, 7);
+      assert.equal(fs.statSync(result.path).size, 20000);
+      assert.equal(calls.fetch.length, 0);
+      if (prevKey !== undefined) process.env.HFSY_API_KEY = prevKey;
+    } finally {
+      restore();
+      fs.rmSync(artifactDir, { recursive: true, force: true });
+    }
+  });
+});
+
+test('execute layer2->3: AI failure (DeepSeek unusable) falls back to slideshow', async () => {
+  const prevKey = process.env.HFSY_API_KEY;
+  process.env.HFSY_API_KEY = 'test-key';
+  const artifactDir = fs.mkdtempSync(path.join(os.tmpdir(), 'video-gen-test-'));
+  const calls = { logs: [], progress: [], fetch: [] };
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    calls.fetch.push({ url: String(url), body: init.body });
+    return new Response(JSON.stringify({ choices: [{ message: { content: 'sorry I cannot help' } }] }), { status: 200 });
+  };
+  await withFakeFfmpeg(async () => {
+    try {
+      const ctx = makeCtx(artifactDir, calls);
+      const result = await execute({ params: { images: URLS, artifactDir }, ctx });
+      assert.equal(result.mode, 'slideshow');
+      assert.equal(result.fallback, true);
+      assert.match(result.fallbackReason, /ai_generation_failed/);
+      assert.match(result.fallbackReason, /DeepSeek could not interpret/);
+      assert.ok(!calls.fetch.some((f) => f.url.endsWith('/v1/video/create')));
+      assert.equal(fs.statSync(result.path).size, 20000);
+    } finally {
+      globalThis.fetch = original;
+      if (prevKey === undefined) delete process.env.HFSY_API_KEY;
+      else process.env.HFSY_API_KEY = prevKey;
+      fs.rmSync(artifactDir, { recursive: true, force: true });
+    }
+  });
 });
 
 test('execute supports upscale=false (no video-upscale call)', async () => {
@@ -205,36 +287,11 @@ test('execute supports upscale=false (no video-upscale call)', async () => {
     const creates = calls.fetch.filter((f) => f.url.endsWith('/v1/video/create')).map((f) => f.body);
     assert.equal(creates.length, 1);
     assert.equal(creates[0].model, 'sd-2.6-flash-480');
+    assert.equal(result.mode, 'ai');
     assert.equal(result.upscaleTaskId, '');
     assert.equal(fs.statSync(result.path).size, 20000);
   } finally {
     restore();
-    if (prevKey === undefined) delete process.env.HFSY_API_KEY;
-    else process.env.HFSY_API_KEY = prevKey;
-    fs.rmSync(artifactDir, { recursive: true, force: true });
-  }
-});
-
-test('execute fails with analysis_failed when DeepSeek returns garbage for every photo', async () => {
-  const prevKey = process.env.HFSY_API_KEY;
-  process.env.HFSY_API_KEY = 'test-key';
-  const artifactDir = fs.mkdtempSync(path.join(os.tmpdir(), 'video-gen-test-'));
-  const calls = { logs: [], progress: [], fetch: [] };
-  const original = globalThis.fetch;
-  globalThis.fetch = async (url, init = {}) => {
-    calls.fetch.push({ url: String(url), body: init.body });
-    return new Response(JSON.stringify({ choices: [{ message: { content: 'sorry I cannot help' } }] }), { status: 200 });
-  };
-  try {
-    const ctx = makeCtx(artifactDir, calls);
-    await assert.rejects(
-      () => execute({ params: { images: URLS, artifactDir }, ctx }),
-      (e) => e.code === 'analysis_failed',
-    );
-    assert.ok(!calls.fetch.some((f) => f.url.endsWith('/v1/video/create')));
-    assert.ok(!fs.existsSync(path.join(artifactDir, 'video.mp4')));
-  } finally {
-    globalThis.fetch = original;
     if (prevKey === undefined) delete process.env.HFSY_API_KEY;
     else process.env.HFSY_API_KEY = prevKey;
     fs.rmSync(artifactDir, { recursive: true, force: true });

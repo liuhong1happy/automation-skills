@@ -47,14 +47,18 @@ export function extractVehiclePage(selectors) {
   }
 
   // 价格优先取侧栏主价，其次页面脚本里的 CAR_PRICE（内联脚本的 var 声明，属于全局作用域），
-  // 新版导购站再从 JSON-LD Car.offers 取价格。
+  // 新版导购站再从 JSON-LD Car.offers 取价格。页面对未登录访客会把主价打码成
+  // "$3****"（星号），这种值不是真实价格，必须继续回退到 JSON-LD 里的结构化 price。
+  const isMaskedPrice = (value) => typeof value === 'string' && value.includes('*');
   let price = firstText('price');
+  if (isMaskedPrice(price)) price = null;
   if (price === null) {
     try {
       if (typeof CAR_PRICE !== 'undefined') price = clean(String(CAR_PRICE));
     } catch {
       price = null;
     }
+    if (isMaskedPrice(price)) price = null;
   }
   if (price === null) {
     for (const script of document.querySelectorAll('script[type="application/ld+json"]')) {

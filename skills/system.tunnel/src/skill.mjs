@@ -1,4 +1,4 @@
-// skill: system.tunnel@0.1.2
+// skill: system.tunnel@0.1.3
 //
 // 在 macOS 终端上维护到中转服务器的反向 SSH 隧道（launchd LaunchAgent 常驻）。
 //   status     查看隧道/密钥/本机 22 端口状态
@@ -16,9 +16,10 @@ import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 
 export const id = 'system.tunnel';
-export const version = '0.1.2';
+export const version = '0.1.3';
 
 const DEFAULT_LABEL = 'com.sinoautocars.ops.relay';
+const DEFAULT_WS_URL = 'wss://automation.17ued.top/ssh-relay';
 const SSH_BIN = '/usr/bin/ssh';
 const KEYGEN_BIN = '/usr/bin/ssh-keygen';
 const LAUNCHCTL_BIN = '/bin/launchctl';
@@ -58,7 +59,16 @@ function normalizeParams(raw, sdk) {
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{2,80}$/.test(label)) {
     throw new sdk.SkillError('invalid_params', 'label 不合法');
   }
-  return { action, remoteHost, remoteUser, remotePort, relayPort, label };
+  const transport = String(input.transport ?? 'ws').trim().toLowerCase();
+  if (!['ws', 'ssh'].includes(transport)) {
+    throw new sdk.SkillError('invalid_params', 'transport 只能是 ws 或 ssh');
+  }
+  const wsUrl = String(input.wsUrl ?? DEFAULT_WS_URL).trim();
+  if (!/^wss?:\/\/[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]+$/.test(wsUrl)) {
+    throw new sdk.SkillError('invalid_params', 'wsUrl 不合法');
+  }
+  const wsToken = typeof input.wsToken === 'string' ? input.wsToken.trim() : '';
+  return { action, remoteHost, remoteUser, remotePort, relayPort, label, transport, wsUrl, wsToken };
 }
 function clampPort(value, fallback, name, sdk) {
   const n = Number(value ?? fallback);
@@ -74,6 +84,8 @@ function keyPaths() {
   return { private: path.join(dir, 'id_ed25519'), public: path.join(dir, 'id_ed25519.pub'), knownHosts: path.join(dir, 'known_hosts') };
 }
 function plistPath(label) { return path.join(os.homedir(), 'Library', 'LaunchAgents', `${label}.plist`); }
+function wsClientPath() { return path.join(relayDir(), 'ws-client.mjs'); }
+function wsTokenPath() { return path.join(relayDir(), 'ws.token'); }
 function domain() { return `gui/${process.getuid()}`; }
 
 function localSshOpen() {
@@ -103,6 +115,69 @@ function isLoaded(label) {
 function readPublicKey(pubPath) {
   try { return fs.readFileSync(pubPath, 'utf8').trim(); } catch { return null; }
 }
+
+const WS_CLIENT_SOURCE = `import fs from 'node:fs';
+import net from 'node:net';
+
+const [wsUrl, tokenPath] = process.argv.slice(2);
+const token = fs.readFileSync(tokenPath, 'utf8').trim();
+const streams = new Map();
+let ws = null;
+
+function send(obj) {
+  if (ws && ws.readyState === 1) {
+    try { ws.send(JSON.stringify(obj)); } catch { /* ignore */ }
+  }
+}
+
+function openLocal(id) {
+  const key = String(id);
+  const entry = { sock: net.connect({ host: '127.0.0.1', port: 22 }), pending: [], ready: false };
+  streams.set(key, entry);
+  entry.sock.on('connect', () => {
+    entry.ready = true;
+    for (const buf of entry.pending) entry.sock.write(buf);
+    entry.pending = [];
+  });
+  entry.sock.on('data', (d) => send({ t: 'data', id: key, d: d.toString('base64') }));
+  entry.sock.on('close', () => {
+    if (streams.get(key) === entry) { streams.delete(key); send({ t: 'close', id: key }); }
+  });
+  entry.sock.on('error', () => { entry.sock.destroy(); });
+}
+
+function connect() {
+  ws = new WebSocket(wsUrl);
+  ws.addEventListener('open', () => send({ t: 'auth', token }));
+  ws.addEventListener('message', (ev) => {
+    let msg;
+    try { msg = JSON.parse(typeof ev.data === 'string' ? ev.data : String(ev.data)); } catch { return; }
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.t === 'ping') { send({ t: 'pong' }); return; }
+    if (msg.t === 'open') { openLocal(msg.id); return; }
+    if (msg.t === 'data') {
+      const entry = streams.get(String(msg.id));
+      if (!entry) return;
+      const buf = Buffer.from(msg.d, 'base64');
+      if (entry.ready) entry.sock.write(buf); else entry.pending.push(buf);
+      return;
+    }
+    if (msg.t === 'close') {
+      const key = String(msg.id);
+      const entry = streams.get(key);
+      if (entry) { try { entry.sock.destroy(); } catch { /* ignore */ } streams.delete(key); }
+    }
+  });
+  ws.addEventListener('close', () => {
+    for (const entry of streams.values()) { try { entry.sock.destroy(); } catch { /* ignore */ } }
+    streams.clear();
+    setTimeout(connect, 5000);
+  });
+  ws.addEventListener('error', () => {});
+}
+
+connect();
+`;
 
 function readLogTail(logPath, maxChars = 2500) {
   try {
@@ -190,8 +265,13 @@ export async function execute({ params, ctx }) {
 
   if (opts.action === 'status') {
     const st = launchctlStatus(opts.label);
+    let mode = null;
+    try { mode = fs.readFileSync(plist, 'utf8').includes('ws-client.mjs') ? 'ws' : 'ssh'; } catch { mode = null; }
     return {
       action: 'status',
+      mode,
+      transport: opts.transport,
+      wsUrl: opts.wsUrl,
       running: st.running,
       loaded: st.loaded,
       launchctlState: st.state ?? null,
@@ -253,12 +333,67 @@ export async function execute({ params, ctx }) {
   }
 
   if (opts.action === 'open') {
-    if (!fs.existsSync(kp.private)) {
-      throw new sdk.SkillError('key_missing', '隧道密钥不存在，请先执行 action=ensure_key 并把公钥加到中转机');
-    }
     if (!fs.existsSync(SSH_BIN)) throw new sdk.SkillError('ssh_missing', '找不到 /usr/bin/ssh');
     await fsp.mkdir(path.dirname(plist), { recursive: true });
     await fsp.mkdir(logDir, { recursive: true });
+    if (opts.transport === 'ws') {
+      let token = opts.wsToken;
+      if (!token && fs.existsSync(wsTokenPath())) token = fs.readFileSync(wsTokenPath(), 'utf8').trim();
+      if (!token) throw new sdk.SkillError('missing_token', 'WebSocket 中继需要 wsToken（由服务端注入或已有 ws.token）');
+      await fsp.mkdir(relayDir(), { recursive: true, mode: 0o700 });
+      await fsp.writeFile(wsClientPath(), WS_CLIENT_SOURCE, { mode: 0o700 });
+      await fsp.writeFile(wsTokenPath(), `${token}\n`, { mode: 0o600 });
+      const args = [
+        process.execPath,
+        wsClientPath(),
+        opts.wsUrl,
+        wsTokenPath(),
+      ];
+      const argXml = args.map((a) => `        <string>${xmlEscape(a)}</string>`).join('\n');
+      const content = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>${xmlEscape(opts.label)}</string>
+    <key>ProgramArguments</key>
+    <array>
+${argXml}
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ThrottleInterval</key>
+    <integer>10</integer>
+    <key>StandardOutPath</key>
+    <string>${xmlEscape(logPath)}</string>
+    <key>StandardErrorPath</key>
+    <string>${xmlEscape(logPath)}</string>
+</dict>
+</plist>
+`;
+      await fsp.writeFile(plist, content, { mode: 0o644 });
+      launchctl(['bootout', `${domain()}/${opts.label}`]);
+      const res = launchctl(['bootstrap', domain(), plist]);
+      if (!res.ok) throw new sdk.SkillError('bootstrap_failed', `launchctl bootstrap 失败: ${res.error}`);
+      await new Promise((r) => setTimeout(r, 2500));
+      return {
+        action: 'open',
+        mode: 'ws',
+        wsUrl: opts.wsUrl,
+        running: isLoaded(opts.label),
+        keyExists: fs.existsSync(kp.private),
+        plistPath: plist,
+        localSshOpen: await localSshOpen(),
+        logPath,
+        logTail: readLogTail(logPath),
+        launchctl: launchctlStatus(opts.label),
+      };
+    }
+    if (!fs.existsSync(kp.private)) {
+      throw new sdk.SkillError('key_missing', '隧道密钥不存在，请先执行 action=ensure_key 并把公钥加到中转机');
+    }
     const content = buildPlist({
       label: opts.label,
       keyPath: kp.private,
@@ -278,6 +413,7 @@ export async function execute({ params, ctx }) {
     await new Promise((r) => setTimeout(r, 2500));
     return {
       action: 'open',
+      mode: 'ssh',
       running: isLoaded(opts.label),
       keyExists: true,
       plistPath: plist,
@@ -294,6 +430,7 @@ export async function execute({ params, ctx }) {
   await new Promise((r) => setTimeout(r, 1000));
   return {
     action: 'close',
+    mode: null,
     running: isLoaded(opts.label),
     keyExists: fs.existsSync(kp.private),
     plistPath: plist,

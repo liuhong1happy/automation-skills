@@ -1,0 +1,166 @@
+{
+  "schemaVersion": 1,
+  "id": "facebook.page_register",
+  "version": "0.1.0",
+  "name": "Facebook 公共主页注册",
+  "summary": "用已登录的 Chrome 通过 Playwright 创建 Facebook 公共主页；默认只填名称/类别预览，显式 dryRun=false 才提交并在主页列表校验。",
+  "description": "在终端本地用持久 Chrome profile（默认 accountRef=facebook-main）通过 Playwright 打开 facebook.com/pages/create 创建公共主页。流程：先访问 /me 检查登录状态（未登录、检查点、验证码、风控提示一律 need_human，不自动登录、不绕过验证）；在创建表单填写公共主页名称并输入类别文本从下拉中选择匹配项。dryRun 默认 true：只填写名称和类别、截图到 artifactDir/preview.png 并返回预览结果，绝不点击「继续」提交。只有显式 dryRun=false 才点击「继续/Continue」进入后续步骤，并在出现简介/网站输入框时填入 bio/website；按「下一步/保存/跳过」推进，遇到最终「创建公共主页/Create Page」按钮才点击；随后打开「你管理的公共主页」列表按名称核对新建主页并返回 pageId/pageUrl。由于点击「继续」后 Facebook 可能已创建草稿主页，提交后任何错误或无法确认都返回 need_human，不报可重试失败、不自动重试，避免重复创建。本 skill 需要终端上的 ops profile 已登录 Facebook 且可手动完成验证。\n\n错误码：invalid_params（参数校验失败）、artifact_write_failed、browser_launch_failed、page_load_timeout、form_not_found、category_not_found、submit_button_missing、page_register_failed，以及契约内置 need_human（未登录/风控/提交后需人工确认）。",
+  "icon": "icon.svg",
+  "category": "publish",
+  "tags": [
+    "facebook",
+    "公共主页",
+    "注册",
+    "创建主页",
+    "有副作用"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://www.facebook.com/pages/create",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": true,
+  "accountRef": "facebook-main",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 300000,
+    "maxMs": 900000
+  },
+  "params": [
+    {
+      "name": "pageName",
+      "type": "string",
+      "required": true,
+      "description": "公共主页名称，1–75 字符，例如 SinoAutoCars"
+    },
+    {
+      "name": "category",
+      "type": "string",
+      "required": true,
+      "description": "公共主页类别文本（会匹配 Facebook 类别下拉选项），例如 汽车经销商 / Car Dealership / Automotive Company"
+    },
+    {
+      "name": "bio",
+      "type": "string",
+      "required": false,
+      "description": "可选，简介/关于文本，最多 255 字符；在创建流程出现简介输入框时填写"
+    },
+    {
+      "name": "website",
+      "type": "string(uri)",
+      "required": false,
+      "description": "可选，网站地址（http/https）；在创建流程出现网站输入框时填写"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "默认 true：只填写名称/类别并截图预览，不点击「继续」不创建；显式 false 才提交"
+    },
+    {
+      "name": "accountRef",
+      "type": "string",
+      "required": false,
+      "default": "facebook-main",
+      "description": "持久 Chrome profile 名称（A-Za-z0-9_-）"
+    },
+    {
+      "name": "headless",
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "是否无头运行，默认 false；需要人工过验证时保持 false"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 300000,
+      "description": "执行预算，默认 300000，范围 30000–900000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "status",
+      "type": "string",
+      "description": "dry_run 或 created"
+    },
+    {
+      "name": "pageName",
+      "type": "string",
+      "description": "提交的公共主页名称"
+    },
+    {
+      "name": "category",
+      "type": "string",
+      "description": "提交的类别文本"
+    },
+    {
+      "name": "bio",
+      "type": "string",
+      "description": "提交的简介（未提供时为 null）"
+    },
+    {
+      "name": "website",
+      "type": "string",
+      "description": "提交的网站（未提供时为 null）"
+    },
+    {
+      "name": "accountRef",
+      "type": "string",
+      "description": "使用的 Chrome profile"
+    },
+    {
+      "name": "pageId",
+      "type": "string",
+      "description": "创建成功后解析到的主页 id（无法解析时为 null）"
+    },
+    {
+      "name": "pageUrl",
+      "type": "string",
+      "description": "创建成功后的公共主页地址"
+    },
+    {
+      "name": "previewPath",
+      "type": "string",
+      "description": "创建表单预览截图路径（artifactDir/preview.png）"
+    },
+    {
+      "name": "screenshots",
+      "type": "array<string>",
+      "description": "流程中保存的截图路径列表"
+    },
+    {
+      "name": "steps",
+      "type": "array",
+      "description": "执行步骤记录（填写、点击的按钮、校验结果）"
+    },
+    {
+      "name": "message",
+      "type": "string",
+      "description": "结果说明"
+    }
+  ],
+  "permissions": [
+    "network:facebook.com",
+    "disk:artifact",
+    "account:facebook-main"
+  ],
+  "sites": [
+    "facebook.com"
+  ],
+  "files": [
+    "icon.svg",
+    "src/browser.mjs",
+    "src/params.mjs",
+    "src/skill.mjs"
+  ]
+}

@@ -1,4 +1,4 @@
-// skill: facebook.post@0.1.0
+// skill: facebook.post@0.1.32
 //
 // 用持久 Chrome profile 把图文帖发到个人主页和/或全部自有公共主页。
 //
@@ -23,6 +23,11 @@ import {
 import { runPostWorkflow } from './engine.mjs';
 import { enumerateTargets, publishTarget } from './browser.mjs';
 import {
+  resolveWatermarkDomain,
+  stripSiteLinksFromText,
+  watermarkImages,
+} from './watermark.mjs';
+import {
   deriveStateDir,
   lockState,
   readStateFile,
@@ -31,7 +36,7 @@ import {
 } from './state.mjs';
 
 export const id = 'facebook.post';
-export const version = '0.1.31';
+export const version = '0.1.32';
 
 const UPLOAD_MAX_TOTAL_BYTES = 80 * 1024 * 1024;
 const DEADLINE_RESERVE_MS = 15000;
@@ -290,15 +295,51 @@ export async function execute({ params, ctx }) {
       ?? handle.context?.pages?.()[0]
       ?? await sdk.abortable(handle.context.newPage(), signal);
 
+    // 同一域名（多个目标共用）只做一次水印；水印域名同时用于清理正文里的自家链接。
+    const watermarked = new Map();
+
     const adapter = {
       enumerateTargets: (args) => enumerateTargets(page, ctx, {
         ...args,
         accountRef: options.accountRef,
       }),
-      publishTarget: (args) => publishTarget(page, ctx, {
-        ...args,
-        accountRef: options.accountRef,
-      }),
+      publishTarget: async (args) => {
+        let imagePaths = args.imagePaths ?? [];
+        let text = args.text;
+        if (imagePaths.length > 0) {
+          const domain = resolveWatermarkDomain(args.target, text);
+          if (domain) {
+            let entry = watermarked.get(domain);
+            if (!entry) {
+              const paths = await watermarkImages({
+                imagePaths,
+                artifactDir: options.artifactDir,
+                domain,
+                sharp: sdk.sharp,
+              });
+              const cleanedText = stripSiteLinksFromText(text);
+              entry = { paths, text: cleanedText };
+              watermarked.set(domain, entry);
+              log(
+                ctx,
+                'info',
+                `watermarked ${paths.length} image(s) with ${domain}`
+                  + `${cleanedText !== text ? '; removed site link from post text to save link quota' : ''}`,
+              );
+            }
+            imagePaths = entry.paths;
+            text = entry.text;
+          } else {
+            log(ctx, 'warn', 'image watermark skipped: no site domain matched this target');
+          }
+        }
+        return publishTarget(page, ctx, {
+          ...args,
+          text,
+          imagePaths,
+          accountRef: options.accountRef,
+        });
+      },
       sleep: (ms) => ctx.sdk.abortable(ctx.sdk.sleep(ms), signal),
     };
 

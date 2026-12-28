@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 1,
+  "id": "system.tunnel",
+  "version": "0.1.0",
+  "name": "远程终端 SSH 隧道",
+  "summary": "管理到中转服务器的反向 SSH 隧道：生成密钥、写入 LaunchAgent 常驻并启停；开启/关闭会触发高危告警。",
+  "description": "在 macOS 终端上通过 launchd 常驻维护一条反向 SSH 隧道：本机 22 端口反向映射到中转服务器（默认 13.212.51.221:2222），让管理员可以从服务器跳板 SSH 进入该终端。支持 status（查看状态与公钥）、ensure_key（生成 ed25519 密钥并返回公钥，需管理员把公钥加到中转机 opsrelay 的 authorized_keys）、open（写入 ~/Library/LaunchAgents plist 并 bootstrap）、close（bootout 并移除 plist）。只操作 ~/.ops/relay 与 LaunchAgents 白名单路径，不执行任意 shell。",
+  "icon": "icon.svg",
+  "category": "diagnostics",
+  "tags": ["系统", "SSH", "隧道", "远程", "高危"],
+  "author": "ops-platform",
+  "homepage": null,
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": true,
+  "accountRef": "",
+  "requires": {
+    "runtimes": ["node"],
+    "tools": []
+  },
+  "timeout": {
+    "defaultMs": 60000,
+    "maxMs": 120000
+  },
+  "params": [
+    {
+      "name": "action",
+      "type": "enum(status, ensure_key, open, close)",
+      "required": false,
+      "default": "status",
+      "description": "status=查看，ensure_key=生成/读取公钥，open=开启隧道，close=关闭隧道"
+    },
+    {
+      "name": "remoteHost",
+      "type": "string",
+      "required": false,
+      "default": "13.212.51.221",
+      "description": "中转服务器地址"
+    },
+    {
+      "name": "remoteUser",
+      "type": "string",
+      "required": false,
+      "default": "opsrelay",
+      "description": "中转服务器上的受限隧道用户"
+    },
+    {
+      "name": "remotePort",
+      "type": "integer",
+      "required": false,
+      "default": 22,
+      "description": "中转服务器 SSH 端口"
+    },
+    {
+      "name": "relayPort",
+      "type": "integer",
+      "required": false,
+      "default": 2222,
+      "description": "中转服务器上绑定在 127.0.0.1 的端口"
+    },
+    {
+      "name": "label",
+      "type": "string",
+      "required": false,
+      "default": "com.sinoautocars.ops.relay",
+      "description": "LaunchAgent label"
+    }
+  ],
+  "outputs": [
+    {"name": "action", "type": "string", "description": "执行的动作"},
+    {"name": "running", "type": "boolean", "description": "隧道 LaunchAgent 是否在运行"},
+    {"name": "keyExists", "type": "boolean", "description": "本机是否已有隧道密钥"},
+    {"name": "publicKey", "type": "string", "description": "公钥内容（密钥不存在时为 null）"},
+    {"name": "plistPath", "type": "string", "description": "LaunchAgent plist 路径"},
+    {"name": "localSshOpen", "type": "boolean", "description": "本机 22 端口是否在监听"}
+  ],
+  "permissions": ["network:ssh", "system:launchagent", "system:tunnel"],
+  "sites": [],
+  "files": ["icon.svg", "src/skill.mjs"]
+}

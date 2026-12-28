@@ -1,13 +1,19 @@
 {
   "schemaVersion": 1,
   "id": "system.disk",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "name": "系统磁盘巡检与清理",
   "summary": "检查终端磁盘占用并安全清理旧 artifact、日志、Chrome 缓存和废纸篓；默认 dryRun 只预览不删除。",
   "description": "在终端本地执行磁盘巡检与清理：status 返回磁盘总量/剩余/占用率和主要目录大小；cleanup 按 minAgeDays 找出旧文件，默认 dryRun=true 只预览候选，显式 dryRun=false 才删除。只允许操作 OPS_HOME/artifacts、OPS_HOME/logs 中的旧日志、OPS_HOME/profiles/*/Default 下的 Cache/Code Cache/GPUCache 子目录以及 ~/.Trash，绝不跟随符号链接；当前活跃的 runner.log/desktop.log 不删除。删除动作属于高危操作，服务端会触发高危指令告警。",
   "icon": "icon.svg",
   "category": "diagnostics",
-  "tags": ["系统", "磁盘", "清理", "巡检", "高危"],
+  "tags": [
+    "系统",
+    "磁盘",
+    "清理",
+    "巡检",
+    "高危"
+  ],
   "author": "ops-platform",
   "homepage": null,
   "executor": "sidecar",
@@ -15,7 +21,9 @@
   "sideEffects": true,
   "accountRef": "",
   "requires": {
-    "runtimes": ["node"],
+    "runtimes": [
+      "node"
+    ],
     "tools": []
   },
   "timeout": {
@@ -59,15 +67,50 @@
     }
   ],
   "outputs": [
-    {"name": "action", "type": "string", "description": "执行的动作"},
-    {"name": "dryRun", "type": "boolean", "description": "是否预览模式"},
-    {"name": "disk", "type": "object", "description": "磁盘总量/剩余/占用率（MB/百分比）"},
-    {"name": "dirs", "type": "array", "description": "主要目录占用大小"},
-    {"name": "candidates", "type": "object", "description": "候选文件数/字节数"},
-    {"name": "deleted", "type": "object", "description": "实际删除文件数/字节数"},
-    {"name": "sample", "type": "array<string>", "description": "候选文件样例路径"}
+    {
+      "name": "action",
+      "type": "string",
+      "description": "执行的动作"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "description": "是否预览模式"
+    },
+    {
+      "name": "disk",
+      "type": "object",
+      "description": "磁盘总量/剩余/占用率（MB/百分比）"
+    },
+    {
+      "name": "dirs",
+      "type": "array",
+      "description": "主要目录占用大小"
+    },
+    {
+      "name": "candidates",
+      "type": "object",
+      "description": "候选文件数/字节数"
+    },
+    {
+      "name": "deleted",
+      "type": "object",
+      "description": "实际删除文件数/字节数"
+    },
+    {
+      "name": "sample",
+      "type": "array<string>",
+      "description": "候选文件样例路径"
+    }
   ],
-  "permissions": ["disk:artifact", "disk:cleanup", "system:disk"],
+  "permissions": [
+    "disk:artifact",
+    "disk:cleanup",
+    "system:disk"
+  ],
   "sites": [],
-  "files": ["icon.svg", "src/skill.mjs"]
+  "files": [
+    "icon.svg",
+    "src/skill.mjs"
+  ]
 }

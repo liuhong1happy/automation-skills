@@ -1,4 +1,4 @@
-// skill: system.disk@0.1.0
+// skill: system.disk@0.1.1
 //
 // 终端本地磁盘巡检与安全清理。
 //   status  -> 磁盘容量 + OPS_HOME 下主要目录占用
@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 export const id = 'system.disk';
-export const version = '0.1.0';
+export const version = '0.1.1';
 
 const DEFAULT_TARGETS = ['artifacts', 'logs'];
 const ALLOWED_TARGETS = new Set(['artifacts', 'logs', 'chrome-cache', 'trash']);
@@ -102,7 +102,7 @@ async function targetRoots(targets, home) {
   const ops = opsHome();
   const roots = [];
   for (const t of targets) {
-    if (t === 'artifacts') roots.push({ target: t, root: path.join(ops, 'artifacts'), skipNames: new Set(), activeLogs: false });
+    if (t === 'artifacts') roots.push({ target: t, root: path.join(ops, 'artifacts'), skipNames: new Set(['state']), activeLogs: false });
     else if (t === 'logs') roots.push({ target: t, root: path.join(ops, 'logs'), skipNames: ACTIVE_LOGS, activeLogs: true });
     else if (t === 'trash') roots.push({ target: t, root: path.join(home, '.Trash'), skipNames: new Set(), activeLogs: false });
     else if (t === 'chrome-cache') {

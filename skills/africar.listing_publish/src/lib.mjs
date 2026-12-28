@@ -128,6 +128,13 @@ export const BRAND_FALLBACK_ALIASES = Object.freeze({
   tank: Object.freeze(['great wall', 'gwm', 'haval']),
 });
 
+// 主推车型在部分国家站车型库里缺失时（如 Tank 300 不在老版 Great Wall/Haval 列表里）：
+// 精确匹配和 other 都失败后，按此表选同源近似车型；具体型号仍写在标题和正文里。
+// 按 `<make> <model>` 小写归一作为键，值为按优先级排列的别名。
+export const MODEL_FALLBACK_ALIASES = Object.freeze({
+  'tank 300': Object.freeze(['hover h5', 'hover h6', 'hover h3', 'h9', 'h6']),
+});
+
 export const FUEL_ALIASES = Object.freeze({
   petrol: Object.freeze(['petrol', 'gasoline', 'gasolina', 'essence', 'benzine', 'benzina']),
   diesel: Object.freeze(['diesel', 'gasoleo', 'gasóleo', 'gasoil', 'gazole']),

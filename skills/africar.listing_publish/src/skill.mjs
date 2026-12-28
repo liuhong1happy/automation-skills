@@ -1,4 +1,4 @@
-// skill: africar.listing_publish@0.3.4
+// skill: africar.listing_publish@0.3.5
 //
 // 用已登录的持久 Chrome profile，在 AfriCar Group 的国家站发布一条车源：
 //   CarGambia / CarLiberia / AngolaCar / CarIsowo / CarMunu
@@ -37,6 +37,7 @@ import { loadSiteCredentials } from './login.mjs';
 import {
   BRAND_FALLBACK_ALIASES,
   IMAGE_MAX_BYTES,
+  MODEL_FALLBACK_ALIASES,
   InputError,
   buildResult,
   checkRenderedPhone,
@@ -53,7 +54,7 @@ import {
 import { buildSiteUrls, SIGN_OUT_HREF_PATTERN, SITES } from './sites.mjs';
 
 export const id = 'africar.listing_publish';
-export const version = '0.3.4';
+export const version = '0.3.5';
 
 const NAV_TIMEOUT_MAX = 45000;
 const FORM_WAIT_MS = 25000;
@@ -737,9 +738,10 @@ async function fillCascading(page, normalized, ctx) {
         if (!/nooption/.test(String(error?.message ?? error))) throw error;
         // 中国品牌/车型通常不在这些非洲站的车型库里；品牌先试母品牌别名，
         // 再退回「other」；把具体型号留在标题和正文里，比直接失败更符合投放需要。
+        const modelKey = `${normalized.make || ''} ${normalized.model || ''}`.trim().toLowerCase().replace(/\s+/g, ' ');
         const fallbacks = target.label === 'brand'
           ? [...(BRAND_FALLBACK_ALIASES[String(normalized.make || '').trim().toLowerCase()] || []), 'other']
-          : ['other'];
+          : ['other', ...(MODEL_FALLBACK_ALIASES[modelKey] || [])];
         let lastError = error;
         for (const alias of fallbacks) {
           log(ctx, 'warn', `${target.label} "${target.aliases[0]}" not in site list; falling back to "${alias}"`);

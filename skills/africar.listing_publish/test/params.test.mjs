@@ -7,6 +7,7 @@ import {
   DESCRIPTION_MAX,
   DRIVE_ALIASES,
   IMAGE_MAX,
+  MODEL_FALLBACK_ALIASES,
   InputError,
   TITLE_MAX,
   checkRenderedPhone,
@@ -319,4 +320,18 @@ test('normalizeParams：城市已知性、图片来源、vin、sourceUrl、超�
     () => normalizeParams({ ...base, contactEmail: 'not-an-email' }, OPTS),
     codeIs('invalid_params'),
   );
+});
+
+test('MODEL_FALLBACK_ALIASES：Tank 300 在缺车型的站点回退到同源越野车型', () => {
+  const fallback = MODEL_FALLBACK_ALIASES['tank 300'];
+  assert.ok(Array.isArray(fallback) && fallback.length > 0);
+  const cargambiaGreatWall = [
+    { value: '1', text: 'Coolbear' }, { value: '2', text: 'Hover' },
+    { value: '3', text: 'Hover H3' }, { value: '4', text: 'Hover H5' },
+    { value: '5', text: 'Hover H6' }, { value: '6', text: 'Wingle' },
+  ];
+  const matched = fallback
+    .map((alias) => matchOption(cargambiaGreatWall, [alias], { contains: false }))
+    .find(Boolean);
+  assert.equal(matched?.text, 'Hover H5');
 });

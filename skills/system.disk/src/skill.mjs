@@ -1,4 +1,4 @@
-// skill: system.disk@0.1.1
+// skill: system.disk@0.2.0
 //
 // 终端本地磁盘巡检与安全清理。
 //   status  -> 磁盘容量 + OPS_HOME 下主要目录占用
@@ -13,10 +13,10 @@ import os from 'node:os';
 import path from 'node:path';
 
 export const id = 'system.disk';
-export const version = '0.1.1';
+export const version = '0.2.0';
 
 const DEFAULT_TARGETS = ['artifacts', 'logs'];
-const ALLOWED_TARGETS = new Set(['artifacts', 'logs', 'chrome-cache', 'trash']);
+const ALLOWED_TARGETS = new Set(['artifacts', 'logs', 'chrome-cache', 'trash', 'user-caches', 'chrome-user-cache']);
 const ACTIVE_LOGS = new Set(['runner.log', 'desktop.log']);
 
 function log(ctx, level, message) {
@@ -105,6 +105,20 @@ async function targetRoots(targets, home) {
     if (t === 'artifacts') roots.push({ target: t, root: path.join(ops, 'artifacts'), skipNames: new Set(['state']), activeLogs: false });
     else if (t === 'logs') roots.push({ target: t, root: path.join(ops, 'logs'), skipNames: ACTIVE_LOGS, activeLogs: true });
     else if (t === 'trash') roots.push({ target: t, root: path.join(home, '.Trash'), skipNames: new Set(), activeLogs: false });
+    else if (t === 'user-caches') roots.push({ target: t, root: path.join(home, 'Library', 'Caches'), skipNames: new Set(), activeLogs: false });
+    else if (t === 'chrome-user-cache') {
+      const chromeRoot = path.join(home, 'Library', 'Application Support', 'Google', 'Chrome');
+      let names = [];
+      try { names = await fsp.readdir(chromeRoot, { withFileTypes: true }); } catch { /* ignore */ }
+      for (const ent of names) {
+        if (!ent.isDirectory()) continue;
+        if (!/^(Default|Profile \d+|Guest Profile)$/.test(ent.name)) continue;
+        for (const sub of ['Cache', 'Code Cache', 'GPUCache', 'Service Worker/CacheStorage']) {
+          const p = path.join(chromeRoot, ent.name, sub);
+          if (fs.existsSync(p)) roots.push({ target: t, root: p, skipNames: new Set(), activeLogs: false, cacheRoot: true });
+        }
+      }
+    }
     else if (t === 'chrome-cache') {
       const profiles = path.join(ops, 'profiles');
       let names = [];
@@ -210,6 +224,15 @@ export async function execute({ params, ctx }) {
     ['ops-artifacts', path.join(ops, 'artifacts')],
     ['ops-profiles', path.join(ops, 'profiles')],
     ['ops-logs', path.join(ops, 'logs')],
+    ['home-library', path.join(home, 'Library')],
+    ['home-library-caches', path.join(home, 'Library', 'Caches')],
+    ['chrome-user-data', path.join(home, 'Library', 'Application Support', 'Google', 'Chrome')],
+    ['home-trash', path.join(home, '.Trash')],
+    ['home-documents', path.join(home, 'Documents')],
+    ['home-downloads', path.join(home, 'Downloads')],
+    ['home-desktop', path.join(home, 'Desktop')],
+    ['home-movies', path.join(home, 'Movies')],
+    ['ops-sidecar', path.join(home, 'ops-sidecar')],
   ]) {
     if (fs.existsSync(p)) {
       const sz = await dirSize(p);

@@ -61,6 +61,8 @@ skills/<skill-id>/
 | `sinoautocars.collect` | collect | 否 | 独立站 SinoAutoCars 车辆详情采集（2026-12 新版 SPA 适配 + 视频抽取；站点配置在 skill 内） |
 | `china-usedcar.vehicle_discover` | collect | 否 | 独立站 China Used Car 最新车源发现（目录接口按上架时间倒序，返回 VIN/详情 URL/价格等；供定时发帖发现车源） |
 | `sinoautocars.vehicle_discover` | collect | 否 | 独立站 SinoAutoCars 最新车源发现（同上） |
+| `cccarchina.collect` | collect | 否 | 独立站 CCCARCHINA（cccarchina.com）车辆详情采集（与 china-usedcar.collect 同模板，站点配置在 skill 内） |
+| `cccarchina.vehicle_discover` | collect | 否 | 独立站 CCCARCHINA 最新车源发现（目录接口按上架时间倒序，详情链接指向 cccarchina.com） |
 | `facebook.audience_analyze` | collect | 否 | Facebook 关注/好友逐人画像（dealer/importer/buyer_intent + 证据链接 + 国家标签，只读） |
 | `facebook.market_scan` | collect | 否 | 车商调研 0.2.x：多采集面（关注/好友名单、首页推荐流、群组、Reels、帖子关键词搜索）→ 本地术语表判定在售/求购/采购与评论询价，产出线索批次报告（求购优先、单线程、随机间隔、只读） |
 | `facebook.region_discover` | collect | 否 | 按国家/城市/关键词搜索 Facebook 车商主页、个人与群组候选（关键词可单独驱动、可选 targets，只读，供 market_scan / join_groups 或人工筛选） |

@@ -224,7 +224,6 @@ export async function execute({ params, ctx }) {
     ['ops-artifacts', path.join(ops, 'artifacts')],
     ['ops-profiles', path.join(ops, 'profiles')],
     ['ops-logs', path.join(ops, 'logs')],
-    ['home-library', path.join(home, 'Library')],
     ['home-library-caches', path.join(home, 'Library', 'Caches')],
     ['chrome-user-data', path.join(home, 'Library', 'Application Support', 'Google', 'Chrome')],
     ['home-trash', path.join(home, '.Trash')],

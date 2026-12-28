@@ -1,4 +1,4 @@
-// skill: system.tunnel@0.1.0
+// skill: system.tunnel@0.1.1
 //
 // 在 macOS 终端上维护到中转服务器的反向 SSH 隧道（launchd LaunchAgent 常驻）。
 //   status     查看隧道/密钥/本机 22 端口状态
@@ -16,7 +16,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
 export const id = 'system.tunnel';
-export const version = '0.1.0';
+export const version = '0.1.1';
 
 const DEFAULT_LABEL = 'com.sinoautocars.ops.relay';
 const SSH_BIN = '/usr/bin/ssh';
@@ -104,6 +104,23 @@ function readPublicKey(pubPath) {
   try { return fs.readFileSync(pubPath, 'utf8').trim(); } catch { return null; }
 }
 
+function readLogTail(logPath, maxChars = 2500) {
+  try {
+    const text = fs.readFileSync(logPath, 'utf8');
+    return text.length > maxChars ? text.slice(-maxChars) : text;
+  } catch {
+    return null;
+  }
+}
+
+function launchctlStatus(label) {
+  const res = launchctl(['print', `${domain()}/${label}`]);
+  if (!res.ok) return { loaded: false, running: false, error: res.error };
+  const running = /\bstate\s*=\s*running\b/.test(res.out) || /\bpid\s*=/.test(res.out);
+  const stateLine = (res.out.split('\n').find((l) => /\bstate\s*=/.test(l)) || '').trim();
+  return { loaded: true, running, state: stateLine };
+}
+
 function buildPlist({ label, keyPath, knownHosts, remoteUser, remoteHost, remotePort, relayPort, logPath }) {
   const args = [
     SSH_BIN,
@@ -172,14 +189,20 @@ export async function execute({ params, ctx }) {
   log(ctx, 'info', `system.tunnel action=${opts.action} remote=${opts.remoteUser}@${opts.remoteHost}:${opts.remotePort} relayPort=${opts.relayPort}`);
 
   if (opts.action === 'status') {
+    const st = launchctlStatus(opts.label);
     return {
       action: 'status',
-      running: isLoaded(opts.label),
+      running: st.running,
+      loaded: st.loaded,
+      launchctlState: st.state ?? null,
+      launchctlError: st.error ?? null,
       keyExists: fs.existsSync(kp.private),
       publicKey: readPublicKey(kp.public),
       plistPath: plist,
       plistExists: fs.existsSync(plist),
       localSshOpen: await localSshOpen(),
+      logPath,
+      logTail: readLogTail(logPath),
       remoteHost: opts.remoteHost,
       remotePort: opts.remotePort,
       relayPort: opts.relayPort,
@@ -233,6 +256,8 @@ export async function execute({ params, ctx }) {
       plistPath: plist,
       localSshOpen: await localSshOpen(),
       logPath,
+      logTail: readLogTail(logPath),
+      launchctl: launchctlStatus(opts.label),
     };
   }
 

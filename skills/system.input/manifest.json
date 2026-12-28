@@ -1,0 +1,196 @@
+{
+  "schemaVersion": 1,
+  "id": "system.input",
+  "version": "0.1.0",
+  "name": "系统键鼠模拟",
+  "summary": "在 macOS 终端用 CoreGraphics CGEvent 模拟鼠标移动/点击/拖拽/滚动与键盘输入；默认 dryRun 只校验不投递，需辅助功能权限。",
+  "description": "在 macOS 终端本地模拟键鼠输入，定位为 RustDesk 式的键鼠注入能力（不是注册虚拟 HID 设备——真正虚拟键鼠需要 Apple 签名的 DriverKit 系统扩展，本 skill 不做，也不尝试绕过权限）。实现：skill 首次运行时用 /usr/bin/clang 编译内置的 Objective-C helper（CGEventPost）到 ~/.ops/bin/ops-input 并缓存；后续执行复用同一路径，便于 TCC 授权持久化。动作：status（返回 helper 路径、trusted 辅助功能权限、screenRecording 屏幕录制权限，不投递事件）；request_permission（调用 AXIsProcessTrustedWithOptions(prompt=true) 触发系统授权提示）；move/click/drag/scroll/type/key。输入类动作默认 dryRun=true：只校验参数并返回计划（type 只返回 textLength，不回显文本），不投递任何事件；显式 dryRun=false 才执行。执行前检查辅助功能权限，缺失时返回 accessibility_not_granted 并提示在 系统设置 → 隐私与安全性 → 辅助功能 授权（SSH/sidecar 会话通常需要先通过 GUI 授权 ops-runner/ops-input/sshd 中的实际责任进程）。坐标使用全局屏幕逻辑点（左上角原点，Retina 屏幕截图像素可能为 2 倍）；浏览器内操作优先使用 Playwright/CDP，本 skill 用于原生 GUI。type 通过 Unicode 键盘事件输入并支持换行/制表符；key 支持常用按键名（enter/tab/esc/space/backspace/delete/方向键/Home/End/PageUp/PageDown/F1-F12/单字符字母数字符号）或 0–127 的 macOS virtual keyCode，可带 cmd/shift/alt/ctrl 修饰键。\n\n错误码：invalid_params（参数校验失败）、unsupported_platform（非 macOS）、compiler_missing（缺少 clang）、helper_source_missing、helper_compile_failed、helper_failed、accessibility_not_granted。",
+  "icon": "icon.svg",
+  "category": "diagnostics",
+  "tags": [
+    "系统",
+    "键鼠",
+    "输入",
+    "远程",
+    "有副作用"
+  ],
+  "author": "ops-platform",
+  "homepage": null,
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": true,
+  "accountRef": "",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": []
+  },
+  "timeout": {
+    "defaultMs": 60000,
+    "maxMs": 120000
+  },
+  "params": [
+    {
+      "name": "action",
+      "type": "enum(status, request_permission, move, click, drag, scroll, type, key)",
+      "required": false,
+      "default": "status",
+      "description": "status=查看权限；request_permission=触发授权提示；move/click/drag/scroll/type/key=键鼠动作"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "输入类动作默认 true 只校验不投递事件；显式 false 才实际执行"
+    },
+    {
+      "name": "x",
+      "type": "number",
+      "required": false,
+      "description": "屏幕逻辑坐标 x（move/click/drag 起点必填；scroll 可选，用于先移动光标）"
+    },
+    {
+      "name": "y",
+      "type": "number",
+      "required": false,
+      "description": "屏幕逻辑坐标 y（move/click/drag 起点必填；scroll 可选）"
+    },
+    {
+      "name": "toX",
+      "type": "number",
+      "required": false,
+      "description": "drag 终点 x"
+    },
+    {
+      "name": "toY",
+      "type": "number",
+      "required": false,
+      "description": "drag 终点 y"
+    },
+    {
+      "name": "button",
+      "type": "enum(left, right, middle)",
+      "required": false,
+      "default": "left",
+      "description": "鼠标按键，click/drag 使用"
+    },
+    {
+      "name": "clickCount",
+      "type": "integer",
+      "required": false,
+      "default": 1,
+      "description": "点击次数（1–3，2=双击），click 使用"
+    },
+    {
+      "name": "durationMs",
+      "type": "integer",
+      "required": false,
+      "default": 500,
+      "description": "drag 持续时间毫秒，默认 500，范围 100–10000"
+    },
+    {
+      "name": "dx",
+      "type": "integer",
+      "required": false,
+      "description": "scroll 水平滚动像素（-5000–5000）"
+    },
+    {
+      "name": "dy",
+      "type": "integer",
+      "required": false,
+      "description": "scroll 垂直滚动像素（-5000–5000；正数向上/向下取决于系统自然滚动设置）"
+    },
+    {
+      "name": "text",
+      "type": "string",
+      "required": false,
+      "description": "type 要输入的文本（1–5000 字符，支持 Unicode/换行/制表符）"
+    },
+    {
+      "name": "intervalMs",
+      "type": "integer",
+      "required": false,
+      "default": 8,
+      "description": "type 每个字符之间的间隔毫秒，默认 8，范围 0–500"
+    },
+    {
+      "name": "key",
+      "type": "string",
+      "required": false,
+      "description": "key 按键名或单字符：enter/tab/esc/space/backspace/delete/left/right/up/down/home/end/pageup/pagedown/f1-f12/a-z/0-9/符号"
+    },
+    {
+      "name": "keyCode",
+      "type": "integer",
+      "required": false,
+      "description": "key 的 macOS virtual keyCode（0–127）；与 key 二选一"
+    },
+    {
+      "name": "modifiers",
+      "type": "array<string>",
+      "required": false,
+      "description": "key 修饰键：cmd/command、shift、alt/option、ctrl/control"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "action",
+      "type": "string",
+      "description": "执行的动作"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "description": "是否预览模式"
+    },
+    {
+      "name": "executed",
+      "type": "boolean",
+      "description": "是否实际投递了事件（dryRun 或 status 为 false）"
+    },
+    {
+      "name": "platform",
+      "type": "string",
+      "description": "固定 darwin"
+    },
+    {
+      "name": "helperPath",
+      "type": "string",
+      "description": "编译并缓存的 ops-input helper 路径"
+    },
+    {
+      "name": "trusted",
+      "type": "boolean",
+      "description": "当前进程是否已获得辅助功能（Accessibility）权限"
+    },
+    {
+      "name": "screenRecording",
+      "type": "boolean",
+      "description": "当前进程是否已获得屏幕录制权限"
+    },
+    {
+      "name": "result",
+      "type": "object",
+      "description": "helper 返回的 JSON（执行成功时）"
+    },
+    {
+      "name": "message",
+      "type": "string",
+      "description": "结果说明与授权提示"
+    }
+  ],
+  "permissions": [
+    "system:input",
+    "system:accessibility",
+    "disk:helper"
+  ],
+  "sites": [],
+  "files": [
+    "icon.svg",
+    "src/helper.m",
+    "src/params.mjs",
+    "src/skill.mjs"
+  ]
+}

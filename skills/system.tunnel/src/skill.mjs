@@ -1,4 +1,4 @@
-// skill: system.tunnel@0.1.1
+// skill: system.tunnel@0.1.2
 //
 // 在 macOS 终端上维护到中转服务器的反向 SSH 隧道（launchd LaunchAgent 常驻）。
 //   status     查看隧道/密钥/本机 22 端口状态
@@ -13,10 +13,10 @@ import fsp from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 
 export const id = 'system.tunnel';
-export const version = '0.1.1';
+export const version = '0.1.2';
 
 const DEFAULT_LABEL = 'com.sinoautocars.ops.relay';
 const SSH_BIN = '/usr/bin/ssh';
@@ -41,8 +41,8 @@ function xmlEscape(s) {
 function normalizeParams(raw, sdk) {
   const input = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const action = String(input.action ?? 'status').trim().toLowerCase();
-  if (!['status', 'ensure_key', 'open', 'close'].includes(action)) {
-    throw new sdk.SkillError('invalid_params', 'action 只能是 status / ensure_key / open / close');
+  if (!['status', 'ensure_key', 'open', 'close', 'diagnose'].includes(action)) {
+    throw new sdk.SkillError('invalid_params', 'action 只能是 status / ensure_key / open / close / diagnose');
   }
   const remoteHost = String(input.remoteHost ?? '13.212.51.221').trim();
   if (!/^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/.test(remoteHost)) {
@@ -206,6 +206,33 @@ export async function execute({ params, ctx }) {
       remoteHost: opts.remoteHost,
       remotePort: opts.remotePort,
       relayPort: opts.relayPort,
+    };
+  }
+
+  if (opts.action === 'diagnose') {
+    if (!fs.existsSync(kp.private)) {
+      throw new sdk.SkillError('key_missing', '隧道密钥不存在，请先执行 ensure_key');
+    }
+    if (process.platform !== 'darwin' && !fs.existsSync(SSH_BIN)) {
+      throw new sdk.SkillError('ssh_missing', '找不到 /usr/bin/ssh');
+    }
+    const args = [
+      '-v', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8',
+      '-o', 'StrictHostKeyChecking=accept-new',
+      '-o', `UserKnownHostsFile=${kp.knownHosts}`,
+      '-i', kp.private, '-p', String(opts.remotePort),
+      `${opts.remoteUser}@${opts.remoteHost}`, 'true',
+    ];
+    const res = spawnSync(SSH_BIN, args, { timeout: 15000, encoding: 'utf8' });
+    const out = `${res.stdout || ''}\n${res.stderr || ''}`.trim();
+    return {
+      action: 'diagnose',
+      running: isLoaded(opts.label),
+      keyExists: true,
+      localSshOpen: await localSshOpen(),
+      sshStatus: res.status,
+      sshSignal: res.signal ?? null,
+      sshOutputTail: out.slice(-3000),
     };
   }
 

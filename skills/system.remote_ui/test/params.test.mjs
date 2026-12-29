@@ -38,6 +38,11 @@ test('parseCommand: type/key/wait', () => {
   assert.deepEqual(parseCommand('type hello world'), { op: 'type', text: 'hello world' });
   assert.deepEqual(parseCommand('type  hello'), { op: 'type', text: 'hello' });
   assert.deepEqual(parseCommand('type line1\nline2'), { op: 'type', text: 'line1\nline2' });
+  assert.deepEqual(parseCommand('clipboard hello 世界'), { op: 'clipboard', text: 'hello 世界' });
+  assert.deepEqual(parseCommand('paste https://example.com/a'), { op: 'paste', text: 'https://example.com/a' });
+  assert.deepEqual(parseCommand('paste'), { op: 'paste', text: null });
+  expectInvalid(() => parseCommand('clipboard'));
+  expectInvalid(() => parseCommand('clipboard ' + 'a'.repeat(5001)));
   expectInvalid(() => parseCommand('type'));
   expectInvalid(() => parseCommand('type ' + 'a'.repeat(5001)));
   assert.deepEqual(parseCommand('key enter'), { op: 'key', keyCode: 36, modifiers: [] });
@@ -76,6 +81,9 @@ test('helperInvocation and describeCommands', () => {
   const cmd = parseCommand('type secret 123');
   assert.deepEqual(helperInvocation(cmd), { args: ['type', '8'], stdin: 'secret 123' });
   assert.deepEqual(describeCommands([cmd]), [{ op: 'type', textLength: 10 }]);
+  assert.deepEqual(describeCommands([parseCommand('clipboard abc'), parseCommand('paste'), parseCommand('paste xyz')]), [
+    { op: 'clipboard', textLength: 3 }, { op: 'paste', textLength: 0 }, { op: 'paste', textLength: 3 },
+  ]);
   assert.deepEqual(helperInvocation(parseCommand('click 5 6 right 2')).args, ['click', '5', '6', 'right', '2']);
   assert.deepEqual(helperInvocation(parseCommand('drag 1 2 3 4')).args, ['drag', '1', '2', '3', '4', '500', 'left']);
   assert.deepEqual(helperInvocation(parseCommand('scroll 0 -300 5 6')).args, ['scroll', '0', '-300', '5', '6']);

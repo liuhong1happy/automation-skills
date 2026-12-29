@@ -146,6 +146,18 @@ export function parseCommand(raw, index = 0) {
     if (content.length > TEXT_MAX_LEN) throw invalid(`type text must be at most ${TEXT_MAX_LEN} characters`);
     return { op: 'type', text: content };
   }
+  if (verb === 'clipboard') {
+    const content = text.replace(/^\s*clipboard[ \t]*/i, '');
+    if (content.length === 0) throw invalid('clipboard requires non-empty text');
+    if (content.length > TEXT_MAX_LEN) throw invalid(`clipboard text must be at most ${TEXT_MAX_LEN} characters`);
+    return { op: 'clipboard', text: content };
+  }
+  if (verb === 'paste') {
+    // paste 无文本 = 仅发送 Cmd+V（使用当前剪贴板）；带文本 = 先写剪贴板再 Cmd+V。
+    const content = text.replace(/^\s*paste[ \t]*/i, '');
+    if (content.length > TEXT_MAX_LEN) throw invalid(`paste text must be at most ${TEXT_MAX_LEN} characters`);
+    return { op: 'paste', text: content.length > 0 ? content : null };
+  }
   if (verb === 'key') {
     if (tokens.length < 1 || tokens.length > 2) throw invalid('key requires: key <key> [cmd+shift]');
     const keyCode = resolveKeyCode(tokens[0]);
@@ -181,7 +193,8 @@ export function normalizeParams(raw) {
 /** 命令描述（type 只暴露长度，不回显文本）。 */
 export function describeCommands(commands) {
   return commands.map((c) => {
-    if (c.op === 'type') return { op: c.op, textLength: c.text.length };
+    if (c.op === 'type' || c.op === 'clipboard') return { op: c.op, textLength: c.text.length };
+    if (c.op === 'paste') return { op: c.op, textLength: c.text ? c.text.length : 0 };
     return { ...c };
   });
 }

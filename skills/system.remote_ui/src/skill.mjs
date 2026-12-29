@@ -1,4 +1,4 @@
-// skill: system.remote_ui@0.1.0
+// skill: system.remote_ui@0.1.1
 //
 // 给外部 AI / 人工操作远程界面提供统一入口：
 //   observe -> 截整屏 PNG 到 artifactDir/screenshot.png，返回截图路径、尺寸与坐标比例
@@ -20,12 +20,13 @@ import { fileURLToPath } from 'node:url';
 import { InputError, describeCommands, helperInvocation, normalizeParams } from './params.mjs';
 
 export const id = 'system.remote_ui';
-export const version = '0.1.0';
+export const version = '0.1.1';
 
 const CLANG_BIN = '/usr/bin/clang';
 const HELPER_NAME = 'ops-remote-ui';
 const SCREENCAPTURE_BIN = '/usr/sbin/screencapture';
 const SIPS_BIN = '/usr/bin/sips';
+const PBCOPY_BIN = '/usr/bin/pbcopy';
 
 function log(ctx, level, message) {
   try { ctx.log(level, message); } catch { /* ignore */ }
@@ -129,7 +130,7 @@ function captureDesktop(ctx, artifactDir, fileName) {
     throw new sdk.SkillError('artifact_write_failed', `创建产物目录失败：${errMsg(e)}`);
   }
   const outPath = path.join(artifactDir, fileName);
-  const tmpRaw = path.join(artifactDir, `.raw-${process.pid}-${Date.now()}.png`);
+  const tmpRaw = path.join(artifactDir, `raw-${process.pid}-${Date.now()}.png`);
   const res = spawnSync(SCREENCAPTURE_BIN, ['-x', '-t', 'png', tmpRaw], { encoding: 'utf8', timeout: 20000 });
   if (res.error) throw new sdk.SkillError('desktop_capture_failed', `screencapture 执行失败：${errMsg(res.error)}`);
   if (res.status !== 0) {
@@ -262,6 +263,16 @@ export async function execute({ params, ctx }) {
     for (const cmd of options.commands) {
       if (cmd.op === 'wait') {
         await new Promise((resolve) => setTimeout(resolve, Math.min(Math.max(cmd.ms, 0), 10000)));
+      } else if (cmd.op === 'clipboard' || cmd.op === 'paste') {
+        if (cmd.op === 'clipboard' || cmd.text !== null) {
+          const r = spawnSync(PBCOPY_BIN, [], { input: cmd.text, encoding: 'utf8', timeout: 5000 });
+          if (r.error || r.status !== 0) {
+            throw new sdk.SkillError('clipboard_failed', `写入剪贴板失败：${errMsg(r.error || r.stderr || `exit=${r.status}`)}`);
+          }
+        }
+        if (cmd.op === 'paste') {
+          runHelper(ctx, bin, ['key', '9', 'cmd'], '');
+        }
       } else {
         const inv = helperInvocation(cmd);
         runHelper(ctx, bin, inv.args, inv.stdin);

@@ -316,6 +316,9 @@ test('normalizeParams：城市已知性、图片来源、vin、sourceUrl、超�
     () => normalizeParams({ ...base, artifactDir: 'relative' }, OPTS),
     codeIs('invalid_params'),
   );
+  assert.equal(normalizeParams({ ...base }, OPTS).leaveOpen, true);
+  assert.equal(normalizeParams({ ...base, leaveOpen: false }, OPTS).leaveOpen, false);
+  assert.throws(() => normalizeParams({ ...base, leaveOpen: 'false' }, OPTS), codeIs('invalid_params'));
   assert.throws(() => normalizeParams({ ...base, dryRun: 'false' }, OPTS), codeIs('invalid_params'));
   assert.throws(
     () => normalizeParams({ ...base, contactEmail: 'not-an-email' }, OPTS),

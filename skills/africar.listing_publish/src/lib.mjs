@@ -805,6 +805,7 @@ export function normalizeParams(raw, options = {}) {
     vin: validateVin(input.vin),
     sourceUrl: validateSourceUrl(input.sourceUrl),
     dryRun: asBoolean(input.dryRun, true, 'dryRun'),
+    leaveOpen: asBoolean(input.leaveOpen, true, 'leaveOpen'),
     accountRef: validateAccountRef(input.accountRef, config),
     timeoutMs,
     profileDir: validateOptionalAbsoluteDir(input.profileDir, 'profileDir'),

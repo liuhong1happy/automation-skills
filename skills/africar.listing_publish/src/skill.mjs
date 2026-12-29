@@ -1,4 +1,4 @@
-// skill: africar.listing_publish@0.3.7
+// skill: africar.listing_publish@0.3.8
 //
 // 用已登录的持久 Chrome profile，在 AfriCar Group 的国家站发布一条车源：
 //   CarGambia / CarLiberia / AngolaCar / CarIsowo / CarMunu
@@ -20,6 +20,9 @@
 //   - 价格只收该站本币，不换算；填完读回 #price-input，被 autoNumeric 截断即 invalid_params。
 //   - 电话填 intl-tel-input 后读回，显示值与原号不一致（国码重复）即 invalid_params。
 //   - Cloudflare/Turnstile 最多等 15s 自动过 + 点一次；仍被拦抛 need_human（不绕过）。
+//     有头模式下会关闭本次浏览器，并启动脱离任务进程组的持久 Chrome 窗口停在验证页；
+//     人工点过 Turnstile 后重跑，skill 会先用 CDP 正常关闭保留窗口以落盘 cf_clearance，
+//     再用同一 profile 继续发布。
 //   - 点提交之后任何不确定都是 post_unknown（服务端 park，人工核对），绝不报 post_failed。
 //   - 账号/login wall 抛 need_human；表单始终不出现且有维护/限流提示抛 rate_limited。
 //
@@ -30,7 +33,11 @@
 //         post_unknown（已点击提交但拿不到确认，必须人工核对）/
 //         need_human（登录墙、Cloudflare/Turnstile 超过等待时间）。
 
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs/promises';
+import fsSync from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 
 import { loadSiteCredentials } from './login.mjs';
@@ -54,7 +61,7 @@ import {
 import { buildSiteUrls, SIGN_OUT_HREF_PATTERN, SITES } from './sites.mjs';
 
 export const id = 'africar.listing_publish';
-export const version = '0.3.7';
+export const version = '0.3.8';
 
 const NAV_TIMEOUT_MAX = 45000;
 const FORM_WAIT_MS = 25000;
@@ -355,7 +362,10 @@ async function settleChallenge(page, ctx, deadline) {
     } catch (error) {
       if (isAbort(error, ctx.sdk)) throw error;
       if (Date.now() >= deadline) {
-        throw new ctx.sdk.SkillError('need_human', '页面持续导航，Cloudflare 验证状态无法确认');
+        const err = new ctx.sdk.SkillError('need_human', '页面持续导航，Cloudflare 验证状态无法确认');
+        err.cloudflareChallenge = true;
+        try { err.challengeUrl = page.url(); } catch { /* ignore */ }
+        throw err;
       }
       // 导航中的 Execution context destroyed：继续等。
       await sleep(ctx, 500);
@@ -389,14 +399,20 @@ async function settleChallenge(page, ctx, deadline) {
     }
 
     if (clicked && elapsed >= CF_GRACE_MS + CF_CLICK_WAIT_MS) {
-      throw new ctx.sdk.SkillError(
+      const err = new ctx.sdk.SkillError(
         'need_human',
-        'Cloudflare/Turnstile 验证超过等待时间；请在有头 Chrome 里手动完成验证后重跑'
+        'Cloudflare/Turnstile 验证超过等待时间；已关闭本次浏览器，请用 system.remote_ui 在保留的 Chrome 窗口里点击验证框，然后重跑本 skill'
           + '（skill 不会绕过验证）',
       );
+      err.cloudflareChallenge = true;
+      try { err.challengeUrl = page.url(); } catch { /* ignore */ }
+      throw err;
     }
     if (Date.now() >= deadline) {
-      throw new ctx.sdk.SkillError('need_human', 'Cloudflare/Turnstile 验证未通过（执行预算耗尽）');
+      const err = new ctx.sdk.SkillError('need_human', 'Cloudflare/Turnstile 验证未通过（执行预算耗尽）');
+      err.cloudflareChallenge = true;
+      try { err.challengeUrl = page.url(); } catch { /* ignore */ }
+      throw err;
     }
     await sleep(ctx, 1000);
   }
@@ -1097,6 +1113,136 @@ async function isPublicListingReachable(page, config, listingId, ctx) {
 }
 
 // ---------------------------------------------------------------------------
+// 持久 Chrome 窗口（Cloudflare 人工验证后重跑）
+// ---------------------------------------------------------------------------
+
+function buildPersistentHint({ site, accountRef, url }) {
+  return {
+    site,
+    accountRef,
+    url,
+    steps: [
+      '发布 skill 已结束，并在终端桌面保留了有头 Chrome 窗口（使用该站持久 profile）',
+      '在保留的 Chrome 窗口里手动完成 Cloudflare/Turnstile 验证，直到页面正常加载',
+      '重新执行 africar.listing_publish（相同 site/accountRef）；skill 会先关闭保留窗口并保存 cf_clearance，然后继续发布',
+      '不要用 SIGKILL 杀 Chrome；若窗口已关闭也可以直接重跑',
+    ],
+  };
+}
+
+function discoverChromeForProfile(profileDir) {
+  const ps = spawnSync('/bin/ps', ['ax', '-o', 'pid=,command='], {
+    encoding: 'utf8', timeout: 5000, maxBuffer: 4 * 1024 * 1024,
+  });
+  if (ps.status !== 0 || !ps.stdout) return null;
+  const needle = `--user-data-dir=${profileDir}`;
+  for (const line of ps.stdout.split('\n')) {
+    if (!line.includes(needle) || line.includes(' --type=')) continue;
+    const m = line.match(/--remote-debugging-port=(\d+)/);
+    if (!m) continue;
+    const pidMatch = line.trim().match(/^(\d+)/);
+    return { port: Number(m[1]), pid: pidMatch ? Number(pidMatch[1]) : null };
+  }
+  return null;
+}
+
+function pidAlive(pid) {
+  if (!pid) return false;
+  try { process.kill(pid, 0); return true; } catch { return false; }
+}
+
+async function closePersistentChrome(profileDir) {
+  const found = discoverChromeForProfile(profileDir);
+  if (!found?.pid) return false;
+  // Prefer CDP Browser.close so Chrome flushes cookies/cf_clearance to disk.
+  try {
+    const res = await fetch(`http://127.0.0.1:${found.port}/json/version`, { signal: AbortSignal.timeout(2000) });
+    if (res.ok) {
+      const info = await res.json();
+      if (info?.webSocketDebuggerUrl) {
+        const ws = new WebSocket(info.webSocketDebuggerUrl);
+        await new Promise((resolve, reject) => {
+          const t = setTimeout(() => reject(new Error('ws open timeout')), 2000);
+          ws.addEventListener('open', () => { clearTimeout(t); resolve(); }, { once: true });
+          ws.addEventListener('error', () => { clearTimeout(t); reject(new Error('ws error')); }, { once: true });
+        });
+        ws.send(JSON.stringify({ id: 1, method: 'Browser.close' }));
+        await new Promise((r) => setTimeout(r, 1500));
+        try { ws.close(); } catch { /* ignore */ }
+      }
+    }
+  } catch { /* fall through to SIGTERM */ }
+  if (!pidAlive(found.pid)) return true;
+  try { process.kill(found.pid, 'SIGTERM'); } catch { /* ignore */ }
+  const deadline = Date.now() + 2500;
+  while (Date.now() < deadline) {
+    if (!pidAlive(found.pid)) return true;
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  try { process.kill(found.pid, 'SIGKILL'); } catch { /* ignore */ }
+  return true;
+}
+
+function freeTcpPort(start = 9620, end = 9690) {
+  return new Promise((resolve) => {
+    let port = start;
+    const tryNext = () => {
+      if (port >= end) { resolve(start); return; }
+      const srv = net.createServer();
+      srv.once('error', () => { port += 1; tryNext(); });
+      srv.once('listening', () => { const p = port; srv.close(() => resolve(p)); });
+      srv.listen(port, '127.0.0.1');
+    };
+    tryNext();
+  });
+}
+
+async function spawnPersistentChrome(profileDir, url, ctx) {
+  const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+  const port = await freeTcpPort();
+  const uid = process.getuid?.() ?? 0;
+  const helperPath = path.join(os.tmpdir(), `ops-africar-listing-chrome-keeper-${uid}.cjs`);
+  const logPath = path.join(os.tmpdir(), 'ops-africar-listing-chrome-keeper.log');
+  const source = `const { spawn } = require('node:child_process');
+const fs = require('node:fs');
+const [chrome, profileDir, port, url, logPath] = process.argv.slice(2);
+const logFd = fs.openSync(logPath, 'a');
+const args = [
+  '--remote-debugging-port=' + port,
+  '--user-data-dir=' + profileDir,
+  '--no-first-run',
+  '--no-default-browser-check',
+  '--disable-features=Translate',
+  '--disable-save-password-bubble',
+  '--password-store=basic',
+  '--window-size=1400,900',
+  '--window-position=0,30',
+  '--hide-crash-restore-bubble',
+  '--disable-background-timer-throttling',
+  '--disable-backgrounding-occluded-windows',
+  '--disable-renderer-backgrounding',
+  url || 'about:blank',
+];
+const child = spawn(chrome, args, { stdio: ['ignore', logFd, logFd] });
+child.on('error', (e) => { try { fs.writeSync(logFd, 'spawn error: ' + (e && e.stack || e) + '\\n'); } catch {} process.exit(1); });
+child.on('exit', (code, sig) => { try { fs.writeSync(logFd, 'chrome exit code=' + code + ' sig=' + sig + '\\n'); } catch {} process.exit(0); });
+setInterval(() => {}, 1 << 30);
+`;
+  fsSync.writeFileSync(helperPath, source, { mode: 0o600 });
+  for (const name of ['SingletonLock', 'SingletonSocket', 'SingletonCookie']) {
+    try { fsSync.rmSync(path.join(profileDir, name), { force: true }); } catch { /* ignore */ }
+  }
+  const child = spawn(process.execPath, [helperPath, chrome, profileDir, String(port), url || 'about:blank', logPath], {
+    detached: true, stdio: 'ignore',
+  });
+  child.unref();
+  try { fsSync.appendFileSync(logPath, `spawn helper pid=${child.pid} port=${port} profile=${profileDir} urlLen=${(url || '').length}\n`); } catch { /* ignore */ }
+  await new Promise((r) => setTimeout(r, 1500));
+  log(ctx, 'info', `已保留有头 Chrome 窗口（pid ${child.pid}，CDP 端口 ${port}）供 system.remote_ui 人工验证`);
+  return { port, helperPid: child.pid };
+}
+
+// ---------------------------------------------------------------------------
 // execute
 // ---------------------------------------------------------------------------
 
@@ -1105,6 +1251,8 @@ export async function execute({ params, ctx }) {
   let launcher = null;
   let submitted = false;
   let normalized = null;
+  let profileDir = null;
+  let urls = null;
 
   try {
     try {
@@ -1114,7 +1262,7 @@ export async function execute({ params, ctx }) {
     }
 
     const { config } = normalized;
-    const urls = buildSiteUrls(config);
+    urls = buildSiteUrls(config);
     const artifactDir = normalized.artifactDir;
     if (!artifactDir) {
       throw new sdk.SkillError(
@@ -1152,7 +1300,10 @@ export async function execute({ params, ctx }) {
     progress(ctx, 5, '准备图片');
     const imageFiles = await prepareImages(normalized, artifactDir, ctx);
 
-    const profileDir = normalized.profileDir ?? sdk.ensureProfileDir(normalized.accountRef);
+    profileDir = normalized.profileDir ?? sdk.ensureProfileDir(normalized.accountRef);
+    if (await closePersistentChrome(profileDir)) {
+      log(ctx, 'info', `${normalized.site}: closed previous persistent Chrome window`);
+    }
 
     progress(ctx, 15, '启动浏览器');
     let launchPromise = null;
@@ -1463,6 +1614,38 @@ export async function execute({ params, ctx }) {
         submitted: false,
         checkedAt: new Date().toISOString(),
       };
+    }
+    if (
+      error?.name === 'SkillError'
+      && error.code === 'need_human'
+      && error.cloudflareChallenge
+      && normalized
+      && normalized.leaveOpen !== false
+      && !submitted
+      && profileDir
+    ) {
+      try { await launcher?.close?.(); } catch { /* ignore */ }
+      launcher = null;
+      const challengeUrl = error.challengeUrl || urls?.form || 'about:blank';
+      try {
+        const spawned = await spawnPersistentChrome(profileDir, challengeUrl, ctx);
+        error.result = {
+          ...(error.result || {}),
+          site: normalized.site,
+          accountRef: normalized.accountRef,
+          rootCause: 'cloudflare_challenge',
+          persistentChrome: { port: spawned.port, profileDir },
+          remoteUi: buildPersistentHint({
+            site: normalized.site,
+            accountRef: normalized.accountRef,
+            url: challengeUrl,
+          }),
+          message: error.message,
+        };
+      } catch (spawnError) {
+        error.persistentChromeError = String(spawnError?.message ?? spawnError);
+        log(ctx, 'warn', `${normalized.site}: spawn persistent Chrome failed: ${error.persistentChromeError}`);
+      }
     }
     throw toSkillError(error, sdk, { submitted });
   } finally {

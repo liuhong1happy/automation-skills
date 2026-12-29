@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   BODY_ALIASES,
+  BRAND_FALLBACK_ALIASES,
   COLOR_ALIASES,
   DESCRIPTION_MAX,
   DRIVE_ALIASES,
@@ -320,6 +321,19 @@ test('normalizeParams：城市已知性、图片来源、vin、sourceUrl、超�
     () => normalizeParams({ ...base, contactEmail: 'not-an-email' }, OPTS),
     codeIs('invalid_params'),
   );
+});
+
+test('BRAND_FALLBACK_ALIASES：极氪在非洲站回退到 Zeekr / Geely', () => {
+  const fallback = BRAND_FALLBACK_ALIASES['极氪'];
+  assert.deepEqual(fallback, ['zeekr', 'geely']);
+  const brands = [
+    { value: '274', text: 'BYD' }, { value: '98', text: 'Geely' },
+    { value: '352', text: 'MG' },
+  ];
+  const matched = fallback
+    .map((alias) => matchOption(brands, [alias], { contains: false }))
+    .find(Boolean);
+  assert.equal(matched?.text, 'Geely');
 });
 
 test('MODEL_FALLBACK_ALIASES：Tank 300 在缺车型的站点回退到同源越野车型', () => {

@@ -126,6 +126,9 @@ export function matchOption(options, aliases, { contains = true } = {}) {
 // 部分中国品牌在非洲站没有独立品牌项：先按母品牌匹配，再退回 other。
 export const BRAND_FALLBACK_ALIASES = Object.freeze({
   tank: Object.freeze(['great wall', 'gwm', 'haval']),
+  // 极氪（Zeekr）在非洲站品牌库通常没有独立项，先找 Zeekr，再退回母公司 Geely。
+  '极氪': Object.freeze(['zeekr', 'geely']),
+  zeekr: Object.freeze(['geely']),
 });
 
 // 主推车型在部分国家站车型库里缺失时（如 Tank 300 不在老版 Great Wall/Haval 列表里）：

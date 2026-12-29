@@ -278,3 +278,61 @@ export function buildResult({ status, options, page = null, previewPath = null, 
     message: message ?? null,
   };
 }
+
+
+/* ------------------------------------------------------------------ */
+/* 终端每日创建配额（按本地自然日、按 accountRef 持久化）               */
+/* ------------------------------------------------------------------ */
+
+export const DAILY_CREATE_LIMIT = 1;
+
+/** 终端本地时区的自然日 YYYY-MM-DD。 */
+export function localDateKey(now = new Date()) {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+/**
+ * 归一化持久状态；只保留 created / unconfirmed 两种会占用当日额度的记录。
+ * 最多保留最近 100 条，避免状态文件无限增长。
+ */
+export function normalizeDailyState(raw, accountRef = DEFAULT_ACCOUNT_REF) {
+  const input = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const rawEntries = Array.isArray(input.entries) ? input.entries : [];
+  const entries = [];
+  for (const item of rawEntries) {
+    if (!item || typeof item !== 'object') continue;
+    const date = typeof item.date === 'string' ? item.date : '';
+    const status = item.status === 'created' || item.status === 'unconfirmed' ? item.status : null;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !status) continue;
+    entries.push({
+      date,
+      pageName: typeof item.pageName === 'string' ? item.pageName.slice(0, 80) : null,
+      pageId: typeof item.pageId === 'string' ? item.pageId.slice(0, 64) : null,
+      status,
+      at: typeof item.at === 'string' ? item.at : null,
+    });
+  }
+  return {
+    version: 1,
+    accountRef: typeof accountRef === 'string' && accountRef ? accountRef : DEFAULT_ACCOUNT_REF,
+    entries: entries.slice(-100),
+  };
+}
+
+export function countCreationsOn(state, dateKey) {
+  const entries = Array.isArray(state?.entries) ? state.entries : [];
+  return entries.filter((e) => e.date === dateKey && (e.status === 'created' || e.status === 'unconfirmed')).length;
+}
+
+export function recordCreation(state, entry) {
+  const base = normalizeDailyState(state, state?.accountRef);
+  const normalized = normalizeDailyState({ entries: [entry] }, base.accountRef).entries[0];
+  if (!normalized) return base;
+  return {
+    ...base,
+    entries: [...base.entries, normalized].slice(-100),
+  };
+}

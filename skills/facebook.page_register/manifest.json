@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
   "id": "facebook.page_register",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "name": "Facebook 公共主页注册",
-  "summary": "用已登录的 Chrome 通过 Playwright 创建 Facebook 公共主页；默认只填名称/类别预览，显式 dryRun=false 才提交并在主页列表校验。",
-  "description": "在终端本地用持久 Chrome profile（默认 accountRef=facebook-main）通过 Playwright 打开 facebook.com/pages/create 创建公共主页。流程：先访问 /me 检查登录状态（未登录、检查点、验证码、风控提示一律 need_human，不自动登录、不绕过验证）；兼容登录后的新版创建页（公共主页名称/类别/个性签名同一表单，直接「创建公共主页」按钮）与旧版引导流程。填写公共主页名称并从类别下拉选择匹配项，可选填个性签名/网站。dryRun 默认 true：只填写名称/类别（以及新版同页的个性签名）并截图到 artifactDir/preview.png 返回预览，绝不点击「创建公共主页」或「继续」提交；只有显式 dryRun=false 才点击「创建公共主页」（旧版先点「继续」再按下一步/保存/跳过推进直到最终创建）。随后打开「你管理的公共主页」列表按名称核对新建主页并返回 pageId/pageUrl。由于点击「创建公共主页/继续」后 Facebook 可能已创建主页，提交后任何错误或无法确认都返回 need_human，不报可重试失败、不自动重试，避免重复创建。本 skill 需要终端上的 ops profile 已登录 Facebook 且可手动完成验证。\\n\\n错误码：invalid_params（参数校验失败）、artifact_write_failed、browser_launch_failed、page_load_timeout、form_not_found、category_not_found、page_name_invalid（名称被 Facebook 拒绝，附建议名，未创建可重试）、rate_limited（Facebook 限制创建频率/数量，未创建，请稍后重试）、submit_button_missing、page_register_failed，以及契约内置 need_human（未登录/风控/提交后需人工确认）。",
+  "summary": "用已登录的 Chrome 通过 Playwright 创建 Facebook 公共主页；终端每日最多创建 1 个（跨任务持久计数）；默认只填名称/类别预览，显式 dryRun=false 才提交并在主页列表校验。",
+  "description": "在终端本地用持久 Chrome profile（默认 accountRef=facebook-main）通过 Playwright 打开 facebook.com/pages/create 创建公共主页。流程：先访问 /me 检查登录状态（未登录、检查点、验证码、风控提示一律 need_human，不自动登录、不绕过验证）；兼容登录后的新版创建页（公共主页名称/类别/个性签名同一表单，直接「创建公共主页」按钮）与旧版引导流程。填写公共主页名称并从类别下拉选择匹配项，可选填个性签名/网站。dryRun 默认 true：只填写名称/类别（以及新版同页的个性签名）并截图到 artifactDir/preview.png 返回预览，绝不点击「创建公共主页」或「继续」提交；只有显式 dryRun=false 才点击「创建公共主页」（旧版先点「继续」再按下一步/保存/跳过推进直到最终创建）。随后打开「你管理的公共主页」列表按名称核对新建主页并返回 pageId/pageUrl。由于点击「创建公共主页/继续」后 Facebook 可能已创建主页，提交后任何错误或无法确认都返回 need_human，不报可重试失败、不自动重试，避免重复创建。本 skill 需要终端上的 ops profile 已登录 Facebook 且可手动完成验证。\\n\\n终端限制：同一终端（profile accountRef）按本地自然日最多创建 1 个公共主页，计数持久化在终端 ~/.ops/artifacts/state 下并由文件锁保护；当天已创建或已提交未确认时直接返回 rate_limited，不再启动浏览器。错误码：invalid_params（参数校验失败）、artifact_write_failed、browser_launch_failed、page_load_timeout、form_not_found、category_not_found、page_name_invalid（名称被 Facebook 拒绝，附建议名，未创建可重试）、rate_limited（Facebook 限制创建频率/数量，未创建，请稍后重试）、submit_button_missing、page_register_failed，以及契约内置 need_human（未登录/风控/提交后需人工确认）。",
   "icon": "icon.svg",
   "category": "publish",
   "tags": [
@@ -147,6 +147,26 @@
       "name": "message",
       "type": "string",
       "description": "结果说明"
+    },
+    {
+      "name": "dailyLimit",
+      "type": "integer",
+      "description": "终端每日创建公共主页上限（固定 1）"
+    },
+    {
+      "name": "createdToday",
+      "type": "integer",
+      "description": "今天（终端本地自然日）已创建/提交未确认的公共主页数"
+    },
+    {
+      "name": "quotaScope",
+      "type": "string",
+      "description": "配额状态作用域：server=终端持久化，per_run=仅当前任务"
+    },
+    {
+      "name": "dailyStateError",
+      "type": "string",
+      "description": "配额状态落盘失败时的错误信息（成功时为 null/缺省）"
     }
   ],
   "permissions": [
@@ -161,6 +181,7 @@
     "icon.svg",
     "src/browser.mjs",
     "src/params.mjs",
-    "src/skill.mjs"
+    "src/skill.mjs",
+    "src/state.mjs"
   ]
 }

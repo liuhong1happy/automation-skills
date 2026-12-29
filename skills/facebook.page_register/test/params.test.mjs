@@ -2,7 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  DAILY_CREATE_LIMIT,
   InputError,
+  countCreationsOn,
+  localDateKey,
+  normalizeDailyState,
+  recordCreation,
   buildResult,
   extractCreationRateLimitError,
   extractNameValidationError,
@@ -144,4 +149,39 @@ test('extractCreationRateLimitError: detects temporary creation limit', () => {
   assert.match(extractCreationRateLimitError("You've created too many Pages recently. Please try again later."), /too many/i);
   assert.equal(extractCreationRateLimitError('创建公共主页'), null);
   assert.equal(extractCreationRateLimitError(''), null);
+});
+
+
+test('daily quota helpers: local date, normalize, count and record', () => {
+  assert.equal(DAILY_CREATE_LIMIT, 1);
+  assert.equal(localDateKey(new Date(2026, 11, 29, 23, 59)), '2026-12-29');
+  assert.equal(localDateKey(new Date(2026, 0, 5, 0, 1)), '2026-01-05');
+
+  const state = normalizeDailyState({
+    entries: [
+      { date: '2026-12-28', pageName: 'Old Page', status: 'created' },
+      { date: '2026-12-29', pageName: 'Today Page', pageId: '123', status: 'created' },
+      { date: '2026-12-29', pageName: 'Bad', status: 'failed' },
+      { date: 'bad', pageName: 'Bad', status: 'created' },
+    ],
+  }, 'facebook-main');
+  assert.equal(state.accountRef, 'facebook-main');
+  assert.equal(state.entries.length, 2);
+  assert.equal(countCreationsOn(state, '2026-12-28'), 1);
+  assert.equal(countCreationsOn(state, '2026-12-29'), 1);
+  assert.equal(countCreationsOn(state, '2026-12-30'), 0);
+
+  const next = recordCreation(state, {
+    date: '2026-12-30',
+    pageName: 'Next Page',
+    pageId: null,
+    status: 'unconfirmed',
+    at: '2026-12-30T01:00:00.000Z',
+  });
+  assert.equal(countCreationsOn(next, '2026-12-30'), 1);
+  assert.equal(next.entries.at(-1).status, 'unconfirmed');
+
+  // failed status does not consume quota
+  const ignored = recordCreation(state, { date: '2026-12-29', pageName: 'X', status: 'failed' });
+  assert.equal(countCreationsOn(ignored, '2026-12-29'), 1);
 });

@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
   "id": "facebook.account_login",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "name": "Facebook 账号登录/登出/登录态检查",
-  "summary": "用终端持久 Chrome profile（默认 facebook-main）检查、登录或登出 Facebook 账号；遇 2FA/检查点/验证码返回 need_human，不绕过验证。",
-  "description": "在终端本地用持久 Chrome profile（默认 accountRef=facebook-main）管理 Facebook 账号会话：check 打开 /me 只读判断是否已登录并读取当前 profile 名称/id；login 在未登录时用 email/password（或本机 ~/.ops/secrets/sites.json 的 facebook 条目）打开登录页填写并提交，成功后回 /me 复核，若 profile 已登录默认直接返回（force=true 先清本地 cookie 再登录）；logout 清除该 profile 的 Facebook cookie 并回到登录页。遇到两步验证/检查点/验证码一律 need_human，不自动绕过验证码；有头模式可保持窗口并等待人工或 system.remote_ui 完成验证（verifySeconds），headless 模式直接返回 need_human。密码只在内存中使用，不写日志、不返回结果；截图保存到运行期注入的 artifactDir。错误码：invalid_params、browser_launch_failed、artifact_write_failed、page_load_timeout、missing_credentials、need_human、login_failed。",
+  "summary": "用终端持久 Chrome profile 检查/登录/登出 Facebook；支持保留窗口并通过 CDP 截图/点击继续人工验证，遇 2FA/验证码返回 need_human。",
+  "description": "在终端本地用持久 Chrome profile（默认 accountRef=facebook-main）管理 Facebook 账号会话：check 打开 /me 只读判断是否已登录并读取当前 profile 名称/id；login 在未登录时用 email/password（或本机 ~/.ops/secrets/sites.json 的 facebook 条目）打开登录页填写并提交，成功后回 /me 复核，若 profile 已登录默认直接返回（force=true 先清本地 cookie 再登录）；logout 清除该 profile 的 Facebook cookie 并回到登录页。遇到两步验证/检查点/验证码一律 need_human，不自动绕过验证码；有头模式可保持窗口并等待人工或 system.remote_ui 完成验证（verifySeconds），headless 模式直接返回 need_human。密码只在内存中使用，不写日志、不返回结果；截图保存到运行期注入的 artifactDir。另支持 leaveOpen=true 保留登录窗口，并用 action=cdp_shot 通过 Chrome DevTools Protocol 截图（返回 dataUri，不依赖 macOS 屏幕录制权限）、action=cdp_act 按截图坐标执行 click/move/wait/type/key/scroll 后再截图、action=cdp_close 关闭保留的 Chrome；适用于终端无屏幕录制/辅助功能权限时的人工验证协作。错误码：invalid_params、browser_launch_failed、browser_not_running、artifact_write_failed、page_load_timeout、missing_credentials、need_human、login_failed。",
   "icon": "icon.svg",
   "category": "account",
   "tags": [
@@ -37,10 +37,10 @@
   "params": [
     {
       "name": "action",
-      "type": "enum(check,login,logout)",
+      "type": "enum(check,login,logout,cdp_shot,cdp_act,cdp_close)",
       "required": false,
       "default": "check",
-      "description": "check=只读检查登录态并读取 profile；login=登录（已登录默认直接返回，force=true 先清会话再登录）；logout=清除该 profile 的 Facebook 会话"
+      "description": "check=只读检查登录态；login=登录（已登录默认直接返回，force=true 先清会话再登录）；logout=清除会话；cdp_shot=对 leaveOpen 保留的 Chrome 截图；cdp_act=执行 commands 后截图；cdp_close=关闭保留的 Chrome"
     },
     {
       "name": "email",
@@ -60,6 +60,19 @@
       "required": false,
       "default": false,
       "description": "login 时若 profile 已登录，是否清除本地 cookie 后强制重新登录（用于切换账号）"
+    },
+    {
+      "name": "leaveOpen",
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "login 遇到 need_human 时保留 Chrome 窗口不关闭，供 cdp_shot/cdp_act 继续人工验证"
+    },
+    {
+      "name": "commands",
+      "type": "array<string>",
+      "required": false,
+      "description": "cdp_act 的命令数组（最多 50 条）：click x y [count]、move x y、wait ms、type 文本、key enter/tab/esc/backspace/space、scroll dx dy；坐标按最近一次 cdp_shot 图片像素"
     },
     {
       "name": "accountRef",
@@ -103,7 +116,7 @@
     },
     {
       "name": "status",
-      "type": "enum(logged_in,logged_out,login_failed,need_human)",
+      "type": "enum(logged_in,logged_out,login_failed,need_human,ok,closed)",
       "description": "结果状态"
     },
     {
@@ -140,6 +153,41 @@
       "name": "checkedAt",
       "type": "string",
       "description": "完成时间（ISO 8601）"
+    },
+    {
+      "name": "title",
+      "type": "string",
+      "description": "当前页面标题"
+    },
+    {
+      "name": "imageWidth",
+      "type": "integer",
+      "description": "CDP 截图图片像素宽度"
+    },
+    {
+      "name": "imageHeight",
+      "type": "integer",
+      "description": "CDP 截图图片像素高度"
+    },
+    {
+      "name": "cssWidth",
+      "type": "integer",
+      "description": "页面 CSS 视口宽度"
+    },
+    {
+      "name": "cssHeight",
+      "type": "integer",
+      "description": "页面 CSS 视口高度"
+    },
+    {
+      "name": "mimeType",
+      "type": "string",
+      "description": "截图 MIME 类型"
+    },
+    {
+      "name": "dataUri",
+      "type": "string",
+      "description": "CDP 截图 data URI（JPEG base64）"
     }
   ],
   "permissions": [

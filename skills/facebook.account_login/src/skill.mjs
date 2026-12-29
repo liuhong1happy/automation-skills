@@ -1,4 +1,4 @@
-// skill: facebook.account_login@0.1.1
+// skill: facebook.account_login@0.1.2
 //
 // Facebook 账号登录/登出/登录态检查（用终端持久 Chrome profile，默认 facebook-main）。
 //   - check：只读打开 /me，返回是否已登录、profile 名称与 id；
@@ -10,6 +10,7 @@
 
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -26,7 +27,7 @@ import {
 } from './params.mjs';
 
 export const id = 'facebook.account_login';
-export const version = '0.1.1';
+export const version = '0.1.2';
 
 const FB_ME_URL = 'https://www.facebook.com/me';
 const FB_LOGIN_URL = 'https://www.facebook.com/login';
@@ -386,6 +387,210 @@ async function loginFlow(page, ctx, options, deadline, result) {
   return result;
 }
 
+
+// ---------------------------------------------------------------------------
+// CDP attach helpers: 用于 leaveOpen=true 留下的 Chrome（无需屏幕录制权限）
+// ---------------------------------------------------------------------------
+
+function discoverChromeForProfile(profileDir) {
+  const ps = spawnSync('/bin/ps', ['ax', '-o', 'pid=,command='], {
+    encoding: 'utf8',
+    timeout: 5000,
+    maxBuffer: 4 * 1024 * 1024,
+  });
+  if (ps.status !== 0 || !ps.stdout) return null;
+  const needle = `--user-data-dir=${profileDir}`;
+  for (const line of ps.stdout.split('\n')) {
+    if (!line.includes(needle) || line.includes(' --type=')) continue;
+    const m = line.match(/--remote-debugging-port=(\d+)/);
+    if (!m) continue;
+    const pidMatch = line.trim().match(/^(\d+)/);
+    return { port: Number(m[1]), pid: pidMatch ? Number(pidMatch[1]) : null };
+  }
+  return null;
+}
+
+async function fetchCdpTabs(port) {
+  const res = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(3000) });
+  if (!res.ok) throw new Error(`CDP /json/list HTTP ${res.status}`);
+  return await res.json();
+}
+
+async function openCdp(wsUrl, timeoutMs = 8000) {
+  const ws = new WebSocket(wsUrl);
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('CDP WebSocket open timeout')), timeoutMs);
+    ws.addEventListener('open', () => { clearTimeout(timer); resolve(); }, { once: true });
+    ws.addEventListener('error', () => { clearTimeout(timer); reject(new Error('CDP WebSocket error')); }, { once: true });
+  });
+  let nextId = 1;
+  const pending = new Map();
+  ws.addEventListener('message', (event) => {
+    let msg;
+    try { msg = JSON.parse(typeof event.data === 'string' ? event.data : String(event.data)); } catch { return; }
+    if (msg?.id && pending.has(msg.id)) {
+      const p = pending.get(msg.id);
+      pending.delete(msg.id);
+      if (msg.error) p.reject(new Error(msg.error.message || JSON.stringify(msg.error)));
+      else p.resolve(msg.result);
+    }
+  });
+  ws.addEventListener('close', () => {
+    for (const [id, p] of pending) { pending.delete(id); p.reject(new Error('CDP closed')); }
+  });
+  const send = (method, params = {}) => new Promise((resolve, reject) => {
+    const id = nextId++;
+    pending.set(id, { resolve, reject });
+    try { ws.send(JSON.stringify({ id, method, params })); } catch (error) { pending.delete(id); reject(error); return; }
+    setTimeout(() => { if (pending.has(id)) { pending.delete(id); reject(new Error(`CDP timeout: ${method}`)); } }, 15000);
+  });
+  return { ws, send, close: () => { try { ws.close(); } catch { /* ignore */ } } };
+}
+
+function jpegPngSize(buf) {
+  if (buf.length > 24 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+    return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+  }
+  if (buf[0] === 0xff && buf[1] === 0xd8) {
+    let i = 2;
+    while (i + 9 < buf.length) {
+      if (buf[i] !== 0xff) { i += 1; continue; }
+      const marker = buf[i + 1];
+      if (marker === 0xd8 || marker === 0xd9 || (marker >= 0xd0 && marker <= 0xd7)) { i += 2; continue; }
+      if (i + 4 > buf.length) break;
+      const len = buf.readUInt16BE(i + 2);
+      if (marker >= 0xc0 && marker <= 0xc3) {
+        return { height: buf.readUInt16BE(i + 5), width: buf.readUInt16BE(i + 7) };
+      }
+      i += 2 + len;
+    }
+  }
+  return null;
+}
+
+async function cdpAttach(options, ctx) {
+  const profileDir = options.profileDir ?? ctx.sdk.ensureProfileDir(options.accountRef);
+  const found = discoverChromeForProfile(profileDir);
+  if (!found) {
+    throw new ctx.sdk.SkillError('browser_not_running', `profile ${options.accountRef} 没有正在运行的 Chrome；请先用 action=login leaveOpen=true 打开并保留窗口`);
+  }
+  let tabs;
+  try { tabs = await fetchCdpTabs(found.port); } catch (error) {
+    throw new ctx.sdk.SkillError('browser_not_running', `无法连接 Chrome CDP 端口 ${found.port}：${error?.message ?? error}`);
+  }
+  const pages = tabs.filter((t) => t && t.type === 'page' && t.webSocketDebuggerUrl);
+  const tab = pages.find((t) => /facebook\.com/i.test(t.url || '')) || pages[0];
+  if (!tab) throw new ctx.sdk.SkillError('browser_not_running', 'Chrome 中没有可操作的页面');
+  const cdp = await openCdp(tab.webSocketDebuggerUrl);
+  return { found, cdp, tab };
+}
+
+async function cdpEvaluate(cdp, expression) {
+  const res = await cdp.send('Runtime.evaluate', { expression, returnByValue: true });
+  return res?.result?.value;
+}
+
+async function cdpShot(cdp) {
+  const metaRaw = await cdpEvaluate(cdp, 'JSON.stringify({url:location.href,title:document.title,innerWidth:window.innerWidth,innerHeight:window.innerHeight,dpr:window.devicePixelRatio||1})');
+  let meta = {};
+  try { meta = JSON.parse(metaRaw || '{}'); } catch { /* ignore */ }
+  const shot = await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 55, captureBeyondViewport: false });
+  const base64 = shot?.data || '';
+  const buf = Buffer.from(base64, 'base64');
+  const dims = jpegPngSize(buf) || { width: meta.innerWidth || 0, height: meta.innerHeight || 0 };
+  return {
+    meta,
+    base64,
+    width: dims.width,
+    height: dims.height,
+    mimeType: 'image/jpeg',
+  };
+}
+
+function parseCdpCommands(commands) {
+  return commands.map((raw, index) => {
+    const parts = raw.trim().split(/\s+/);
+    const op = parts[0].toLowerCase();
+    if (op === 'click') {
+      if (parts.length < 3) throw new Error(`commands[${index}]: click needs x y`);
+      const x = Number(parts[1]); const y = Number(parts[2]);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error(`commands[${index}]: invalid click coords`);
+      const count = parts[3] ? Number(parts[3]) : 1;
+      if (!Number.isInteger(count) || count < 1 || count > 3) throw new Error(`commands[${index}]: invalid click count`);
+      return { op: 'click', x, y, count };
+    }
+    if (op === 'move') {
+      if (parts.length < 3) throw new Error(`commands[${index}]: move needs x y`);
+      const x = Number(parts[1]); const y = Number(parts[2]);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error(`commands[${index}]: invalid move coords`);
+      return { op: 'move', x, y };
+    }
+    if (op === 'wait') {
+      const ms = Number(parts[1]);
+      if (!Number.isFinite(ms) || ms < 0 || ms > 10000) throw new Error(`commands[${index}]: wait ms must be 0-10000`);
+      return { op: 'wait', ms };
+    }
+    if (op === 'type') {
+      const text = raw.slice(raw.indexOf(' ') + 1);
+      if (!text) throw new Error(`commands[${index}]: type needs text`);
+      return { op: 'type', text };
+    }
+    if (op === 'key') {
+      if (parts.length < 2) throw new Error(`commands[${index}]: key needs value`);
+      return { op: 'key', key: parts[1].toLowerCase() };
+    }
+    if (op === 'scroll') {
+      const dx = Number(parts[1]); const dy = Number(parts[2]);
+      if (!Number.isFinite(dx) || !Number.isFinite(dy)) throw new Error(`commands[${index}]: scroll needs dx dy`);
+      return { op: 'scroll', dx, dy };
+    }
+    throw new Error(`commands[${index}]: unsupported command ${op}`);
+  });
+}
+
+const KEY_DEFS = {
+  enter: { key: 'Enter', code: 'Enter', vk: 13, text: '\r' },
+  tab: { key: 'Tab', code: 'Tab', vk: 9 },
+  esc: { key: 'Escape', code: 'Escape', vk: 27 },
+  backspace: { key: 'Backspace', code: 'Backspace', vk: 8 },
+  space: { key: ' ', code: 'Space', vk: 32, text: ' ' },
+};
+
+async function executeCdpCommands(cdp, parsed, scale) {
+  const centerX = Math.round((scale.cssWidth || scale.width) / 2);
+  const centerY = Math.round((scale.cssHeight || scale.height) / 2);
+  const toCss = (v, imgDim, cssDim) => (imgDim > 0 && cssDim > 0 ? v * cssDim / imgDim : v);
+  for (const cmd of parsed) {
+    if (cmd.op === 'click' || cmd.op === 'move') {
+      const x = toCss(cmd.x, scale.width, scale.cssWidth);
+      const y = toCss(cmd.y, scale.height, scale.cssHeight);
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+      if (cmd.op === 'click') {
+        for (let c = 1; c <= (cmd.count || 1); c += 1) {
+          await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: c });
+          await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: c });
+        }
+      }
+    } else if (cmd.op === 'wait') {
+      await new Promise((r) => setTimeout(r, cmd.ms));
+    } else if (cmd.op === 'type') {
+      await cdp.send('Input.insertText', { text: cmd.text });
+    } else if (cmd.op === 'key') {
+      const def = KEY_DEFS[cmd.key];
+      if (!def) throw new Error(`unsupported key: ${cmd.key}`);
+      await cdp.send('Input.dispatchKeyEvent', {
+        type: 'keyDown', key: def.key, code: def.code, windowsVirtualKeyCode: def.vk, nativeVirtualKeyCode: def.vk, text: def.text,
+      });
+      await cdp.send('Input.dispatchKeyEvent', {
+        type: 'keyUp', key: def.key, code: def.code, windowsVirtualKeyCode: def.vk, nativeVirtualKeyCode: def.vk,
+      });
+    } else if (cmd.op === 'scroll') {
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: centerX, y: centerY, deltaX: cmd.dx, deltaY: cmd.dy });
+    }
+    await new Promise((r) => setTimeout(r, 120));
+  }
+}
+
 export async function execute({ params, ctx }) {
   const { sdk, signal } = ctx;
   let options;
@@ -407,6 +612,8 @@ export async function execute({ params, ctx }) {
 
   const profileDir = options.profileDir ?? sdk.ensureProfileDir(options.accountRef);
   let handle = null;
+  let keepOpen = false;
+  let outcome = null;
   try {
     progress(ctx, 5, 'launching browser');
     log(ctx, 'info', `facebook.account_login action=${options.action} accountRef=${options.accountRef} headless=${options.headless}`);
@@ -438,6 +645,45 @@ export async function execute({ params, ctx }) {
       screenshotPath: null,
       checkedAt: new Date().toISOString(),
     };
+
+    if (options.action === 'cdp_shot' || options.action === 'cdp_act' || options.action === 'cdp_close') {
+      if (options.action === 'cdp_close') {
+        const dir = options.profileDir ?? sdk.ensureProfileDir(options.accountRef);
+        const found = discoverChromeForProfile(dir);
+        if (found?.pid) { try { process.kill(found.pid, 'SIGTERM'); } catch { /* ignore */ } }
+        result.status = 'closed';
+        result.message = found?.pid ? `已关闭 profile ${options.accountRef} 的 Chrome（pid ${found.pid}）` : '没有正在运行的 Chrome';
+        return result;
+      }
+      const attached = await cdpAttach(options, ctx);
+      const cdp = attached.cdp;
+      try {
+        if (options.action === 'cdp_act') {
+          const pre = await cdpShot(cdp);
+          const scale = { width: pre.width, height: pre.height, cssWidth: pre.meta.innerWidth || pre.width, cssHeight: pre.meta.innerHeight || pre.height };
+          let parsed;
+          try { parsed = parseCdpCommands(options.commands); } catch (error) {
+            throw new sdk.SkillError('invalid_params', error.message);
+          }
+          await executeCdpCommands(cdp, parsed, scale);
+          await waitMs(ctx, 400);
+        }
+        const shot = await cdpShot(cdp);
+        result.status = 'ok';
+        result.url = shot.meta.url || attached.tab.url || null;
+        result.title = shot.meta.title || null;
+        result.imageWidth = shot.width;
+        result.imageHeight = shot.height;
+        result.cssWidth = shot.meta.innerWidth || shot.width;
+        result.cssHeight = shot.meta.innerHeight || shot.height;
+        result.mimeType = shot.mimeType;
+        result.dataUri = `data:${shot.mimeType};base64,${shot.base64}`;
+        result.message = options.action === 'cdp_act' ? `已执行 ${options.commands.length} 条 CDP 命令并截图` : '已通过 CDP 截图';
+        return result;
+      } finally {
+        try { cdp.close(); } catch { /* ignore */ }
+      }
+    }
 
     if (options.action === 'logout') {
       progress(ctx, 20, '清除 Facebook 会话');
@@ -491,13 +737,19 @@ export async function execute({ params, ctx }) {
       await sdk.abortable(page.context().clearCookies(), signal).catch(() => null);
       await waitMs(ctx, 800);
     }
-    return await loginFlow(page, ctx, options, deadline, result);
+    outcome = await loginFlow(page, ctx, options, deadline, result);
+    if (options.leaveOpen && outcome.status === 'need_human') keepOpen = true;
+    return outcome;
   } catch (error) {
     if (isAbort(error, sdk)) throw error;
     throw toSkillError(error, sdk);
   } finally {
-    try {
-      await handle?.close?.();
-    } catch { /* ignore */ }
+    if (!keepOpen) {
+      try {
+        await handle?.close?.();
+      } catch { /* ignore */ }
+    } else {
+      log(ctx, 'info', 'leaveOpen=true：保留 Chrome 窗口供后续 cdp_shot/cdp_act 操作');
+    }
   }
 }

@@ -70,8 +70,8 @@ export function normalizeParams(raw) {
   const input = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
 
   const actionRaw = typeof input.action === 'string' ? input.action.trim().toLowerCase() : 'check';
-  if (!['check', 'login', 'logout'].includes(actionRaw)) {
-    throw invalid('action must be check, login or logout');
+  if (!['check', 'login', 'logout', 'cdp_shot', 'cdp_act', 'cdp_close'].includes(actionRaw)) {
+    throw invalid('action must be check, login, logout, cdp_shot, cdp_act or cdp_close');
   }
   const action = actionRaw;
 
@@ -92,6 +92,20 @@ export function normalizeParams(raw) {
 
   const headless = asBoolean(input.headless, false, 'headless');
   const force = asBoolean(input.force, false, 'force');
+  const leaveOpen = asBoolean(input.leaveOpen, false, 'leaveOpen');
+
+  let commands = [];
+  if (input.commands !== undefined && input.commands !== null) {
+    if (!Array.isArray(input.commands) || input.commands.length > 50) {
+      throw invalid('commands must be an array of at most 50 strings');
+    }
+    commands = input.commands.map((cmd) => {
+      if (typeof cmd !== 'string' || cmd.trim() === '') throw invalid('commands items must be non-empty strings');
+      const t = cmd.trim();
+      if (t.length > 5000) throw invalid('commands item is too long (max 5000)');
+      return t;
+    });
+  }
   const timeoutMs = Math.min(
     Math.max(asInteger(input.timeoutMs, TIMEOUT_DEFAULT_MS, 'timeoutMs'), TIMEOUT_MIN_MS),
     TIMEOUT_MAX_MS,
@@ -112,6 +126,8 @@ export function normalizeParams(raw) {
     accountRef,
     headless,
     force,
+    leaveOpen,
+    commands,
     verifySeconds,
     timeoutMs,
     artifactDir,

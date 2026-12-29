@@ -97,6 +97,7 @@ skills/<skill-id>/
 | `africar.account_register` | account | **是** | AfriCar 20 个国家站自动注册账号并确认登录；邮箱已注册自动登录，需激活时用 Gmail 网页登录态读取激活邮件 |
 | `proton.account_register` | account | **是** | Proton Mail 账号注册（account.proton.me；用户名在 challenge iframe 内）；默认 dryRun 只填表不提交；口令可取 `~/.ops/secrets/sites.json`；遇到邮箱/手机验证码转 need_human，网络被反滥用拦截（Code 2028）报 rate_limited |
 | `proton.mail_read` | collect | 否 | 只读读取 Proton Mail 网页收件箱（可搜索），抽取邮件中的验证码与链接；未登录/验证挑战抛 need_human/not_logged_in |
+| `outlook.bind_recovery_email` | account | **是** | Hotmail/Outlook 账号绑定备用邮箱（默认 liuhong1.happy@gmail.com）：account.live.com 安全信息页添加电子邮件，自动读 Gmail 验证码确认；可选 newPassword 同时改密；默认 dryRun 只检查 |
 | `drccars.listing_publish` | publish | **是** | DRCCARS（刚果金）法语分类广告发布，提交后待审核 |
 | `video.promo` | transform | 否 | 车辆图片 + ffmpeg 生成竖版营销短视频（可选 BGM/字幕卡） |
 | `video.generate` | transform | 否 | AI 车辆视频生成（三层兜底）：详情页视频直出 → 无视频且图片 >7 张时 DeepSeek 识图 + 一次性生成 15s+ 视频并超分 → AI 失败/图片不足时本机 ffmpeg 多种运镜/转场轮播兜底；输出 videoPath 供 social.video_publish 使用（0.2.0） |

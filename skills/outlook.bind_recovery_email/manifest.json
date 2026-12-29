@@ -1,0 +1,190 @@
+{
+  "schemaVersion": 1,
+  "id": "outlook.bind_recovery_email",
+  "version": "0.1.0",
+  "name": "Outlook/Hotmail 绑定备用邮箱",
+  "summary": "给 Hotmail/Outlook 账号绑定备用邮箱（默认 liuhong1.happy@gmail.com），自动读取 Gmail 验证码；可选同时修改密码。",
+  "description": "在持久 Chrome profile（默认 accountRef=outlook-main，建议按邮箱传 outlook-<localpart>）中登录 Microsoft 账号并打开 account.live.com/proofs/Manage：未登录时用 email/password（password 缺省从终端本机 ~/.ops/secrets/sites.json 按邮箱匹配读取）走 login.live.com 登录，自动跳过 passkey 引导与「保持登录」提示；若页面是「帮助保护你的帐户」引导页，点「添加电子邮件」填入 backupEmail 并发送验证码；若「证明你的身份的方法」中已出现 backupEmail 则幂等返回 already_bound。验证码优先用任务参数 code，否则用本机 Gmail 网页登录态持久 profile（gmailProfile 指定，缺省依次尝试 gmail-main、youtube-main）搜索 from:microsoft 最近一天的邮件，按备用邮箱脱敏地址（如 li**y@gmail.com）匹配目标账号并从最新一封邮件抽取 6 位安全代码，填入 #codeEntry-0..5 后在安全信息页回查备用邮箱确认。newPassword 非空时绑定完成后打开 account.live.com/password/Change 改密（8–16 位）并确认表单消失。dryRun 默认 true：只检查登录态与是否已绑定，不点添加、不发验证码、不改密。口令只在内存中使用，不写日志/不返回结果。错误码：invalid_params、missing_credentials、browser_launch_failed、page_load_timeout、login_failed、need_human、code_read_failed、code_rejected、bind_failed、password_change_failed、selector_timeout。",
+  "icon": "icon.svg",
+  "category": "account",
+  "tags": [
+    "outlook",
+    "hotmail",
+    "microsoft",
+    "邮箱",
+    "备用邮箱",
+    "账号",
+    "gmail",
+    "有副作用"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://account.live.com/proofs/Manage",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": true,
+  "accountRef": "outlook-main",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 600000,
+    "maxMs": 1800000
+  },
+  "params": [
+    {
+      "name": "email",
+      "type": "string",
+      "required": true,
+      "description": "要绑定备用邮箱的 Hotmail/Outlook 账号（如 xxx@hotmail.com）"
+    },
+    {
+      "name": "password",
+      "type": "string",
+      "required": false,
+      "description": "可选当前口令；未传时从终端本机 ~/.ops/secrets/sites.json 按邮箱匹配读取。只在内存中使用，不写日志/不返回结果"
+    },
+    {
+      "name": "backupEmail",
+      "type": "string",
+      "required": false,
+      "default": "liuhong1.happy@gmail.com",
+      "description": "备用邮箱地址，默认 liuhong1.happy@gmail.com；验证码邮件会发到这里"
+    },
+    {
+      "name": "newPassword",
+      "type": "string",
+      "required": false,
+      "description": "可选：绑定完成后把账号口令改为该值（8–16 位）；不传则不改密"
+    },
+    {
+      "name": "code",
+      "type": "string",
+      "required": false,
+      "description": "可选：人工提供验证码（4–10 位数字）；不传时自动从 Gmail 网页登录态读取"
+    },
+    {
+      "name": "gmailProfile",
+      "type": "string",
+      "required": false,
+      "description": "可选：读取验证码的持久 Chrome profile 名；留空依次尝试 gmail-main、youtube-main"
+    },
+    {
+      "name": "accountRef",
+      "type": "string",
+      "required": false,
+      "description": "可选持久 Chrome profile 名（A-Za-z0-9_-）；建议每个邮箱用一个（如 outlook-<localpart>），缺省 outlook-main"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "默认 true：只检查登录与绑定状态，不发送验证码、不改密；显式 false 才执行"
+    },
+    {
+      "name": "headless",
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "是否无头运行，默认 false（遇到人工验证时有头窗口可操作）"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 600000,
+      "description": "执行预算，默认 600000，范围 30000–1800000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "accountRef",
+      "type": "string",
+      "description": "本次使用的持久 profile 名称"
+    },
+    {
+      "name": "email",
+      "type": "string",
+      "description": "操作的 Hotmail/Outlook 账号"
+    },
+    {
+      "name": "backupEmail",
+      "type": "string",
+      "description": "绑定/检查的备用邮箱"
+    },
+    {
+      "name": "status",
+      "type": "enum(bound,already_bound,dry_run_ready)",
+      "description": "绑定结果：bound=本次绑定成功；already_bound=已绑定；dry_run_ready=仅检查"
+    },
+    {
+      "name": "alreadyBound",
+      "type": "boolean",
+      "description": "安全信息页中是否已存在该备用邮箱"
+    },
+    {
+      "name": "passwordChanged",
+      "type": "boolean",
+      "description": "本次是否完成了改密"
+    },
+    {
+      "name": "codeSource",
+      "type": "enum(param,gmail)",
+      "description": "验证码来源；未使用验证码为 null"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "description": "本次是否只预览未提交"
+    },
+    {
+      "name": "nextStep",
+      "type": "string",
+      "description": "下一步提示；无则为 null"
+    },
+    {
+      "name": "checkedAt",
+      "type": "string(datetime)",
+      "description": "完成时间（ISO 8601）"
+    },
+    {
+      "name": "screenshot",
+      "type": "string",
+      "description": "关键状态截图文件名（artifactDir 内）；无截图为 null"
+    }
+  ],
+  "permissions": [
+    "network:login.live.com",
+    "network:account.live.com",
+    "network:mail.google.com",
+    "disk:artifact",
+    "account:outlook-main"
+  ],
+  "sites": [
+    "login.live.com",
+    "account.live.com",
+    "outlook.live.com",
+    "live.com",
+    "hotmail.com",
+    "mail.google.com"
+  ],
+  "install": {
+    "source": "market",
+    "verified": true,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  },
+  "files": [
+    "icon.svg",
+    "src/lib.mjs",
+    "src/skill.mjs"
+  ]
+}

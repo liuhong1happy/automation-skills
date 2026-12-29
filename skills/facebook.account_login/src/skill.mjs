@@ -1,4 +1,4 @@
-// skill: facebook.account_login@0.1.4
+// skill: facebook.account_login@0.1.5
 //
 // Facebook 账号登录/登出/登录态检查（用终端持久 Chrome profile，默认 facebook-main）。
 //   - check：只读打开 /me，返回是否已登录、profile 名称与 id；
@@ -28,7 +28,7 @@ import {
 } from './params.mjs';
 
 export const id = 'facebook.account_login';
-export const version = '0.1.4';
+export const version = '0.1.5';
 
 const FB_ME_URL = 'https://www.facebook.com/me';
 const FB_LOGIN_URL = 'https://www.facebook.com/login';
@@ -618,6 +618,7 @@ async function spawnPersistentChrome(profileDir, url, ctx) {
   const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
   const port = await freeTcpPort();
   const helperPath = path.join(os.tmpdir(), `ops-fb-chrome-keeper-${process.getuid?.() ?? 0}.cjs`);
+  const logPath = path.join(os.tmpdir(), 'ops-fb-chrome-keeper.log');
   const source = `const { spawn } = require('node:child_process');
 const [chrome, profileDir, port, url] = process.argv.slice(2);
 const args = [
@@ -634,8 +635,11 @@ const args = [
   '--disable-renderer-backgrounding',
   url || 'about:blank',
 ];
-const child = spawn(chrome, args, { stdio: 'ignore' });
-child.on('exit', () => process.exit(0));
+const fs = require('node:fs');
+const logFd = fs.openSync(${JSON.stringify(logPath)}, 'a');
+const child = spawn(chrome, args, { stdio: ['ignore', logFd, logFd] });
+child.on('error', (e) => { fs.writeSync(logFd, 'spawn error: ' + (e && e.stack || e) + '\\n'); process.exit(1); });
+child.on('exit', (code, sig) => { try { fs.writeSync(logFd, 'chrome exit code=' + code + ' sig=' + sig + '\\n'); } catch {} process.exit(0); });
 setInterval(() => {}, 1 << 30);
 `;
   fsSync.writeFileSync(helperPath, source, { mode: 0o600 });
@@ -647,6 +651,7 @@ setInterval(() => {}, 1 << 30);
     stdio: 'ignore',
   });
   child.unref();
+  await new Promise((resolve) => { try { fsSync.appendFileSync(logPath, `spawn helper pid=${child.pid} port=${port} profile=${profileDir} urlLen=${(url || '').length}\n`); } catch {} setTimeout(resolve, 1500); });
   log(ctx, 'info', `已启动脱离任务进程组的持久 Chrome（pid ${child.pid}，CDP 端口 ${port}），供 cdp_shot/cdp_act 使用`);
   return { port, helperPid: child.pid };
 }
@@ -808,6 +813,7 @@ export async function execute({ params, ctx }) {
         const spawned = await spawnPersistentChrome(profileDir, currentUrl, ctx);
         outcome.persistentChrome = { port: spawned.port, profileDir };
       } catch (error) {
+        outcome.persistentChromeError = String(error?.message ?? error);
         log(ctx, 'warn', `spawn persistent chrome failed: ${error?.message ?? error}`);
       }
     } else if (options.leaveOpen && outcome.status === 'logged_in') {

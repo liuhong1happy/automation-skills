@@ -25,7 +25,7 @@ import {
 } from './params.mjs';
 
 export const id = 'system.screenshot';
-export const version = '0.1.2';
+export const version = '0.1.3';
 
 const SCREENCAPTURE_BIN = '/usr/sbin/screencapture';
 const PS_BIN = '/bin/ps';
@@ -66,6 +66,41 @@ function signedHelperPath() {
   }
   return null;
 }
+
+const OPEN_BIN = '/usr/bin/open';
+
+function isSignedHelperBin(bin) {
+  const signed = signedHelperPath();
+  return Boolean(signed && bin === signed);
+}
+
+// Run the native helper inside the signed Automation Runner.app via
+// LaunchServices so macOS TCC attributes Accessibility/Screen Recording to
+// the app (one authorization, stable across terminal upgrades).
+function runSignedHelper(bin, mode, args, options = {}) {
+  const suffix = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const outFile = path.join(os.tmpdir(), `ops-helper-${mode}-${suffix}.out`);
+  const inFile = options.stdin ? path.join(os.tmpdir(), `ops-helper-${mode}-${suffix}.in`) : null;
+  if (inFile) fs.writeFileSync(inFile, String(options.stdin), 'utf8');
+  const appBundle = path.dirname(path.dirname(path.dirname(bin)));
+  const openArgs = ['-n', '-W', '-g', '-a', appBundle, '--args', '--helper', mode, '--out', outFile];
+  if (inFile) openArgs.push('--in', inFile);
+  openArgs.push(...args);
+  const run = spawnSync(OPEN_BIN, openArgs, {
+    encoding: 'utf8',
+    timeout: options.timeoutMs ?? 20000,
+    maxBuffer: 2 * 1024 * 1024,
+  });
+  let stdout = '';
+  try { stdout = fs.readFileSync(outFile, 'utf8'); } catch { /* ignore */ }
+  try { fs.unlinkSync(outFile); } catch { /* ignore */ }
+  if (inFile) { try { fs.unlinkSync(inFile); } catch { /* ignore */ } }
+  const result = { status: run.status ?? 0, stdout, stderr: run.stderr || '' };
+  if (run.error) result.error = run.error;
+  else if (run.status !== 0 && !stdout) result.error = new Error((run.stderr || `open exit=${run.status}`).trim());
+  return result;
+}
+
 
 function log(ctx, level, message) {
   try { ctx.log(level, message); } catch { /* ignore */ }
@@ -328,9 +363,8 @@ async function captureDesktop(opts, ctx) {
   }
   progress(ctx, 40, '截取整屏');
   const res = signed
-    ? spawnSync(signed, ['--helper', 'capture', outPath], {
-        encoding: 'utf8',
-        timeout: Math.min(opts.timeoutMs, 20000),
+    ? runSignedHelper(signed, 'capture', [outPath], {
+        timeoutMs: Math.min(opts.timeoutMs, 20000),
       })
     : spawnSync(SCREENCAPTURE_BIN, ['-x', '-t', 'png', outPath], {
         encoding: 'utf8',
@@ -339,7 +373,7 @@ async function captureDesktop(opts, ctx) {
   if (res.error) {
     throw new sdk.SkillError('desktop_capture_failed', `screencapture 执行失败：${errMsg(res.error)}`);
   }
-  if (res.status !== 0) {
+  if (res.status !== 0 || (signed && !fs.existsSync(outPath))) {
     const detail = `${res.stderr || ''} ${res.stdout || ''}`.trim();
     if (/could not create image from display|screen recording|not authorized|permission/i.test(detail)) {
       throw new sdk.SkillError(

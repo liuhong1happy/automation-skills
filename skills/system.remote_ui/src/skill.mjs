@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { InputError, describeCommands, helperInvocation, normalizeParams } from './params.mjs';
 
 export const id = 'system.remote_ui';
-export const version = '0.1.3';
+export const version = '0.1.4';
 
 const CLANG_BIN = '/usr/bin/clang';
 const HELPER_NAME = 'ops-remote-ui';
@@ -83,6 +83,41 @@ function signedHelperPath() {
   return null;
 }
 
+
+const OPEN_BIN = '/usr/bin/open';
+
+function isSignedHelperBin(bin) {
+  const signed = signedHelperPath();
+  return Boolean(signed && bin === signed);
+}
+
+// Run the native helper inside the signed Automation Runner.app via
+// LaunchServices so macOS TCC attributes Accessibility/Screen Recording to
+// the app (one authorization, stable across terminal upgrades).
+function runSignedHelper(bin, mode, args, options = {}) {
+  const suffix = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const outFile = path.join(os.tmpdir(), `ops-helper-${mode}-${suffix}.out`);
+  const inFile = options.stdin ? path.join(os.tmpdir(), `ops-helper-${mode}-${suffix}.in`) : null;
+  if (inFile) fs.writeFileSync(inFile, String(options.stdin), 'utf8');
+  const appBundle = path.dirname(path.dirname(path.dirname(bin)));
+  const openArgs = ['-n', '-W', '-g', '-a', appBundle, '--args', '--helper', mode, '--out', outFile];
+  if (inFile) openArgs.push('--in', inFile);
+  openArgs.push(...args);
+  const run = spawnSync(OPEN_BIN, openArgs, {
+    encoding: 'utf8',
+    timeout: options.timeoutMs ?? 20000,
+    maxBuffer: 2 * 1024 * 1024,
+  });
+  let stdout = '';
+  try { stdout = fs.readFileSync(outFile, 'utf8'); } catch { /* ignore */ }
+  try { fs.unlinkSync(outFile); } catch { /* ignore */ }
+  if (inFile) { try { fs.unlinkSync(inFile); } catch { /* ignore */ } }
+  const result = { status: run.status ?? 0, stdout, stderr: run.stderr || '' };
+  if (run.error) result.error = run.error;
+  else if (run.status !== 0 && !stdout) result.error = new Error((run.stderr || `open exit=${run.status}`).trim());
+  return result;
+}
+
 function helperPrefix(bin) {
   return signedHelperPath() && bin === signedHelperPath() ? ['--helper', 'remote-ui'] : [];
 }
@@ -139,7 +174,9 @@ async function ensureHelper(ctx) {
 
 function runHelper(ctx, bin, args, stdin = '', timeoutMs = 15000) {
   const { sdk } = ctx;
-  const res = spawnSync(bin, [...helperPrefix(bin), ...args], { input: stdin, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024 });
+  const res = isSignedHelperBin(bin)
+    ? runSignedHelper(bin, 'remote-ui', args, { stdin, timeoutMs })
+    : spawnSync(bin, args, { input: stdin, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024 });
   if (res.error) throw new sdk.SkillError('helper_failed', `执行 ops-remote-ui 失败：${errMsg(res.error)}`);
   const lines = String(res.stdout ?? '').trim().split(/\r?\n/).filter(Boolean);
   let parsed = null;
@@ -173,10 +210,11 @@ function captureDesktop(ctx, artifactDir, fileName) {
   const outPath = path.join(artifactDir, fileName);
   const tmpRaw = path.join(artifactDir, `raw-${process.pid}-${Date.now()}.png`);
   const res = signed
-    ? spawnSync(signed, ['--helper', 'capture', tmpRaw], { encoding: 'utf8', timeout: 20000 })
+    ? runSignedHelper(signed, 'capture', [tmpRaw], { timeoutMs: 20000 })
     : spawnSync(SCREENCAPTURE_BIN, ['-x', '-t', 'png', tmpRaw], { encoding: 'utf8', timeout: 20000 });
   if (res.error) throw new sdk.SkillError('desktop_capture_failed', `screencapture 执行失败：${errMsg(res.error)}`);
-  if (res.status !== 0) {
+  const signedCaptureMissing = Boolean(signed) && !fs.existsSync(tmpRaw);
+  if (res.status !== 0 || signedCaptureMissing) {
     const detail = `${res.stderr || ''} ${res.stdout || ''}`.trim();
     if (/could not create image from display|screen recording|not authorized|permission/i.test(detail)) {
       throw new sdk.SkillError('screen_permission_denied', '当前进程没有屏幕录制权限（macOS TCC）：请在终端 GUI 的 系统设置 → 隐私与安全性 → 屏幕录制 中授权 Automation Runner（或 ops-runner）后重试');

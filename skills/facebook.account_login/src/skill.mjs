@@ -1,4 +1,4 @@
-// skill: facebook.account_login@0.1.0
+// skill: facebook.account_login@0.1.1
 //
 // Facebook 账号登录/登出/登录态检查（用终端持久 Chrome profile，默认 facebook-main）。
 //   - check：只读打开 /me，返回是否已登录、profile 名称与 id；
@@ -26,7 +26,7 @@ import {
 } from './params.mjs';
 
 export const id = 'facebook.account_login';
-export const version = '0.1.0';
+export const version = '0.1.1';
 
 const FB_ME_URL = 'https://www.facebook.com/me';
 const FB_LOGIN_URL = 'https://www.facebook.com/login';
@@ -65,14 +65,27 @@ async function waitMs(ctx, ms) {
 }
 
 async function navigate(page, url, ctx, deadline, label) {
-  try {
-    await ctx.sdk.abortable(
-      page.goto(url, { waitUntil: 'domcontentloaded', timeout: timeoutFor(deadline) }),
-      ctx.signal,
-    );
-  } catch (error) {
-    if (isAbort(error, ctx.sdk)) throw error;
-    throw new ctx.sdk.SkillError('page_load_timeout', `打开 ${label} 失败：${error?.message ?? error}`);
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      await ctx.sdk.abortable(
+        page.goto(url, { waitUntil: 'domcontentloaded', timeout: timeoutFor(deadline) }),
+        ctx.signal,
+      );
+      return;
+    } catch (error) {
+      if (isAbort(error, ctx.sdk)) throw error;
+      const message = error?.message ?? String(error);
+      // Facebook 在清 cookie / 重定向时偶发 ERR_ABORTED；页面通常已经跳到目标或登录页。
+      if (/ERR_ABORTED/i.test(message) && attempt === 0) {
+        await waitMs(ctx, 800);
+        try {
+          const current = new URL(page.url());
+          if (/(^|\.)facebook\.com$/i.test(current.hostname)) return;
+        } catch { /* ignore */ }
+        continue;
+      }
+      throw new ctx.sdk.SkillError('page_load_timeout', `打开 ${label} 失败：${message}`);
+    }
   }
 }
 

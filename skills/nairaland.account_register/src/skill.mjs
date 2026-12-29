@@ -1,4 +1,4 @@
-// skill: nairaland.account_register@0.1.2
+// skill: nairaland.account_register@0.1.3
 //
 // 用邮箱在 Nairaland（nairaland.com）注册账号。流程分两步（可合在一次任务里）：
 //   1. submit_email：打开 https://www.nairaland.com/confirm_email → 填邮箱提交 →
@@ -39,7 +39,7 @@ import {
 } from './lib.mjs';
 
 export const id = 'nairaland.account_register';
-export const version = '0.1.2';
+export const version = '0.1.3';
 
 const CHALLENGE_GRACE_MS = 60000;
 const CHALLENGE_SELECTOR =
@@ -346,10 +346,15 @@ async function submitEmail(ctx, page, options, deadline) {
     if (Date.now() >= end) break;
   }
   await saveScreenshot(page, options, 'nairaland-submit-unconfirmed.png');
-  throw new sdk.SkillError(
+  const err = new sdk.SkillError(
     'need_human',
     '提交邮箱后未出现 Please Check Your E-Mail（可能被 Cloudflare 拦截或页面改版），请人工打开确认页检查后重试',
   );
+  if (await isChallenged(page)) {
+    err.challengeTimeout = true;
+    err.targetUrl = page.url() || CONFIRM_EMAIL_URL;
+  }
+  throw err;
 }
 
 async function locateRegisterForm(page) {

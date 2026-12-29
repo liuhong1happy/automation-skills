@@ -117,6 +117,7 @@ export function normalizeParams(raw) {
     gmailProfile,
     autoActivate: asBoolean(input.autoActivate, true),
     headless: asBoolean(input.headless, false),
+    leaveOpen: asBoolean(input.leaveOpen, true),
     activationTimeoutSec,
     timeoutMs,
   };
@@ -375,4 +376,22 @@ export function maskEmail(email) {
 
 export function isAfricarConfig(config) {
   return Boolean(config && SITES[config.key]);
+}
+
+
+export function buildRemoteUiHint({ site, domain, accountRef, url } = {}) {
+  return {
+    site,
+    domain,
+    accountRef,
+    url: url || null,
+    steps: [
+      '注册 skill 已结束，并把有头 Chrome 窗口保留在终端桌面（使用该站持久 profile）',
+      '对同一终端调用 system.remote_ui action=observe 获取整屏截图',
+      '识别 Cloudflare/Turnstile 验证框后调用 system.remote_ui action=act，commands 中用 click 完成验证',
+      `验证通过后重新执行 africar.account_register site=${site || '<site>'} accountRef=${accountRef || '<accountRef>'}（会关闭保留窗口并继续注册）`,
+    ],
+    observeParams: { action: 'observe', dryRun: true },
+    actExample: { action: 'act', commands: ['click 272 430', 'wait 6000'], dryRun: false },
+  };
 }

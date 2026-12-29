@@ -64,9 +64,11 @@
 ## Cloudflare 站点（carghana / carcameroun 等）
 
 遇到 Cloudflare 托管挑战（页面一直显示“正在进行安全验证”或“请稍候…”）时：
-1. 先不要连接自动化：用普通有头 Chrome 打开该站点并保持窗口，等待约 30–60 秒，挑战会自动通过并写入 `cf_clearance` 到 profile；
-2. 关闭该窗口后，以 `headless=false` 重新运行本 skill，即可直接进入表单完成注册；
-3. 若挑战是交互式 Turnstile 验证框，仍需人工在窗口里点一次（skill 会等待最多 150 秒），不要在脚本里模拟点击。
+1. 有头模式（`headless=false`）会先等待约 12 秒尝试自动通过；
+2. 仍未通过时，skill 会关闭本次浏览器，并启动一个**脱离任务进程组的持久 Chrome 窗口**停在验证页，返回 `need_human`（result 内附 `persistentChrome` 与 `remoteUi`）；
+3. 对同一终端调用 `system.remote_ui observe` 截图 → `act` 点击 Turnstile 验证框；
+4. 验证通过后重新运行本 skill（相同 `site`/`accountRef`）：skill 会先关闭保留窗口并继续注册，`cf_clearance` 保存在 profile 中。
+5. `headless=true` 时遇到挑战直接返回 `need_human`。
 
 ## 测试
 

@@ -39,6 +39,7 @@ test('normalizeParams validates site/email and applies defaults', () => {
   assert.equal(p.gmailProfile, 'gmail-main');
   assert.equal(p.autoActivate, true);
   assert.equal(p.headless, false);
+  assert.equal(p.leaveOpen, true);
   assert.equal(p.activationTimeoutSec, 120);
   assert.equal(p.timeoutMs, 300000);
 

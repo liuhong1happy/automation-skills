@@ -10,6 +10,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import {
+  extractCreationRateLimitError,
+  extractNameValidationError,
   findCreatedPage,
   isAuthPath,
   matchLoginRequired,
@@ -481,6 +483,28 @@ export async function registerPage(page, ctx, options) {
     steps.push({ step: 'click_final_create', value: directCreateLabel });
     log(ctx, 'info', `clicked final create: ${directCreateLabel}`);
     await waitMs(ctx, 6000);
+    // 新版创建页在点击按钮后才显示名称/类别校验错误；此时仍在 /pages/create 且未创建，
+    // 返回明确的可重试错误（附 Facebook 建议名），不要误报 need_human。
+    const afterState = await readState(page, ctx);
+    let pathname = '';
+    try { pathname = new URL(page.url()).pathname; } catch { pathname = ''; }
+    if (/^\/pages\/create/i.test(pathname)) {
+      const rateLimited = extractCreationRateLimitError(afterState.bodyText);
+      if (rateLimited) {
+        throw new sdk.SkillError(
+          'rate_limited',
+          `Facebook 暂时限制创建公共主页：${rateLimited}；主页未创建，请稍后再试（不要立即重复提交）`,
+        );
+      }
+      const nameError = extractNameValidationError(afterState.bodyText);
+      if (nameError) {
+        const hint = nameError.suggestedName ? `；Facebook 建议名称「${nameError.suggestedName}」` : '';
+        throw new sdk.SkillError(
+          'page_name_invalid',
+          `Facebook 拒绝公共主页名称「${options.pageName}」：${nameError.message}${hint}；主页未创建，可用修正后的名称重试`,
+        );
+      }
+    }
   } else {
     continueLabel = await clickVisibleButton(page, ctx, TEXT_ACTION_RE);
     if (!continueLabel) {

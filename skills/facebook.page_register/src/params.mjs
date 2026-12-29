@@ -205,6 +205,29 @@ export function pickCategoryOption(options, wanted) {
 }
 
 /** 从链接 / URL 中解析 Facebook 公共主页 id（/profile.php?id=... 或 /<slug>-<digits>）。 */
+
+/** 解析创建页的公共主页名称校验错误（如 Facebook 拒绝大小写写法并给出建议名）。 */
+export function extractNameValidationError(text) {
+  if (typeof text !== 'string' || text.trim() === '') return null;
+  const re = /名称\s*[“"]([^”"]+)[”"]\s*无效[^。]*。?\s*(?:我们建议使用\s*[“"]([^”"]+)[”"])?|输入公共主页名称(?:（必填）)?无效|名称[^。]{0,40}无效|name[^.]{0,40}invalid|invalid name/i;
+  const match = text.match(re);
+  if (!match) return null;
+  const raw = match[0].replace(/\s+/g, ' ').trim().slice(0, 200);
+  const suggested = text.match(/建议使用\s*[“"]([^”"]+)[”"]|we suggest[^“"]*[“"]([^”"]+)[”"]/i);
+  return {
+    message: raw,
+    rejectedName: match[1] ? String(match[1]).trim() : null,
+    suggestedName: suggested ? String(suggested[1] || suggested[2] || '').trim() || null : null,
+  };
+}
+
+/** 识别 Facebook 临时创建限制（如「你近期创建的公共主页数量过多，请稍后再试」）。 */
+export function extractCreationRateLimitError(text) {
+  if (typeof text !== 'string' || text.trim() === '') return null;
+  const match = text.match(/你近期创建的公共主页数量过多[^。]*。?|创建(?:的)?公共主页数量过多[^。]*。?|you(?:'ve| have) created too many (?:pages|profiles)[^.]*\.?|too many (?:pages|profiles) created recently[^.]*\.?/i);
+  return match ? match[0].replace(/\s+/g, ' ').trim().slice(0, 200) : null;
+}
+
 export function extractPageId(raw) {
   const text = String(raw ?? '');
   const q = text.match(/[?&]id=(\d{5,})/);

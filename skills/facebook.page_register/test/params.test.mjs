@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import {
   InputError,
   buildResult,
+  extractCreationRateLimitError,
+  extractNameValidationError,
   extractPageId,
   findCreatedPage,
   isAuthPath,
@@ -121,4 +123,25 @@ test('buildResult: stable shape', () => {
   assert.equal(r.bio, 'hello');
   assert.equal(r.website, 'https://example.com/');
   assert.equal(r.message, 'ok');
+});
+
+test('extractNameValidationError: parses invalid name and suggestion', () => {
+  const text = '名称“SinoAutoCars”无效。我们建议使用“Sinoautocars”。 输入公共主页名称（必填）无效。';
+  const err = extractNameValidationError(text);
+  assert.ok(err);
+  assert.equal(err.suggestedName, 'Sinoautocars');
+  assert.match(err.message, /无效/);
+  const simple = extractNameValidationError('输入公共主页名称（必填）无效。');
+  assert.ok(simple);
+  assert.equal(simple.suggestedName, null);
+  assert.equal(extractNameValidationError('创建公共主页'), null);
+  assert.equal(extractNameValidationError(''), null);
+});
+
+test('extractCreationRateLimitError: detects temporary creation limit', () => {
+  const msg = '输入类别（必填）有效。 你近期创建的公共主页数量过多，请稍后再试。';
+  assert.match(extractCreationRateLimitError(msg), /数量过多/);
+  assert.match(extractCreationRateLimitError("You've created too many Pages recently. Please try again later."), /too many/i);
+  assert.equal(extractCreationRateLimitError('创建公共主页'), null);
+  assert.equal(extractCreationRateLimitError(''), null);
 });

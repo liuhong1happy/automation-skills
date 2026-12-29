@@ -336,6 +336,19 @@ test('BRAND_FALLBACK_ALIASES：极氪在非洲站回退到 Zeekr / Geely', () =>
   assert.equal(matched?.text, 'Geely');
 });
 
+test('MODEL_FALLBACK_ALIASES：极氪 9X 在缺车型的站点回退到 Geely Atlas', () => {
+  const fallback = MODEL_FALLBACK_ALIASES['zeekr 9x 2026款'];
+  assert.deepEqual(fallback, ['atlas']);
+  const geelyModels = [
+    { value: '1', text: 'Atlas' }, { value: '2', text: 'Emgrand 7' },
+    { value: '3', text: 'Emgrand X7' }, { value: '4', text: 'GC9' },
+  ];
+  const matched = fallback
+    .map((alias) => matchOption(geelyModels, [alias], { contains: false }))
+    .find(Boolean);
+  assert.equal(matched?.text, 'Atlas');
+});
+
 test('MODEL_FALLBACK_ALIASES：Tank 300 在缺车型的站点回退到同源越野车型', () => {
   const fallback = MODEL_FALLBACK_ALIASES['tank 300'];
   assert.ok(Array.isArray(fallback) && fallback.length > 0);

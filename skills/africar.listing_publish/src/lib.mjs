@@ -136,6 +136,10 @@ export const BRAND_FALLBACK_ALIASES = Object.freeze({
 // 按 `<make> <model>` 小写归一作为键，值为按优先级排列的别名。
 export const MODEL_FALLBACK_ALIASES = Object.freeze({
   'tank 300': Object.freeze(['hover h5', 'hover h6', 'hover h3', 'h9', 'h6']),
+  // 极氪 9X 在非洲站 Geely 车型库里没有对应项，回退到同品牌 SUV 车型 Atlas；
+  // 具体型号仍保留在标题和正文中。
+  'zeekr 9x': Object.freeze(['atlas']),
+  'zeekr 9x 2026款': Object.freeze(['atlas']),
 });
 
 export const FUEL_ALIASES = Object.freeze({

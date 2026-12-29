@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { InputError, describeCommands, helperInvocation, normalizeParams } from './params.mjs';
 
 export const id = 'system.remote_ui';
-export const version = '0.1.2';
+export const version = '0.1.3';
 
 const CLANG_BIN = '/usr/bin/clang';
 const HELPER_NAME = 'ops-remote-ui';
@@ -49,6 +49,18 @@ function pngSize(buffer) {
   return { width, height };
 }
 
+function versionAtLeast(installed, minimum) {
+  const parse = (raw) => String(raw || '').trim().replace(/^v/, '').split('.').map((p) => Number.parseInt(p, 10) || 0);
+  const a = parse(installed);
+  const b = parse(minimum);
+  for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
+    const x = a[i] ?? 0;
+    const y = b[i] ?? 0;
+    if (x !== y) return x > y;
+  }
+  return true;
+}
+
 function signedHelperPath() {
   if (process.platform !== 'darwin') return null;
   const candidates = [
@@ -57,7 +69,16 @@ function signedHelperPath() {
     path.join(os.homedir(), 'Applications/Automation Runner.app/Contents/MacOS/automation-runner'),
   ].filter(Boolean);
   for (const candidate of candidates) {
-    try { if (fs.statSync(candidate).isFile()) return candidate; } catch { /* ignore */ }
+    try {
+      if (!fs.statSync(candidate).isFile()) continue;
+      const infoBase = path.join(path.dirname(path.dirname(candidate)), 'Info');
+      const r = spawnSync('/usr/bin/defaults', ['read', infoBase, 'CFBundleShortVersionString'], {
+        encoding: 'utf8',
+        timeout: 3000,
+      });
+      const installed = String(r.stdout || '').trim();
+      if (r.status === 0 && versionAtLeast(installed, '0.3.2')) return candidate;
+    } catch { /* ignore */ }
   }
   return null;
 }

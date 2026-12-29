@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "system.input",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "name": "系统键鼠模拟",
   "summary": "在 macOS 终端用 CoreGraphics CGEvent 模拟鼠标移动/点击/拖拽/滚动与键盘输入；默认 dryRun 只校验不投递，需辅助功能权限。",
   "description": "在 macOS 终端本地模拟键鼠输入，定位为 RustDesk 式的键鼠注入能力（不是注册虚拟 HID 设备——真正虚拟键鼠需要 Apple 签名的 DriverKit 系统扩展，本 skill 不做，也不尝试绕过权限）。实现：skill 首次运行时用 /usr/bin/clang 编译内置的 Objective-C helper（CGEventPost）到 ~/.ops/bin/ops-input 并缓存；后续执行复用同一路径，便于 TCC 授权持久化。动作：status（返回 helper 路径、trusted 辅助功能权限、screenRecording 屏幕录制权限，不投递事件）；request_permission（调用 AXIsProcessTrustedWithOptions(prompt=true) 触发系统授权提示）；move/click/drag/scroll/type/key。输入类动作默认 dryRun=true：只校验参数并返回计划（type 只返回 textLength，不回显文本），不投递任何事件；显式 dryRun=false 才执行。执行前检查辅助功能权限，缺失时返回 accessibility_not_granted 并提示在 系统设置 → 隐私与安全性 → 辅助功能 授权（SSH/sidecar 会话通常需要先通过 GUI 授权 ops-runner/ops-input/sshd 中的实际责任进程）。坐标使用全局屏幕逻辑点（左上角原点，Retina 屏幕截图像素可能为 2 倍）；浏览器内操作优先使用 Playwright/CDP，本 skill 用于原生 GUI。type 通过 Unicode 键盘事件输入并支持换行/制表符；key 支持常用按键名（enter/tab/esc/space/backspace/delete/方向键/Home/End/PageUp/PageDown/F1-F12/单字符字母数字符号）或 0–127 的 macOS virtual keyCode，可带 cmd/shift/alt/ctrl 修饰键。\n\n错误码：invalid_params（参数校验失败）、unsupported_platform（非 macOS）、compiler_missing（缺少 clang）、helper_source_missing、helper_compile_failed、helper_failed、accessibility_not_granted。",

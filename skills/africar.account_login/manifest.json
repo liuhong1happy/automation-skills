@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "africar.account_login",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "name": "AfriCar 国家站登录自检与人工验证协作",
   "summary": "检查 AfriCar 20 个国家站及 CarYange 的持久 profile 登录态；可自动用本机保存凭据登录，遇 Cloudflare/验证码保持有头 Chrome 等待 system.remote_ui 人工验证。",
   "description": "对 AfriCar Group 20 个国家站 + CarYange（21 站：cargambia/carlib...）做登录自检与登录修复。action=check：逐站用持久 Chrome profile（默认 africar-<site>）打开 /<lang>/dashboard，只读判断登录态，不提交凭据；site=all 时逐站汇总 logged_in/logged_out/need_human。action=login：未登录时从本机 ~/.ops/secrets/sites.json 读取对应站/registration/同邮箱 AfriCar 条目口令（也可由任务参数 password 临时传入），打开登录页填写并勾选「记住我」提交，随后回 dashboard 复核退出链接。遇到 Cloudflare/Turnstile/验证码：单站 + headless=false + verifySeconds>0 时会把 Chrome 窗口置前并持续轮询等待，人工或外部 AI 通过 system.remote_ui observe 截图、act 点击/粘贴完成验证后，skill 自动继续并复核登录态；等待超时返回 need_human 并在结果中附带 remoteUi 指引。批量 site=all 不会等待，直接对挑战站点记 need_human 后继续下一站。密码只在内存中使用，不写日志/不返回结果。错误码：invalid_params、browser_launch_failed、page_load_timeout、need_human、login_failed、login_not_verified、missing_credentials、rate_limited、check_failed。",

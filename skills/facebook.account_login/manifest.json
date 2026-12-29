@@ -1,0 +1,158 @@
+{
+  "schemaVersion": 1,
+  "id": "facebook.account_login",
+  "version": "0.1.0",
+  "name": "Facebook 账号登录/登出/登录态检查",
+  "summary": "用终端持久 Chrome profile（默认 facebook-main）检查、登录或登出 Facebook 账号；遇 2FA/检查点/验证码返回 need_human，不绕过验证。",
+  "description": "在终端本地用持久 Chrome profile（默认 accountRef=facebook-main）管理 Facebook 账号会话：check 打开 /me 只读判断是否已登录并读取当前 profile 名称/id；login 在未登录时用 email/password（或本机 ~/.ops/secrets/sites.json 的 facebook 条目）打开登录页填写并提交，成功后回 /me 复核，若 profile 已登录默认直接返回（force=true 先清本地 cookie 再登录）；logout 清除该 profile 的 Facebook cookie 并回到登录页。遇到两步验证/检查点/验证码一律 need_human，不自动绕过验证码；有头模式可保持窗口并等待人工或 system.remote_ui 完成验证（verifySeconds），headless 模式直接返回 need_human。密码只在内存中使用，不写日志、不返回结果；截图保存到运行期注入的 artifactDir。错误码：invalid_params、browser_launch_failed、artifact_write_failed、page_load_timeout、missing_credentials、need_human、login_failed。",
+  "icon": "icon.svg",
+  "category": "account",
+  "tags": [
+    "facebook",
+    "登录",
+    "登出",
+    "登录态",
+    "账号",
+    "有副作用"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://www.facebook.com/login",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": true,
+  "accountRef": "facebook-main",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 300000,
+    "maxMs": 900000
+  },
+  "params": [
+    {
+      "name": "action",
+      "type": "enum(check,login,logout)",
+      "required": false,
+      "default": "check",
+      "description": "check=只读检查登录态并读取 profile；login=登录（已登录默认直接返回，force=true 先清会话再登录）；logout=清除该 profile 的 Facebook 会话"
+    },
+    {
+      "name": "email",
+      "type": "string",
+      "required": false,
+      "description": "可选 Facebook 登录邮箱；不传时从本机 ~/.ops/secrets/sites.json 的 facebook 条目读取"
+    },
+    {
+      "name": "password",
+      "type": "string",
+      "required": false,
+      "description": "可选 Facebook 登录密码；只在内存中使用，不写日志/不返回结果；不传时从本机 secrets 读取"
+    },
+    {
+      "name": "force",
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "login 时若 profile 已登录，是否清除本地 cookie 后强制重新登录（用于切换账号）"
+    },
+    {
+      "name": "accountRef",
+      "type": "string",
+      "required": false,
+      "default": "facebook-main",
+      "description": "持久 Chrome profile 名（A-Za-z0-9_-，最长 128）"
+    },
+    {
+      "name": "headless",
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "是否无头运行；需要人工验证时保持 false"
+    },
+    {
+      "name": "verifySeconds",
+      "type": "integer",
+      "required": false,
+      "default": 180,
+      "description": "有头模式遇到验证挑战时保持窗口等待人工/system.remote_ui 的最长秒数，默认 180，范围 0–600"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 300000,
+      "description": "执行预算，默认 300000，范围 30000–900000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "action",
+      "type": "string",
+      "description": "执行的 action"
+    },
+    {
+      "name": "accountRef",
+      "type": "string",
+      "description": "使用的持久 profile 名"
+    },
+    {
+      "name": "status",
+      "type": "enum(logged_in,logged_out,login_failed,need_human)",
+      "description": "结果状态"
+    },
+    {
+      "name": "loggedIn",
+      "type": "boolean",
+      "description": "最终是否处于登录态"
+    },
+    {
+      "name": "profile",
+      "type": "object",
+      "description": "已登录时的 profile 摘要 {profileName, profileUrl, profileId, url, title}"
+    },
+    {
+      "name": "url",
+      "type": "string",
+      "description": "结束时的页面地址"
+    },
+    {
+      "name": "errorCode",
+      "type": "string",
+      "description": "错误码（成功为 null）"
+    },
+    {
+      "name": "message",
+      "type": "string",
+      "description": "结果说明"
+    },
+    {
+      "name": "screenshotPath",
+      "type": "string",
+      "description": "关键状态截图路径（artifactDir 内），无截图为 null"
+    },
+    {
+      "name": "checkedAt",
+      "type": "string",
+      "description": "完成时间（ISO 8601）"
+    }
+  ],
+  "permissions": [
+    "network:facebook.com",
+    "disk:artifact",
+    "account:facebook-main"
+  ],
+  "sites": [
+    "facebook.com"
+  ],
+  "files": [
+    "icon.svg",
+    "src/params.mjs",
+    "src/skill.mjs"
+  ]
+}

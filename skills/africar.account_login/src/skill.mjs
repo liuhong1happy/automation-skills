@@ -1,4 +1,4 @@
-// skill: africar.account_login@0.1.0
+// skill: africar.account_login@0.1.1
 //
 // AfriCar Group 20 个国家站 + CarYange（21 站）的登录自检与人工验证协作：
 //   - 用每站自己的持久 Chrome profile（默认 africar-<site>）打开 dashboard 检查是否已登录；
@@ -22,7 +22,7 @@ import {
 import { getSiteConfig } from './sites.mjs';
 
 export const id = 'africar.account_login';
-export const version = '0.1.0';
+export const version = '0.1.1';
 
 const NAV_TIMEOUT_MAX = 45000;
 const DASHBOARD_WAIT_MS = 12000;
@@ -638,7 +638,7 @@ async function run(params, ctx) {
   return response;
 }
 
-export async function execute(params, ctx) {
+export async function execute({ params, ctx }) {
   let normalized;
   try {
     normalized = normalizeParams(params);

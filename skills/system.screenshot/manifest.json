@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "system.screenshot",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "name": "系统远程截图",
   "summary": "在终端本地截取 Chrome 调试标签页（CDP）或 macOS 整屏（screencapture），PNG 写入任务产物目录，供回传后本地分析。",
   "description": "在运营终端本地截图并写入 runner 注入的 artifactDir/screenshot.png，只回路径、像素尺寸、字节数和 sha256，不内联图片。action=list 列出本机开启 --remote-debugging-port 的 Chrome 调试端口（仅 127.0.0.1）与页面标签；action=browser 通过 Chrome DevTools Protocol 截取指定标签页，可按 port / targetId / urlContains / titleContains / index 选择，fullPage=true 截整页，无需把窗口切到前台，也不受屏幕录制权限限制；action=desktop 调用 macOS /usr/sbin/screencapture -x -t png 截取整屏，如果当前 SSH/sidecar 会话没有屏幕录制 TCC 权限会返回 screen_permission_denied 并提示授权方法。只读操作：不点击、不输入、不提交、不加载外部 URL。错误码：invalid_params、artifact_write_failed、no_browser、cdp_unreachable、target_not_found、browser_capture_failed、desktop_capture_failed、screen_permission_denied、unsupported_platform、capture_invalid。",

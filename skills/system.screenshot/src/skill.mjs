@@ -1,4 +1,4 @@
-// skill: system.screenshot@0.1.0
+// skill: system.screenshot@0.1.1
 //
 // 在终端本地截图，PNG 写入 runner 注入的 artifactDir，由平台回传后本地分析。
 //   list    -> 列出本机开启 CDP 调试端口的 Chrome 及标签页
@@ -11,6 +11,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 
 import {
@@ -24,13 +25,26 @@ import {
 } from './params.mjs';
 
 export const id = 'system.screenshot';
-export const version = '0.1.0';
+export const version = '0.1.1';
 
 const SCREENCAPTURE_BIN = '/usr/sbin/screencapture';
 const PS_BIN = '/bin/ps';
 const LSOF_BIN = '/usr/sbin/lsof';
 const PROBE_TIMEOUT_MS = 1200;
 const MAX_DIMENSION = 16384;
+
+function signedHelperPath() {
+  if (process.platform !== 'darwin') return null;
+  const candidates = [
+    process.env.OPS_RUNNER_APP_BIN,
+    '/Applications/Automation Runner.app/Contents/MacOS/automation-runner',
+    path.join(os.homedir(), 'Applications/Automation Runner.app/Contents/MacOS/automation-runner'),
+  ].filter(Boolean);
+  for (const candidate of candidates) {
+    try { if (fs.statSync(candidate).isFile()) return candidate; } catch { /* ignore */ }
+  }
+  return null;
+}
 
 function log(ctx, level, message) {
   try { ctx.log(level, message); } catch { /* ignore */ }
@@ -281,7 +295,8 @@ async function captureDesktop(opts, ctx) {
   if (process.platform !== 'darwin') {
     throw new sdk.SkillError('unsupported_platform', 'desktop 截图目前仅支持 macOS');
   }
-  if (!fs.existsSync(SCREENCAPTURE_BIN)) {
+  const signed = signedHelperPath();
+  if (!signed && !fs.existsSync(SCREENCAPTURE_BIN)) {
     throw new sdk.SkillError('unsupported_platform', `未找到 ${SCREENCAPTURE_BIN}`);
   }
   const outPath = path.join(opts.artifactDir, SCREENSHOT_FILE);
@@ -291,10 +306,15 @@ async function captureDesktop(opts, ctx) {
     throw new sdk.SkillError('artifact_write_failed', `创建产物目录失败：${errMsg(error)}`);
   }
   progress(ctx, 40, '截取整屏');
-  const res = spawnSync(SCREENCAPTURE_BIN, ['-x', '-t', 'png', outPath], {
-    encoding: 'utf8',
-    timeout: Math.min(opts.timeoutMs, 20000),
-  });
+  const res = signed
+    ? spawnSync(signed, ['--helper', 'capture', outPath], {
+        encoding: 'utf8',
+        timeout: Math.min(opts.timeoutMs, 20000),
+      })
+    : spawnSync(SCREENCAPTURE_BIN, ['-x', '-t', 'png', outPath], {
+        encoding: 'utf8',
+        timeout: Math.min(opts.timeoutMs, 20000),
+      });
   if (res.error) {
     throw new sdk.SkillError('desktop_capture_failed', `screencapture 执行失败：${errMsg(res.error)}`);
   }
@@ -303,7 +323,7 @@ async function captureDesktop(opts, ctx) {
     if (/could not create image from display|screen recording|not authorized|permission/i.test(detail)) {
       throw new sdk.SkillError(
         'screen_permission_denied',
-        '当前进程没有屏幕录制权限（macOS TCC）：请在 系统设置 → 隐私与安全性 → 屏幕录制 中授权 sshd / sidecar 宿主进程后重试；或改用 action=browser 通过 CDP 截取 Chrome 标签页',
+        '当前进程没有屏幕录制权限（macOS TCC）：请在 系统设置 → 隐私与安全性 → 屏幕录制 中授权 Automation Runner（或 ops-runner）后重试；或改用 action=browser 通过 CDP 截取 Chrome 标签页',
       );
     }
     throw new sdk.SkillError('desktop_capture_failed', `screencapture 失败（exit=${res.status}）：${detail}`);
@@ -341,8 +361,8 @@ async function listAction(opts, ctx) {
     ports,
     tabs: publicTabs(tabs),
     desktop: {
-      supported: process.platform === 'darwin' && fs.existsSync(SCREENCAPTURE_BIN),
-      screencapture: fs.existsSync(SCREENCAPTURE_BIN),
+      supported: process.platform === 'darwin' && (Boolean(signedHelperPath()) || fs.existsSync(SCREENCAPTURE_BIN)),
+      screencapture: Boolean(signedHelperPath()) || fs.existsSync(SCREENCAPTURE_BIN),
     },
   };
 }

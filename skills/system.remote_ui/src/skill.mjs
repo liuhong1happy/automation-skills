@@ -1,4 +1,4 @@
-// skill: system.remote_ui@0.1.1
+// skill: system.remote_ui@0.1.2
 //
 // 给外部 AI / 人工操作远程界面提供统一入口：
 //   observe -> 截整屏 PNG 到 artifactDir/screenshot.png，返回截图路径、尺寸与坐标比例
@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { InputError, describeCommands, helperInvocation, normalizeParams } from './params.mjs';
 
 export const id = 'system.remote_ui';
-export const version = '0.1.1';
+export const version = '0.1.2';
 
 const CLANG_BIN = '/usr/bin/clang';
 const HELPER_NAME = 'ops-remote-ui';
@@ -49,6 +49,23 @@ function pngSize(buffer) {
   return { width, height };
 }
 
+function signedHelperPath() {
+  if (process.platform !== 'darwin') return null;
+  const candidates = [
+    process.env.OPS_RUNNER_APP_BIN,
+    '/Applications/Automation Runner.app/Contents/MacOS/automation-runner',
+    path.join(os.homedir(), 'Applications/Automation Runner.app/Contents/MacOS/automation-runner'),
+  ].filter(Boolean);
+  for (const candidate of candidates) {
+    try { if (fs.statSync(candidate).isFile()) return candidate; } catch { /* ignore */ }
+  }
+  return null;
+}
+
+function helperPrefix(bin) {
+  return signedHelperPath() && bin === signedHelperPath() ? ['--helper', 'remote-ui'] : [];
+}
+
 function helperPaths() {
   const binDir = path.join(os.homedir(), '.ops', 'bin');
   const bin = path.join(binDir, HELPER_NAME);
@@ -62,6 +79,8 @@ function sourcePath() {
 async function ensureHelper(ctx) {
   const { sdk } = ctx;
   if (process.platform !== 'darwin') throw new sdk.SkillError('unsupported_platform', 'system.remote_ui 目前仅支持 macOS');
+  const signed = signedHelperPath();
+  if (signed) return signed;
   const source = sourcePath();
   let sourceBytes;
   try { sourceBytes = fs.readFileSync(source); } catch (e) {
@@ -99,7 +118,7 @@ async function ensureHelper(ctx) {
 
 function runHelper(ctx, bin, args, stdin = '', timeoutMs = 15000) {
   const { sdk } = ctx;
-  const res = spawnSync(bin, args, { input: stdin, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024 });
+  const res = spawnSync(bin, [...helperPrefix(bin), ...args], { input: stdin, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024 });
   if (res.error) throw new sdk.SkillError('helper_failed', `执行 ops-remote-ui 失败：${errMsg(res.error)}`);
   const lines = String(res.stdout ?? '').trim().split(/\r?\n/).filter(Boolean);
   let parsed = null;
@@ -112,7 +131,7 @@ function runHelper(ctx, bin, args, stdin = '', timeoutMs = 15000) {
       const error = new sdk.SkillError(
         'accessibility_not_granted',
         '当前进程没有 macOS 辅助功能（Accessibility）权限，无法投递键鼠事件：'
-          + '请在终端 GUI 的系统设置 → 隐私与安全性 → 辅助功能 中授权 ops-runner 后重试。',
+          + '请在终端 GUI 的系统设置 → 隐私与安全性 → 辅助功能 中授权 Automation Runner（或 ops-runner）后重试。',
       );
       error.trusted = false;
       throw error;
@@ -125,18 +144,21 @@ function runHelper(ctx, bin, args, stdin = '', timeoutMs = 15000) {
 function captureDesktop(ctx, artifactDir, fileName) {
   const { sdk } = ctx;
   if (process.platform !== 'darwin') throw new sdk.SkillError('unsupported_platform', 'desktop 截图目前仅支持 macOS');
-  if (!fs.existsSync(SCREENCAPTURE_BIN)) throw new sdk.SkillError('unsupported_platform', `未找到 ${SCREENCAPTURE_BIN}`);
+  const signed = signedHelperPath();
+  if (!signed && !fs.existsSync(SCREENCAPTURE_BIN)) throw new sdk.SkillError('unsupported_platform', `未找到 ${SCREENCAPTURE_BIN}`);
   try { fs.mkdirSync(artifactDir, { recursive: true }); } catch (e) {
     throw new sdk.SkillError('artifact_write_failed', `创建产物目录失败：${errMsg(e)}`);
   }
   const outPath = path.join(artifactDir, fileName);
   const tmpRaw = path.join(artifactDir, `raw-${process.pid}-${Date.now()}.png`);
-  const res = spawnSync(SCREENCAPTURE_BIN, ['-x', '-t', 'png', tmpRaw], { encoding: 'utf8', timeout: 20000 });
+  const res = signed
+    ? spawnSync(signed, ['--helper', 'capture', tmpRaw], { encoding: 'utf8', timeout: 20000 })
+    : spawnSync(SCREENCAPTURE_BIN, ['-x', '-t', 'png', tmpRaw], { encoding: 'utf8', timeout: 20000 });
   if (res.error) throw new sdk.SkillError('desktop_capture_failed', `screencapture 执行失败：${errMsg(res.error)}`);
   if (res.status !== 0) {
     const detail = `${res.stderr || ''} ${res.stdout || ''}`.trim();
     if (/could not create image from display|screen recording|not authorized|permission/i.test(detail)) {
-      throw new sdk.SkillError('screen_permission_denied', '当前进程没有屏幕录制权限（macOS TCC）：请在终端 GUI 的 系统设置 → 隐私与安全性 → 屏幕录制 中授权 ops-runner 后重试');
+      throw new sdk.SkillError('screen_permission_denied', '当前进程没有屏幕录制权限（macOS TCC）：请在终端 GUI 的 系统设置 → 隐私与安全性 → 屏幕录制 中授权 Automation Runner（或 ops-runner）后重试');
     }
     throw new sdk.SkillError('desktop_capture_failed', `screencapture 失败（exit=${res.status}）：${detail}`);
   }

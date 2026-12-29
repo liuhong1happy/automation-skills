@@ -1,4 +1,4 @@
-// skill: system.input@0.1.0
+// skill: system.input@0.1.1
 //
 // 在 macOS 终端上模拟键鼠输入（CoreGraphics CGEvent，非虚拟 HID 设备）：
 //   status             查看 helper 路径与辅助功能/屏幕录制权限状态
@@ -23,7 +23,7 @@ import {
 } from './params.mjs';
 
 export const id = 'system.input';
-export const version = '0.1.0';
+export const version = '0.1.1';
 
 const CLANG_BIN = '/usr/bin/clang';
 const HELPER_NAME = 'ops-input';
@@ -37,6 +37,23 @@ function progress(ctx, pct, note) {
 function errMsg(e) {
   if (!e) return '';
   return e.stderr ? String(e.stderr).trim() || String(e.message ?? e) : String(e.message ?? e);
+}
+
+function signedHelperPath() {
+  if (process.platform !== 'darwin') return null;
+  const candidates = [
+    process.env.OPS_RUNNER_APP_BIN,
+    '/Applications/Automation Runner.app/Contents/MacOS/automation-runner',
+    path.join(os.homedir(), 'Applications/Automation Runner.app/Contents/MacOS/automation-runner'),
+  ].filter(Boolean);
+  for (const candidate of candidates) {
+    try { if (fs.statSync(candidate).isFile()) return candidate; } catch { /* ignore */ }
+  }
+  return null;
+}
+
+function helperPrefix(bin) {
+  return signedHelperPath() && bin === signedHelperPath() ? ['--helper', 'input'] : [];
 }
 
 function helperPaths() {
@@ -54,6 +71,8 @@ async function ensureHelper(ctx) {
   if (process.platform !== 'darwin') {
     throw new sdk.SkillError('unsupported_platform', 'system.input 目前仅支持 macOS');
   }
+  const signed = signedHelperPath();
+  if (signed) return signed;
   const source = sourcePath();
   let sourceBytes;
   try {
@@ -106,7 +125,7 @@ async function ensureHelper(ctx) {
 
 function runHelper(ctx, bin, args, stdin = '', timeoutMs = 15000) {
   const { sdk } = ctx;
-  const res = spawnSync(bin, args, {
+  const res = spawnSync(bin, [...helperPrefix(bin), ...args], {
     input: stdin,
     encoding: 'utf8',
     timeout: timeoutMs,

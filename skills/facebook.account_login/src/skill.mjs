@@ -1,4 +1,4 @@
-// skill: facebook.account_login@0.1.2
+// skill: facebook.account_login@0.1.3
 //
 // Facebook 账号登录/登出/登录态检查（用终端持久 Chrome profile，默认 facebook-main）。
 //   - check：只读打开 /me，返回是否已登录、profile 名称与 id；
@@ -27,7 +27,7 @@ import {
 } from './params.mjs';
 
 export const id = 'facebook.account_login';
-export const version = '0.1.2';
+export const version = '0.1.3';
 
 const FB_ME_URL = 'https://www.facebook.com/me';
 const FB_LOGIN_URL = 'https://www.facebook.com/login';
@@ -615,24 +615,6 @@ export async function execute({ params, ctx }) {
   let keepOpen = false;
   let outcome = null;
   try {
-    progress(ctx, 5, 'launching browser');
-    log(ctx, 'info', `facebook.account_login action=${options.action} accountRef=${options.accountRef} headless=${options.headless}`);
-    const launchPromise = sdk.launchChrome({ profileDir, headless: options.headless }).then((late) => {
-      handle = late;
-      if (signal?.aborted) Promise.resolve(late.close?.()).catch(() => {});
-      return late;
-    });
-    try {
-      handle = await sdk.abortable(launchPromise, signal);
-    } catch (error) {
-      if (isAbort(error, sdk)) throw error;
-      throw new sdk.SkillError('browser_launch_failed', `failed to launch Chrome: ${error?.message ?? error}`);
-    }
-
-    const page = handle.page
-      ?? handle.context?.pages?.()[0]
-      ?? await sdk.abortable(handle.context.newPage(), signal);
-
     const result = {
       action: options.action,
       accountRef: options.accountRef,
@@ -684,6 +666,24 @@ export async function execute({ params, ctx }) {
         try { cdp.close(); } catch { /* ignore */ }
       }
     }
+
+    progress(ctx, 5, 'launching browser');
+    log(ctx, 'info', `facebook.account_login action=${options.action} accountRef=${options.accountRef} headless=${options.headless}`);
+    const launchPromise = sdk.launchChrome({ profileDir, headless: options.headless }).then((late) => {
+      handle = late;
+      if (signal?.aborted) Promise.resolve(late.close?.()).catch(() => {});
+      return late;
+    });
+    try {
+      handle = await sdk.abortable(launchPromise, signal);
+    } catch (error) {
+      if (isAbort(error, sdk)) throw error;
+      throw new sdk.SkillError('browser_launch_failed', `failed to launch Chrome: ${error?.message ?? error}`);
+    }
+
+    const page = handle.page
+      ?? handle.context?.pages?.()[0]
+      ?? await sdk.abortable(handle.context.newPage(), signal);
 
     if (options.action === 'logout') {
       progress(ctx, 20, '清除 Facebook 会话');

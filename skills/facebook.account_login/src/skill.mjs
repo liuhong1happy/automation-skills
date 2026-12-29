@@ -1,4 +1,4 @@
-// skill: facebook.account_login@0.1.3
+// skill: facebook.account_login@0.1.4
 //
 // Facebook 账号登录/登出/登录态检查（用终端持久 Chrome profile，默认 facebook-main）。
 //   - check：只读打开 /me，返回是否已登录、profile 名称与 id；
@@ -10,7 +10,8 @@
 
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -27,7 +28,7 @@ import {
 } from './params.mjs';
 
 export const id = 'facebook.account_login';
-export const version = '0.1.3';
+export const version = '0.1.4';
 
 const FB_ME_URL = 'https://www.facebook.com/me';
 const FB_LOGIN_URL = 'https://www.facebook.com/login';
@@ -591,6 +592,65 @@ async function executeCdpCommands(cdp, parsed, scale) {
   }
 }
 
+
+function freeTcpPort(start = 9560, end = 9620) {
+  return new Promise((resolve) => {
+    let port = start;
+    const tryNext = () => {
+      if (port >= end) { resolve(start); return; }
+      const srv = net.createServer();
+      srv.once('error', () => { port += 1; tryNext(); });
+      srv.once('listening', () => {
+        const p = port;
+        srv.close(() => resolve(p));
+      });
+      srv.listen(p, '127.0.0.1');
+    };
+    tryNext();
+  });
+}
+
+/**
+ * 启动一个脱离 sidecar 进程组的 Chrome：helper 作为父进程常驻，避免 runner 的
+ * 孤儿清理（只杀 ppid==1 的 Chrome）和任务结束时对 sidecar 进程组的清理。
+ */
+async function spawnPersistentChrome(profileDir, url, ctx) {
+  const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+  const port = await freeTcpPort();
+  const helperPath = path.join(os.tmpdir(), `ops-fb-chrome-keeper-${process.getuid?.() ?? 0}.cjs`);
+  const source = `const { spawn } = require('node:child_process');
+const [chrome, profileDir, port, url] = process.argv.slice(2);
+const args = [
+  '--remote-debugging-port=' + port,
+  '--user-data-dir=' + profileDir,
+  '--no-first-run',
+  '--no-default-browser-check',
+  '--disable-features=Translate',
+  '--disable-save-password-bubble',
+  '--password-store=basic',
+  '--window-size=1400,900',
+  '--disable-background-timer-throttling',
+  '--disable-backgrounding-occluded-windows',
+  '--disable-renderer-backgrounding',
+  url || 'about:blank',
+];
+const child = spawn(chrome, args, { stdio: 'ignore' });
+child.on('exit', () => process.exit(0));
+setInterval(() => {}, 1 << 30);
+`;
+  fsSync.writeFileSync(helperPath, source, { mode: 0o600 });
+  for (const name of ['SingletonLock', 'SingletonSocket', 'SingletonCookie']) {
+    try { await fs.rm(path.join(profileDir, name), { force: true }); } catch { /* ignore */ }
+  }
+  const child = spawn(process.execPath, [helperPath, chrome, profileDir, String(port), url || 'about:blank'], {
+    detached: true,
+    stdio: 'ignore',
+  });
+  child.unref();
+  log(ctx, 'info', `已启动脱离任务进程组的持久 Chrome（pid ${child.pid}，CDP 端口 ${port}），供 cdp_shot/cdp_act 使用`);
+  return { port, helperPid: child.pid };
+}
+
 export async function execute({ params, ctx }) {
   const { sdk, signal } = ctx;
   let options;
@@ -738,7 +798,21 @@ export async function execute({ params, ctx }) {
       await waitMs(ctx, 800);
     }
     outcome = await loginFlow(page, ctx, options, deadline, result);
-    if (options.leaveOpen && outcome.status === 'need_human') keepOpen = true;
+    if (options.leaveOpen && outcome.status === 'need_human') {
+      const currentUrl = page.url();
+      try {
+        await handle?.close?.();
+      } catch { /* ignore */ }
+      handle = null;
+      try {
+        const spawned = await spawnPersistentChrome(profileDir, currentUrl, ctx);
+        outcome.persistentChrome = { port: spawned.port, profileDir };
+      } catch (error) {
+        log(ctx, 'warn', `spawn persistent chrome failed: ${error?.message ?? error}`);
+      }
+    } else if (options.leaveOpen && outcome.status === 'logged_in') {
+      keepOpen = false;
+    }
     return outcome;
   } catch (error) {
     if (isAbort(error, sdk)) throw error;

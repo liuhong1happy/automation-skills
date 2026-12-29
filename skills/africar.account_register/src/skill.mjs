@@ -1,4 +1,4 @@
-// skill: africar.account_register@0.3.0
+// skill: africar.account_register@0.3.1
 //
 // 在 AfriCar Group 16 个左舵国家站上自动注册账号并确认登录态：
 //   - 注册表单位于 /<lang>/users/sign_up?type=email（Devise form#new_user）；
@@ -39,7 +39,7 @@ import {
 import { waitForActivationEmail } from './gmail.mjs';
 
 export const id = 'africar.account_register';
-export const version = '0.3.0';
+export const version = '0.3.1';
 
 const NAV_TIMEOUT_MAX = 45000;
 const FORM_WAIT_MS = 25000;
@@ -1061,6 +1061,8 @@ const args = [
   '--disable-save-password-bubble',
   '--password-store=basic',
   '--window-size=1400,900',
+  '--window-position=0,30',
+  '--hide-crash-restore-bubble',
   '--disable-background-timer-throttling',
   '--disable-backgrounding-occluded-windows',
   '--disable-renderer-backgrounding',

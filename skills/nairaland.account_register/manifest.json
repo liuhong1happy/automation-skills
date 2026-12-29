@@ -1,0 +1,177 @@
+{
+  "schemaVersion": 1,
+  "id": "nairaland.account_register",
+  "version": "0.1.0",
+  "name": "Nairaland 邮箱注册账号",
+  "summary": "用邮箱在 Nairaland 提交注册确认、凭确认链接填写用户名密码完成注册；Cloudflare 挑战等待自动通过，超时转 need_human。",
+  "description": "在持久 Chrome profile（建议按邮箱传 accountRef=nairaland-<localpart>）中完成 Nairaland 两步注册：action=submit_email 打开 https://www.nairaland.com/confirm_email 填 email 提交并等待 Please Check Your E-Mail（Nairaland 会向该邮箱发送含 /register?email=...&validcode=... 的确认邮件）；action=complete 打开任务参数 confirmUrl（邮件里的确认链接）→ 在注册表单填 username 与两遍 password（password 缺省从终端 ~/.ops/secrets/sites.json 读取）→ 提交 → 检测页头 Logout/Welcome 进入登录态并打开首页复核。省略 action 时传了 confirmUrl 走 complete，否则走 submit_email。Cloudflare 挑战（cf_clearance 与出口 IP 绑定）每次导航最多等待 60 秒自动通过，仍被拦截抛 need_human。dryRun 默认 true：submit_email 只检查页面/表单不提交；complete 直接返回 dry_run_ready（不消耗确认链接）。确认链接里的 validcode 与口令都不写日志/不返回。错误码：invalid_params、missing_credentials、browser_launch_failed、page_load_timeout、selector_timeout、need_human、confirm_link_invalid、username_taken、registration_failed。",
+  "icon": "icon.svg",
+  "category": "account",
+  "tags": [
+    "nairaland",
+    "注册",
+    "邮箱",
+    "账号",
+    "尼日利亚",
+    "有副作用"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://www.nairaland.com/confirm_email",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": true,
+  "accountRef": "nairaland-main",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 300000,
+    "maxMs": 900000
+  },
+  "params": [
+    {
+      "name": "action",
+      "type": "enum(submit_email,complete,register)",
+      "required": false,
+      "default": "register",
+      "description": "submit_email=填邮箱发送确认邮件；complete=用 confirmUrl 完成注册；register（缺省）=传了 confirmUrl 走 complete，否则 submit_email"
+    },
+    {
+      "name": "email",
+      "type": "string",
+      "required": true,
+      "description": "注册用的邮箱地址（Nairaland 要求 Gmail/Yahoo/Hotmail/Outlook）"
+    },
+    {
+      "name": "username",
+      "type": "string",
+      "required": false,
+      "description": "complete 时必填：Nairaland 用户名（3–20 位字母/数字/下划线）"
+    },
+    {
+      "name": "password",
+      "type": "string",
+      "required": false,
+      "description": "complete 时的口令（6–64 位）；未传时从终端本机 ~/.ops/secrets/sites.json 按邮箱/用户名匹配读取。只在内存中使用"
+    },
+    {
+      "name": "confirmUrl",
+      "type": "string(uri)",
+      "required": false,
+      "description": "complete 时必填：确认邮件里的 https://www.nairaland.com/register?email=...&validcode=... 链接"
+    },
+    {
+      "name": "accountRef",
+      "type": "string",
+      "required": false,
+      "description": "可选持久 Chrome profile 名（A-Za-z0-9_-）；建议每个邮箱一个（如 nairaland-<localpart>），缺省 nairaland-main"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "默认 true：只检查页面/表单，不提交邮箱、不消耗确认链接；显式 false 才执行"
+    },
+    {
+      "name": "headless",
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "是否无头运行，默认 false（Cloudflare 挑战有头窗口更容易自动通过）"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 300000,
+      "description": "执行预算，默认 300000，范围 30000–900000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "accountRef",
+      "type": "string",
+      "description": "本次使用的持久 profile 名称"
+    },
+    {
+      "name": "email",
+      "type": "string",
+      "description": "注册邮箱"
+    },
+    {
+      "name": "username",
+      "type": "string",
+      "description": "Nairaland 用户名（complete 时有值）"
+    },
+    {
+      "name": "action",
+      "type": "string",
+      "description": "本次执行的动作"
+    },
+    {
+      "name": "status",
+      "type": "enum(email_sent,registered,dry_run_ready)",
+      "description": "email_sent=确认邮件已发送；registered=注册完成；dry_run_ready=仅预览"
+    },
+    {
+      "name": "emailSent",
+      "type": "boolean",
+      "description": "确认邮件是否已发送"
+    },
+    {
+      "name": "loggedIn",
+      "type": "boolean",
+      "description": "注册后是否确认进入登录态"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "description": "本次是否只预览未提交"
+    },
+    {
+      "name": "nextStep",
+      "type": "string",
+      "description": "下一步提示；无则为 null"
+    },
+    {
+      "name": "checkedAt",
+      "type": "string(datetime)",
+      "description": "完成时间（ISO 8601）"
+    },
+    {
+      "name": "screenshot",
+      "type": "string",
+      "description": "关键状态截图文件名（artifactDir 内）；无截图为 null"
+    }
+  ],
+  "permissions": [
+    "network:nairaland.com",
+    "network:www.nairaland.com",
+    "disk:artifact",
+    "account:nairaland-main"
+  ],
+  "sites": [
+    "nairaland.com",
+    "www.nairaland.com"
+  ],
+  "install": {
+    "source": "market",
+    "verified": true,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  },
+  "files": [
+    "icon.svg",
+    "src/lib.mjs",
+    "src/skill.mjs"
+  ]
+}

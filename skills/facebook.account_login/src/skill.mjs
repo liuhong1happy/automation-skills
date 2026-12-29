@@ -1,4 +1,4 @@
-// skill: facebook.account_login@0.1.5
+// skill: facebook.account_login@0.1.6
 //
 // Facebook 账号登录/登出/登录态检查（用终端持久 Chrome profile，默认 facebook-main）。
 //   - check：只读打开 /me，返回是否已登录、profile 名称与 id；
@@ -28,7 +28,7 @@ import {
 } from './params.mjs';
 
 export const id = 'facebook.account_login';
-export const version = '0.1.5';
+export const version = '0.1.6';
 
 const FB_ME_URL = 'https://www.facebook.com/me';
 const FB_LOGIN_URL = 'https://www.facebook.com/login';
@@ -604,7 +604,7 @@ function freeTcpPort(start = 9560, end = 9620) {
         const p = port;
         srv.close(() => resolve(p));
       });
-      srv.listen(p, '127.0.0.1');
+      srv.listen(port, '127.0.0.1');
     };
     tryNext();
   });

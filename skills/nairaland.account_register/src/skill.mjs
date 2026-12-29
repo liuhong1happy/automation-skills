@@ -1,4 +1,4 @@
-// skill: nairaland.account_register@0.1.1
+// skill: nairaland.account_register@0.1.2
 //
 // 用邮箱在 Nairaland（nairaland.com）注册账号。流程分两步（可合在一次任务里）：
 //   1. submit_email：打开 https://www.nairaland.com/confirm_email → 填邮箱提交 →
@@ -39,7 +39,7 @@ import {
 } from './lib.mjs';
 
 export const id = 'nairaland.account_register';
-export const version = '0.1.1';
+export const version = '0.1.2';
 
 const CHALLENGE_GRACE_MS = 60000;
 const CHALLENGE_SELECTOR =
@@ -500,6 +500,88 @@ async function verifyLoggedIn(ctx, page, username, deadline) {
   return false;
 }
 
+async function cdpConnect(port) {
+  const res = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(5000) });
+  const list = await res.json();
+  const pages = (Array.isArray(list) ? list : []).filter((t) => t.type === 'page');
+  const target = pages.find((t) => /nairaland\.com/.test(t.url || '')) || pages[0];
+  if (!target?.webSocketDebuggerUrl) throw new Error(`no page target on CDP port ${port}`);
+  const ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('CDP WebSocket open timeout')), 8000);
+    ws.addEventListener('open', () => { clearTimeout(timer); resolve(); }, { once: true });
+    ws.addEventListener('error', (e) => { clearTimeout(timer); reject(new Error(`CDP WebSocket error: ${e?.message ?? 'error'}`)); }, { once: true });
+  });
+  let seq = 0;
+  const send = (method, params = {}) => new Promise((resolve, reject) => {
+    const id = ++seq;
+    const timer = setTimeout(() => reject(new Error(`CDP ${method} timeout`)), 15000);
+    const onMessage = (ev) => {
+      let msg;
+      try { msg = JSON.parse(ev.data); } catch { return; }
+      if (msg.id !== id) return;
+      clearTimeout(timer);
+      ws.removeEventListener('message', onMessage);
+      if (msg.error) reject(new Error(msg.error.message || `CDP ${method} failed`));
+      else resolve(msg.result || {});
+    };
+    ws.addEventListener('message', onMessage);
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+  return { ws, send, target };
+}
+
+async function captureJpegDataUri(ctx, base64) {
+  const buf = Buffer.from(base64, 'base64');
+  try {
+    const sharp = ctx.sdk.sharp;
+    if (sharp) {
+      const out = await sharp(buf).resize({ width: 1000, withoutEnlargement: true }).jpeg({ quality: 65 }).toBuffer();
+      return `data:image/jpeg;base64,${out.toString('base64')}`;
+    }
+  } catch { /* fallback raw */ }
+  return `data:image/jpeg;base64,${base64}`;
+}
+
+async function runCdpAction(ctx, options, profileDir) {
+  const found = discoverChromeForProfile(profileDir);
+  if (!found?.port) {
+    throw new ctx.sdk.SkillError('no_browser', '未找到该 profile 的持久 Chrome 调试端口，请先运行一次 leaveOpen 任务');
+  }
+  if (options.dryRun) {
+    return { action: options.action, accountRef: options.accountRef, port: found.port, dryRun: true, status: 'dry_run_ready' };
+  }
+  const conn = await cdpConnect(found.port);
+  try {
+    if (options.action === 'cdp_click') {
+      const { x, y } = options;
+      await conn.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+      await conn.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
+      await conn.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+      await sleepAbort(ctx, 2500);
+    }
+    const shot = await conn.send('Page.captureScreenshot', { format: 'jpeg', quality: 60 });
+    const dataUri = await captureJpegDataUri(ctx, shot.data || '');
+    let bodyText = '';
+    try {
+      const ev = await conn.send('Runtime.evaluate', { expression: '(document.body&&document.body.innerText||"").replace(/\\s+/g," ").slice(0,600)', returnByValue: true });
+      bodyText = ev?.result?.value || '';
+    } catch { /* ignore */ }
+    return {
+      action: options.action,
+      accountRef: options.accountRef,
+      port: found.port,
+      url: conn.target.url || '',
+      title: conn.target.title || '',
+      bodyText,
+      dataUri,
+      checkedAt: new Date().toISOString(),
+    };
+  } finally {
+    try { conn.ws.close(); } catch { /* ignore */ }
+  }
+}
+
 export async function execute({ params, ctx }) {
   const { sdk } = ctx;
   let options;
@@ -508,6 +590,14 @@ export async function execute({ params, ctx }) {
   } catch (error) {
     if (error instanceof ParamError) throw new sdk.SkillError(error.code, error.message);
     throw error;
+  }
+
+  if (options.action === 'cdp_shot' || options.action === 'cdp_click') {
+    if (!options.accountRef) {
+      throw new sdk.SkillError('invalid_params', 'cdp_shot/cdp_click 需要 accountRef');
+    }
+    const profileDir = options.profileDir || sdk.ensureProfileDir(options.accountRef);
+    return runCdpAction(ctx, options, profileDir);
   }
 
   let password = '';

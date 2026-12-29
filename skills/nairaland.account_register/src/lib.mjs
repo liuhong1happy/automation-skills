@@ -84,10 +84,13 @@ export function validateConfirmUrl(raw) {
 export function normalizeParams(raw) {
   const input = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   let action = nonEmptyString(input.action) ? input.action.trim().toLowerCase() : 'register';
-  if (!['submit_email', 'complete', 'register'].includes(action)) {
-    throw invalid('action must be one of submit_email, complete, register');
+  if (!['submit_email', 'complete', 'register', 'cdp_shot', 'cdp_click'].includes(action)) {
+    throw invalid('action must be one of submit_email, complete, register, cdp_shot, cdp_click');
   }
-  const email = normalizeEmail(input.email);
+  const cdpAction = action === 'cdp_shot' || action === 'cdp_click';
+  const email = cdpAction
+    ? (nonEmptyString(input.email) ? normalizeEmail(input.email) : '')
+    : normalizeEmail(input.email);
   const confirmUrl = nonEmptyString(input.confirmUrl) ? validateConfirmUrl(input.confirmUrl) : '';
   if (action === 'register') action = confirmUrl ? 'complete' : 'submit_email';
 
@@ -106,9 +109,18 @@ export function normalizeParams(raw) {
     throw invalid('password must be 6-64 characters');
   }
 
-  const accountRef = nonEmptyString(input.accountRef) ? input.accountRef.trim() : accountRefOf(email);
+  const accountRef = nonEmptyString(input.accountRef) ? input.accountRef.trim() : (email ? accountRefOf(email) : '');
   if (!ACCOUNT_REF_PATTERN.test(accountRef)) {
     throw invalid('accountRef must match A-Za-z0-9_- (max 128)');
+  }
+  let x = null;
+  let y = null;
+  if (action === 'cdp_click') {
+    x = asInteger(input.x, null, 'x');
+    y = asInteger(input.y, null, 'y');
+    if (x === null || y === null || x < 0 || y < 0 || x > 5000 || y > 5000) {
+      throw invalid('x and y (page CSS coordinates) are required for cdp_click');
+    }
   }
   const dryRun = typeof input.dryRun === 'boolean' ? input.dryRun : true;
   const headless = typeof input.headless === 'boolean' ? input.headless : false;
@@ -124,6 +136,8 @@ export function normalizeParams(raw) {
     password,
     confirmUrl,
     accountRef,
+    x,
+    y,
     dryRun,
     headless,
     leaveOpen,

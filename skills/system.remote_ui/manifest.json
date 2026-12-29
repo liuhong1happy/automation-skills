@@ -1,0 +1,162 @@
+{
+  "schemaVersion": 1,
+  "id": "system.remote_ui",
+  "version": "0.1.0",
+  "name": "远程界面截图与键鼠",
+  "summary": "给外部 AI 用的远程 GUI 通道：observe 截整屏，act 批量执行坐标点击/键鼠命令并回传操作后截图；默认 dryRun 只校验不执行。",
+  "description": "面向「截图 → AI/人工判断 → 键鼠操作 → 再截图」循环的统一 skill，把 system.screenshot 与 system.input 的两步接口合并为一次任务往返（也避免多步点击产生多条高危告警）。\n\naction=observe：调用 macOS screencapture 截整屏到 artifactDir/screenshot.png；通过 helper 读取屏幕逻辑尺寸，Retina 截图像素大于逻辑尺寸时自动用 sips 缩放到逻辑宽高，使输出截图的像素坐标与 system.input 的屏幕逻辑坐标 1:1。返回 path/width/height/bytes/sha256 以及 trusted/screenRecording。\n\naction=act：接收 commands 数组（最多 50 条），按顺序执行后默认再截一张 artifactDir/after.png（captureAfter=false 可关闭）。命令语法：\n- click x y [left|right|middle] [count]（count 1–3）\n- move x y\n- drag x y toX toY [durationMs] [left|right|middle]\n- scroll dx dy [x y]\n- key <enter|tab|esc|space|backspace|delete|left|right|up|down|home|end|pageup|pagedown|f1-f12|字母数字符号|0-127 keyCode> [cmd+shift+alt+ctrl]\n- type <文本>（保留空格/换行，1–5000 字符；输出只回 textLength 不回显文本）\n- wait <ms>（0–10000）\n\n默认 dryRun=true：act 只校验命令并返回命令清单，不投递事件、不截图；显式 dryRun=false 才执行（需要 ops-runner 已获得辅助功能权限）。observe 不受 dryRun 影响，总是截图（需要屏幕录制权限）。本 skill 不包含验证码识别或绕过逻辑：人工验证由外部 AI/人工看图后自行决定坐标并下发命令。\n\n错误码：invalid_params、unsupported_platform、compiler_missing、helper_source_missing、helper_compile_failed、helper_failed、accessibility_not_granted、screen_permission_denied、desktop_capture_failed、capture_invalid、artifact_write_failed。",
+  "icon": "icon.svg",
+  "category": "diagnostics",
+  "tags": [
+    "系统",
+    "截图",
+    "键鼠",
+    "远程",
+    "AI",
+    "有副作用"
+  ],
+  "author": "ops-platform",
+  "homepage": null,
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": true,
+  "accountRef": "",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": []
+  },
+  "timeout": {
+    "defaultMs": 90000,
+    "maxMs": 180000
+  },
+  "params": [
+    {
+      "name": "action",
+      "type": "enum(observe, act)",
+      "required": false,
+      "default": "observe",
+      "description": "observe=截整屏；act=执行键鼠命令并回传操作后截图"
+    },
+    {
+      "name": "commands",
+      "type": "array<string>",
+      "required": false,
+      "description": "act 命令数组（最多 50 条），如 [\"click 600 300\",\"type hello\",\"key enter\"]；支持 click/move/drag/scroll/type/key/wait"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "act 默认 true 只校验命令不执行；显式 false 才投递键鼠事件"
+    },
+    {
+      "name": "captureAfter",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "act 执行后是否截取 after.png，默认 true"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "action",
+      "type": "string",
+      "description": "执行的动作"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "description": "是否预览模式"
+    },
+    {
+      "name": "executed",
+      "type": "boolean",
+      "description": "是否实际投递了键鼠事件"
+    },
+    {
+      "name": "platform",
+      "type": "string",
+      "description": "固定 darwin"
+    },
+    {
+      "name": "helperPath",
+      "type": "string",
+      "description": "编译缓存的键鼠 helper 路径"
+    },
+    {
+      "name": "trusted",
+      "type": "boolean",
+      "description": "是否已获得辅助功能权限"
+    },
+    {
+      "name": "screenRecording",
+      "type": "boolean",
+      "description": "是否已获得屏幕录制权限"
+    },
+    {
+      "name": "path",
+      "type": "string",
+      "description": "截图 PNG 绝对路径（observe=screenshot.png，act=after.png）"
+    },
+    {
+      "name": "width",
+      "type": "integer",
+      "description": "截图像素宽度（已按屏幕逻辑尺寸缩放）"
+    },
+    {
+      "name": "height",
+      "type": "integer",
+      "description": "截图像素高度"
+    },
+    {
+      "name": "bytes",
+      "type": "integer",
+      "description": "PNG 字节数"
+    },
+    {
+      "name": "sha256",
+      "type": "string",
+      "description": "PNG SHA-256"
+    },
+    {
+      "name": "mimeType",
+      "type": "string",
+      "description": "固定 image/png"
+    },
+    {
+      "name": "source",
+      "type": "object",
+      "description": "截图来源（display=main）"
+    },
+    {
+      "name": "commands",
+      "type": "array",
+      "description": "act 的命令描述列表（type 只展示 textLength）"
+    },
+    {
+      "name": "executedCount",
+      "type": "integer",
+      "description": "act 实际执行的命令条数"
+    },
+    {
+      "name": "message",
+      "type": "string",
+      "description": "结果说明"
+    }
+  ],
+  "permissions": [
+    "disk:artifact",
+    "system:screenshot",
+    "system:input"
+  ],
+  "sites": [],
+  "files": [
+    "icon.svg",
+    "src/helper.m",
+    "src/params.mjs",
+    "src/skill.mjs"
+  ]
+}

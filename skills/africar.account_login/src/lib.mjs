@@ -12,9 +12,6 @@ import { InputError, invalid } from './errors.mjs';
 export { InputError };
 
 export const SKILL_ID = 'africar.account_login';
-export const DEFAULT_VERIFY_SECONDS = 180;
-export const VERIFY_SECONDS_MIN = 0;
-export const VERIFY_SECONDS_MAX = 600;
 export const DEFAULT_TIMEOUT_MS = 600000;
 export const TIMEOUT_MIN_MS = 15000;
 export const TIMEOUT_MAX_MS = 1800000;
@@ -100,11 +97,7 @@ export function normalizeParams(raw) {
     throw invalid('accountRef is only allowed when site is a single site');
   }
 
-  const verifySeconds = clamp(
-    asInteger(input.verifySeconds, DEFAULT_VERIFY_SECONDS),
-    VERIFY_SECONDS_MIN,
-    VERIFY_SECONDS_MAX,
-  );
+  const leaveOpen = asBoolean(input.leaveOpen, true);
   const timeoutMs = clamp(
     asInteger(input.timeoutMs, DEFAULT_TIMEOUT_MS),
     TIMEOUT_MIN_MS,
@@ -121,7 +114,7 @@ export function normalizeParams(raw) {
     accountRef,
     headless: asBoolean(input.headless, false),
     autoLogin: asBoolean(input.autoLogin, true),
-    verifySeconds,
+    leaveOpen,
     timeoutMs,
   };
 }
@@ -280,10 +273,10 @@ export function buildRemoteUiHint({ site, domain, accountRef, url, step = 'verif
     accountRef,
     url: url || null,
     steps: [
-      '登录 skill 正在保持有头 Chrome 窗口在前台并等待验证通过',
-      '对同一终端调用 system.remote_ui action=observe 获取整屏截图（或 browser 截图）',
+      '登录 skill 已结束，并把有头 Chrome 窗口保留在终端桌面（使用该站持久 profile）',
+      '对同一终端调用 system.remote_ui action=observe 获取整屏截图',
       '识别 Cloudflare/Turnstile/登录验证码位置后调用 system.remote_ui action=act，commands 中用 click/type/paste 完成验证',
-      '验证通过后登录 skill 会自动继续并复核 dashboard 登录态',
+      `验证通过后重新执行 africar.account_login action=login site=${site || '<site>'}（会关闭保留的 Chrome 并复核登录态）`,
     ],
     observeParams: { action: 'observe', dryRun: true },
     actExample: {

@@ -4,7 +4,7 @@ AfriCar Group 20 个国家站 + CarYange（共 21 站）的**登录自检**与**
 
 - `action=check`：逐站用持久 Chrome profile 打开 dashboard，只读判断是否已登录，不提交凭据。
 - `action=login`：未登录时自动用本机保存的凭据登录（勾选「记住我」），最后回 dashboard 复核。
-- 遇到 Cloudflare / Turnstile / 验证码：单站有头模式会**保持 Chrome 窗口在前台并轮询等待**；人工或外部 AI 用 `system.remote_ui` 截图 + 点击/粘贴完成验证后，skill 自动继续并给出登录结果。
+- 遇到 Cloudflare / Turnstile / 验证码：单站有头模式会关闭本次浏览器，并用脱离任务进程组的**持久 Chrome 窗口**保留验证页面后返回 `need_human`；人工或外部 AI 用 `system.remote_ui` 截图 + 点击/粘贴完成验证后，重新执行 `action=login` 复核（runner 任务是串行的，不能在同一任务里等待第二个任务）。
 
 ## 站点
 
@@ -41,7 +41,7 @@ AfriCar Group 20 个国家站 + CarYange（共 21 站）的**登录自检**与**
 | `accountRef` | `africar-<site>` | 仅单站可用 |
 | `headless` | `false` | 需要 `system.remote_ui` 人工验证时必须 `false` |
 | `autoLogin` | `true` | `login` 动作是否自动提交凭据 |
-| `verifySeconds` | `180` | 单站有头遇验证时等待人工的最长秒数，0 表示不等待 |
+| `leaveOpen` | `true` | 单站有头遇验证时是否保留持久 Chrome 窗口供 `system.remote_ui` 操作 |
 | `timeoutMs` | `600000` | 整体执行预算；批量 21 站建议 ≥ 600000 |
 
 ## 基本用法
@@ -75,9 +75,7 @@ AfriCar Group 20 个国家站 + CarYange（共 21 站）的**登录自检**与**
 }
 ```
 
-2. 若该站出现 Cloudflare/Turnstile/验证码，任务会继续运行并把 Chrome 窗口置前，日志里出现：
-
-   `检测到 Cloudflare/验证码，保持 Chrome 在前台等待人工验证（最多 180s）...`
+2. 若该站出现 Cloudflare/Turnstile/验证码，任务会返回 `need_human`，关闭本次浏览器并启动一个脱离任务进程组的持久 Chrome 窗口停在验证页；结果里带 `persistentChrome` 和 `remoteUi` 指引。
 
 3. 同时对**同一终端**调用 `system.remote_ui`：
 
@@ -103,7 +101,7 @@ AfriCar Group 20 个国家站 + CarYange（共 21 站）的**登录自检**与**
    需要输入文本时优先 `paste`（先写剪切板再 Cmd+V）：
    `"commands": ["click 640 500", "paste <文本>", "key enter"]`
 
-5. 验证通过后，`africar.account_login` 任务会自动继续完成登录并复核 dashboard；若等待超时，则返回 `need_human`，`result.remoteUi` 里带同一份协作指引。
+5. 验证通过后，重新执行 `action=login`（同一 site）；skill 会先关闭上次保留的 Chrome 窗口，再用同一持久 profile 重新打开并复核 dashboard 登录态（Cloudflare clearance 已保存在 profile 中）。若又出现验证，重复步骤 2–4。
 
 > 提示：`system.remote_ui act dryRun=false` 会触发平台高危告警，属预期行为。
 > 若 observe 返回 `screen_permission_denied`，先在该终端授权屏幕录制后重试。
@@ -115,7 +113,7 @@ AfriCar Group 20 个国家站 + CarYange（共 21 站）的**登录自检**与**
 3. 结果判定：
    - 登录成功并在 dashboard 复核通过 → `logged_in`，`loginAttempted=true`；
    - 口令错误 → `login_failed`；
-   - Cloudflare/验证码 → 单站有头等待 `system.remote_ui` 人工完成，超时 `need_human`；
+   - Cloudflare/验证码 → 单站有头保留持久 Chrome 窗口并返回 `need_human`，按上面 `system.remote_ui` 流程协作验证；
    - 其它网络/页面问题 → `page_load_timeout` / `check_failed`。
 4. 批量 `site=all` 始终逐站返回结果，不因单站失败中断后续站点。
 

@@ -34,7 +34,7 @@ test('normalizeParams defaults to batch check and validates actions/site/account
   assert.equal(p.sites.length, 21);
   assert.equal(p.headless, false);
   assert.equal(p.autoLogin, true);
-  assert.equal(p.verifySeconds, 180);
+  assert.equal(p.leaveOpen, true);
   assert.equal(p.timeoutMs, 600000);
 
   const single = normalizeParams({
@@ -42,13 +42,13 @@ test('normalizeParams defaults to batch check and validates actions/site/account
     site: 'carsugu',
     email: 'ops@example.com',
     headless: true,
-    verifySeconds: 0,
+    leaveOpen: false,
   });
   assert.equal(single.action, 'login');
   assert.equal(single.site, 'carsugu');
   assert.deepEqual(single.sites, ['carsugu']);
   assert.equal(single.config.accountRef, 'africar-carsugu');
-  assert.equal(single.verifySeconds, 0);
+  assert.equal(single.leaveOpen, false);
   assert.equal(single.headless, true);
 
   assert.throws(() => normalizeParams({ action: 'logout' }), /action must be/);

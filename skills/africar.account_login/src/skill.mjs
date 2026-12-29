@@ -1,11 +1,18 @@
-// skill: africar.account_login@0.1.1
+// skill: africar.account_login@0.2.0
 //
 // AfriCar Group 20 个国家站 + CarYange（21 站）的登录自检与人工验证协作：
 //   - 用每站自己的持久 Chrome profile（默认 africar-<site>）打开 dashboard 检查是否已登录；
 //   - action=login 时未登录会用本机 ~/.ops/secrets/sites.json 的口令自动登录；
-//   - 遇到 Cloudflare/Turnstile/验证码时，单站 + 有头模式会保持窗口在前台并等待，
-//     由人工或外部 AI 通过 system.remote_ui（observe 截图 → act 点击/粘贴）完成验证；
-//   - 批量自检（site=all）不弹窗等待，直接按站返回 logged_in / logged_out / need_human。
+//   - 遇到 Cloudflare/Turnstile/验证码时，单站 + 有头模式会关闭本次浏览器，并用脱离
+//     任务进程组的持久 Chrome 保留验证窗口；随后由人工/外部 AI 通过 system.remote_ui
+//     observe/act 完成验证，再重跑 action=login 复核（runner 任务串行，不能在同一任务里等待）；
+//   - 批量自检（site=all）不保留窗口，直接按站返回 logged_in / logged_out / need_human。
+
+import { spawn, spawnSync } from 'node:child_process';
+import fsSync from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
 
 import {
   InputError,
@@ -22,7 +29,7 @@ import {
 import { getSiteConfig } from './sites.mjs';
 
 export const id = 'africar.account_login';
-export const version = '0.1.1';
+export const version = '0.2.0';
 
 const NAV_TIMEOUT_MAX = 45000;
 const DASHBOARD_WAIT_MS = 12000;
@@ -377,11 +384,106 @@ async function fillAndSubmitLogin(page, ctx, se, username, password) {
   await sleep(ctx, 600);
 }
 
+
+function discoverChromeForProfile(profileDir) {
+  const ps = spawnSync('/bin/ps', ['ax', '-o', 'pid=,command='], {
+    encoding: 'utf8',
+    timeout: 5000,
+    maxBuffer: 4 * 1024 * 1024,
+  });
+  if (ps.status !== 0 || !ps.stdout) return null;
+  const needle = `--user-data-dir=${profileDir}`;
+  for (const line of ps.stdout.split('\n')) {
+    if (!line.includes(needle) || line.includes(' --type=')) continue;
+    const m = line.match(/--remote-debugging-port=(\d+)/);
+    if (!m) continue;
+    const pidMatch = line.trim().match(/^(\d+)/);
+    return { port: Number(m[1]), pid: pidMatch ? Number(pidMatch[1]) : null };
+  }
+  return null;
+}
+
+function killPersistentChrome(profileDir) {
+  const found = discoverChromeForProfile(profileDir);
+  if (!found?.pid) return false;
+  try { process.kill(found.pid, 'SIGTERM'); } catch { return false; }
+  const deadline = Date.now() + 2000;
+  while (Date.now() < deadline) {
+    try { process.kill(found.pid, 0); } catch { return true; }
+    // 忙等很短时间，确保下一次 launchChrome 不会撞上 profile 锁。
+    const until = Date.now() + 100;
+    while (Date.now() < until) { /* spin */ }
+  }
+  try { process.kill(found.pid, 'SIGKILL'); } catch { /* ignore */ }
+  return true;
+}
+
+function freeTcpPort(start = 9560, end = 9620) {
+  return new Promise((resolve) => {
+    let port = start;
+    const tryNext = () => {
+      if (port >= end) { resolve(start); return; }
+      const srv = net.createServer();
+      srv.once('error', () => { port += 1; tryNext(); });
+      srv.once('listening', () => {
+        const p = port;
+        srv.close(() => resolve(p));
+      });
+      srv.listen(port, '127.0.0.1');
+    };
+    tryNext();
+  });
+}
+
+async function spawnPersistentChrome(profileDir, url, ctx) {
+  const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+  const port = await freeTcpPort();
+  const uid = process.getuid?.() ?? 0;
+  const helperPath = path.join(os.tmpdir(), `ops-africar-chrome-keeper-${uid}.cjs`);
+  const logPath = path.join(os.tmpdir(), 'ops-africar-chrome-keeper.log');
+  const source = `const { spawn } = require('node:child_process');
+const fs = require('node:fs');
+const [chrome, profileDir, port, url, logPath] = process.argv.slice(2);
+const logFd = fs.openSync(logPath, 'a');
+const args = [
+  '--remote-debugging-port=' + port,
+  '--user-data-dir=' + profileDir,
+  '--no-first-run',
+  '--no-default-browser-check',
+  '--disable-features=Translate',
+  '--disable-save-password-bubble',
+  '--password-store=basic',
+  '--window-size=1400,900',
+  '--disable-background-timer-throttling',
+  '--disable-backgrounding-occluded-windows',
+  '--disable-renderer-backgrounding',
+  url || 'about:blank',
+];
+const child = spawn(chrome, args, { stdio: ['ignore', logFd, logFd] });
+child.on('error', (e) => { try { fs.writeSync(logFd, 'spawn error: ' + (e && e.stack || e) + '\\n'); } catch {} process.exit(1); });
+child.on('exit', (code, sig) => { try { fs.writeSync(logFd, 'chrome exit code=' + code + ' sig=' + sig + '\\n'); } catch {} process.exit(0); });
+setInterval(() => {}, 1 << 30);
+`;
+  fsSync.writeFileSync(helperPath, source, { mode: 0o600 });
+  for (const name of ['SingletonLock', 'SingletonSocket', 'SingletonCookie']) {
+    try { fsSync.rmSync(path.join(profileDir, name), { force: true }); } catch { /* ignore */ }
+  }
+  const child = spawn(process.execPath, [helperPath, chrome, profileDir, String(port), url || 'about:blank', logPath], {
+    detached: true,
+    stdio: 'ignore',
+  });
+  child.unref();
+  try { fsSync.appendFileSync(logPath, `spawn helper pid=${child.pid} port=${port} profile=${profileDir} urlLen=${(url || '').length}\n`); } catch { /* ignore */ }
+  await sleep(ctx, 1500);
+  log(ctx, 'info', `已保留有头 Chrome 窗口（pid ${child.pid}，CDP 端口 ${port}）供 system.remote_ui 人工验证`);
+  return { port, helperPid: child.pid };
+}
+
 async function processSite(siteKey, params, ctx, deadline, isBatch) {
   const config = getSiteConfig(siteKey);
   const accountRef = (params.site !== 'all' && params.accountRef) || config.accountRef;
-  const allowHold = !isBatch && !currentHeadless && params.verifySeconds > 0;
-  const se = { config, accountRef, deadline, verifySeconds: params.verifySeconds, allowHold };
+  // runner 任务串行：不在当前任务内等待人工验证，改为保留持久 Chrome 窗口交给 system.remote_ui。
+  const se = { config, accountRef, deadline, verifySeconds: 0, allowHold: false };
   const result = resultBase(params, config, accountRef);
   const hintFor = (url, step) => buildRemoteUiHint({
     site: config.key,
@@ -400,6 +502,12 @@ async function processSite(siteKey, params, ctx, deadline, isBatch) {
       throw new ctx.sdk.SkillError('browser_launch_failed', `failed to prepare profile dir: ${error?.message ?? error}`);
     }
     progress(ctx, isBatch ? 25 : 10, `launching ${config.key}`);
+    try {
+      if (killPersistentChrome(profileDir)) {
+        log(ctx, 'info', `${config.key}: closed previous persistent Chrome window`);
+        await sleep(ctx, 1200);
+      }
+    } catch { /* ignore */ }
     try {
       launcher = await ctx.sdk.launchChrome({ profileDir, headless: currentHeadless });
     } catch (error) {
@@ -616,6 +724,26 @@ async function run(params, ctx) {
     }
     // 批量模式下不允许任何单站长等待人工；遇到挑战直接记录 need_human 继续下一站。
     const result = await processSite(key, params, ctx, deadline, isBatch);
+    if (!isBatch && result.status === 'need_human' && params.leaveOpen && !params.headless) {
+      try {
+        const pdir = sdk.ensureProfileDir(result.accountRef);
+        const config = getSiteConfig(key);
+        const url = result.url || config.dashboardUrl;
+        const spawned = await spawnPersistentChrome(pdir, url, ctx);
+        result.persistentChrome = { port: spawned.port, profileDir: pdir };
+        result.remoteUi = buildRemoteUiHint({
+          site: result.site,
+          domain: result.domain,
+          accountRef: result.accountRef,
+          url,
+          step: 'cloudflare_or_captcha',
+        });
+        result.message = '已保留有头 Chrome 窗口等待验证；请用 system.remote_ui observe/act 完成验证后，重新执行 action=login 复核';
+      } catch (error) {
+        result.persistentChromeError = String(error?.message ?? error);
+        log(ctx, 'warn', `${key}: spawn persistent chrome failed: ${error?.message ?? error}`);
+      }
+    }
     results.push(result);
     if (isBatch) {
       log(ctx, 'info', `${key}: status=${result.status}${result.errorCode ? ` error=${result.errorCode}` : ''}`);

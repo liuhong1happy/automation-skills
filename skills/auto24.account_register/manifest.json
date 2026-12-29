@@ -1,0 +1,191 @@
+{
+  "schemaVersion": 1,
+  "id": "auto24.account_register",
+  "version": "0.1.0",
+  "name": "AUTO24 邮箱注册/验证/登录（ci/ma/sn/za）",
+  "summary": "调用 AUTO24 四国站（ci/ma/sn/za）同一套 auth API 做邮箱注册、邮箱验证、重发验证邮件与登录检查；不发短信验证码。",
+  "description": "AUTO24 四国站（auto24ci / auto24ma / auto24sn / auto24za）共用 /api/auth/* 接口，本 skill 纯 HTTP 调用：action=register → POST {api}/api/auth/register {email,password,name,code,number}（code 为区号如 +225，number 为 6–15 位号码；返回 status=true 即已发送验证邮件 noreply@auto24.africa，主题 Auto24 user verification request）；action=verify_email → 用 verifyUrl（邮件里的链接，AUTO24 邮件里可能是 /undefined/user/<jwt> 或 /<lang>/user/<jwt>）或 token 抽 JWT 后 GET {api}/api/auth/verify-email/<jwt>；action=resend_email → POST /api/auth/get-email-verification-token {email}；action=login → POST /api/auth/login {email,password}，只返回 login_ok / email_not_verified / 报错，不返回 authToken/refreshToken。实测 sonia...@hotmail.com 在 ci 注册成功、验证邮件到达 Hotmail Junk、邮箱验证后 login 返回 200（phoneNumberVerified=false 也能登录，不需要 SMS OTP）。dryRun 默认 true 不发请求；口令不写日志、不返回。错误码：invalid_params、missing_credentials、network_error、duplicate_user、register_failed、email_verify_failed、login_failed。",
+  "icon": "icon.svg",
+  "category": "account",
+  "tags": [
+    "auto24",
+    "注册",
+    "登录",
+    "邮箱验证",
+    "账号",
+    "有副作用"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://auto24.ci",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": true,
+  "accountRef": "",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": []
+  },
+  "timeout": {
+    "defaultMs": 120000,
+    "maxMs": 600000
+  },
+  "params": [
+    {
+      "name": "site",
+      "type": "enum(auto24ci,auto24ma,auto24sn,auto24za)",
+      "required": true,
+      "description": "目标 AUTO24 站点：auto24ci / auto24ma / auto24sn / auto24za"
+    },
+    {
+      "name": "action",
+      "type": "enum(register,verify_email,resend_email,login)",
+      "required": false,
+      "default": "register",
+      "description": "register=注册并发验证邮件；verify_email=用邮件里的 verifyUrl/token 验证邮箱；resend_email=重发验证邮件；login=登录检查"
+    },
+    {
+      "name": "email",
+      "type": "string",
+      "required": true,
+      "description": "AUTO24 账号邮箱"
+    },
+    {
+      "name": "password",
+      "type": "string",
+      "required": false,
+      "description": "账号口令（8–64 位）；register/login 未传时从终端 ~/.ops/secrets/sites.json 按邮箱匹配读取。不写日志/不返回"
+    },
+    {
+      "name": "name",
+      "type": "string",
+      "required": false,
+      "description": "register 时的姓名；缺省由邮箱用户名推导"
+    },
+    {
+      "name": "phoneCode",
+      "type": "string",
+      "required": false,
+      "description": "register 时的手机国家区号（如 +225）；缺省按站点：ci=+225、ma=+212、sn=+221、za=+27"
+    },
+    {
+      "name": "phone",
+      "type": "string",
+      "required": false,
+      "description": "register 时的手机号（6–15 位数字，register 必填；仅入库，不触发短信验证）"
+    },
+    {
+      "name": "verifyUrl",
+      "type": "string(uri)",
+      "required": false,
+      "description": "verify_email 时填验证邮件里的链接（含 JWT；兼容 /undefined/user/<jwt> 与 /<lang>/user/<jwt>）"
+    },
+    {
+      "name": "token",
+      "type": "string",
+      "required": false,
+      "description": "verify_email 时也可直接填 JWT token"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "默认 true：只校验参数不发请求；显式 false 才执行"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 120000,
+      "description": "执行预算，默认 120000，范围 15000–600000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "site",
+      "type": "string",
+      "description": "站点 key"
+    },
+    {
+      "name": "email",
+      "type": "string",
+      "description": "邮箱"
+    },
+    {
+      "name": "name",
+      "type": "string",
+      "description": "账号姓名（登录/注册时返回）"
+    },
+    {
+      "name": "action",
+      "type": "string",
+      "description": "执行的动作"
+    },
+    {
+      "name": "status",
+      "type": "enum(email_verification_sent,email_verified,login_ok,email_not_verified,dry_run_ready)",
+      "description": "结果状态"
+    },
+    {
+      "name": "emailVerified",
+      "type": "boolean",
+      "description": "邮箱是否已验证"
+    },
+    {
+      "name": "phoneNumberVerified",
+      "type": "boolean",
+      "description": "手机号是否已验证（登录成功时返回）"
+    },
+    {
+      "name": "loggedIn",
+      "type": "boolean",
+      "description": "登录是否成功"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "description": "是否只预览"
+    },
+    {
+      "name": "nextStep",
+      "type": "string",
+      "description": "下一步提示；无则为 null"
+    },
+    {
+      "name": "checkedAt",
+      "type": "string(datetime)",
+      "description": "完成时间（ISO 8601）"
+    }
+  ],
+  "permissions": [
+    "network:api.auto24.ci",
+    "network:api.auto24.ma",
+    "network:api.auto24.sn",
+    "network:api.auto24.co.za",
+    "network:auto24.ci",
+    "network:auto24.ma",
+    "network:auto24.sn",
+    "network:auto24.co.za"
+  ],
+  "sites": [
+    "auto24.ci",
+    "auto24.ma",
+    "auto24.sn",
+    "auto24.co.za"
+  ],
+  "install": {
+    "source": "market",
+    "verified": true,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  },
+  "files": [
+    "icon.svg",
+    "src/lib.mjs",
+    "src/skill.mjs"
+  ]
+}

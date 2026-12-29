@@ -1,4 +1,4 @@
-// skill: nairaland.account_register@0.1.0
+// skill: nairaland.account_register@0.1.1
 //
 // 用邮箱在 Nairaland（nairaland.com）注册账号。流程分两步（可合在一次任务里）：
 //   1. submit_email：打开 https://www.nairaland.com/confirm_email → 填邮箱提交 →
@@ -18,8 +18,11 @@
 //         username_taken / registration_failed。
 
 import { readFile } from 'node:fs/promises';
+import fsSync from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
 
 import {
   CONFIRM_EMAIL_URL,
@@ -36,7 +39,7 @@ import {
 } from './lib.mjs';
 
 export const id = 'nairaland.account_register';
-export const version = '0.1.0';
+export const version = '0.1.1';
 
 const CHALLENGE_GRACE_MS = 60000;
 const CHALLENGE_SELECTOR =
@@ -186,6 +189,98 @@ async function saveScreenshot(page, options, name) {
   }
 }
 
+function discoverChromeForProfile(profileDir) {
+  const ps = spawnSync('/bin/ps', ['ax', '-o', 'pid=,command='], {
+    encoding: 'utf8',
+    timeout: 5000,
+    maxBuffer: 4 * 1024 * 1024,
+  });
+  if (ps.status !== 0 || !ps.stdout) return null;
+  const needle = `--user-data-dir=${profileDir}`;
+  for (const line of ps.stdout.split('\n')) {
+    if (!line.includes(needle) || line.includes(' --type=')) continue;
+    const m = line.match(/--remote-debugging-port=(\d+)/);
+    if (!m) continue;
+    const pidMatch = line.trim().match(/^(\d+)/);
+    return { port: Number(m[1]), pid: pidMatch ? Number(pidMatch[1]) : null };
+  }
+  return null;
+}
+
+function killPersistentChrome(profileDir) {
+  const found = discoverChromeForProfile(profileDir);
+  if (!found?.pid) return false;
+  try { process.kill(found.pid, 'SIGTERM'); } catch { return false; }
+  const deadline = Date.now() + 2000;
+  while (Date.now() < deadline) {
+    try { process.kill(found.pid, 0); } catch { return true; }
+    const until = Date.now() + 100;
+    while (Date.now() < until) { /* spin */ }
+  }
+  try { process.kill(found.pid, 'SIGKILL'); } catch { /* ignore */ }
+  return true;
+}
+
+function freeTcpPort(start = 9560, end = 9620) {
+  return new Promise((resolve) => {
+    let port = start;
+    const tryNext = () => {
+      if (port >= end) { resolve(start); return; }
+      const srv = net.createServer();
+      srv.once('error', () => { port += 1; tryNext(); });
+      srv.once('listening', () => {
+        const p = port;
+        srv.close(() => resolve(p));
+      });
+      srv.listen('127.0.0.1');
+    };
+    tryNext();
+  });
+}
+
+async function spawnPersistentChrome(profileDir, url, ctx) {
+  const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+  const port = await freeTcpPort();
+  const uid = process.getuid?.() ?? 0;
+  const helperPath = path.join(os.tmpdir(), `ops-nairaland-chrome-keeper-${uid}.cjs`);
+  const logPath = path.join(os.tmpdir(), 'ops-nairaland-chrome-keeper.log');
+  const source = `const { spawn } = require('node:child_process');
+const fs = require('node:fs');
+const [chrome, profileDir, port, url, logPath] = process.argv.slice(2);
+const logFd = fs.openSync(logPath, 'a');
+const args = [
+  '--remote-debugging-port=' + port,
+  '--user-data-dir=' + profileDir,
+  '--no-first-run',
+  '--no-default-browser-check',
+  '--disable-features=Translate',
+  '--disable-save-password-bubble',
+  '--password-store=basic',
+  '--window-size=1400,900',
+  '--disable-background-timer-throttling',
+  '--disable-backgrounding-occluded-windows',
+  '--disable-renderer-backgrounding',
+  url || 'about:blank',
+];
+const child = spawn(chrome, args, { stdio: ['ignore', logFd, logFd] });
+child.on('error', (e) => { try { fs.writeSync(logFd, 'spawn error: ' + (e && e.stack || e) + '\\n'); } catch {} process.exit(1); });
+child.on('exit', (code, sig) => { try { fs.writeSync(logFd, 'chrome exit code=' + code + ' sig=' + sig + '\\n'); } catch {} process.exit(0); });
+setInterval(() => {}, 1 << 30);
+`;
+  fsSync.writeFileSync(helperPath, source, { mode: 0o600 });
+  for (const name of ['SingletonLock', 'SingletonSocket', 'SingletonCookie']) {
+    try { fsSync.rmSync(path.join(profileDir, name), { force: true }); } catch { /* ignore */ }
+  }
+  const child = spawn(process.execPath, [helperPath, chrome, profileDir, String(port), url || 'about:blank', logPath], {
+    detached: true,
+    stdio: 'ignore',
+  });
+  child.unref();
+  await sleepAbort(ctx, 1500);
+  log(ctx, 'info', `已保留有头 Chrome 窗口（pid ${child.pid}，CDP 端口 ${port}）供 system.remote_ui 人工验证`);
+  return { port, helperPid: child.pid };
+}
+
 async function submitEmail(ctx, page, options, deadline) {
   const { sdk } = ctx;
   progress(ctx, 20, '打开 Nairaland 邮箱确认页');
@@ -200,10 +295,13 @@ async function submitEmail(ctx, page, options, deadline) {
   if (!ready) {
     if (await isChallenged(page)) {
       await settleChallenge(ctx, page, deadline, 15000);
-      throw new sdk.SkillError(
+      const err = new sdk.SkillError(
         'need_human',
         'Nairaland 邮箱确认页被 Cloudflare 挑战拦住；请在终端有头 Chrome 中人工完成验证后重跑',
       );
+      err.challengeTimeout = true;
+      err.targetUrl = page.url() || CONFIRM_EMAIL_URL;
+      throw err;
     }
     throw new sdk.SkillError('selector_timeout', 'Nairaland 邮箱确认页未出现预期表单');
   }
@@ -282,10 +380,13 @@ async function completeRegistration(ctx, page, options, password, deadline) {
   if (!ready) {
     if (await isChallenged(page)) {
       await settleChallenge(ctx, page, deadline, 15000);
-      throw new sdk.SkillError(
+      const err = new sdk.SkillError(
         'need_human',
         '注册确认链接被 Cloudflare 挑战拦住；请在终端有头 Chrome 中人工完成验证后重跑',
       );
+      err.challengeTimeout = true;
+      err.targetUrl = page.url() || options.confirmUrl;
+      throw err;
     }
     await saveScreenshot(page, options, 'nairaland-register-noform.png');
     throw new sdk.SkillError(
@@ -441,9 +542,18 @@ export async function execute({ params, ctx }) {
     }
 
     progress(ctx, 5, '启动 Chrome');
+    if (options.leaveOpen) {
+      try {
+        if (killPersistentChrome(profileDir)) {
+          log(ctx, 'info', 'closed previous persistent Chrome window');
+          await sleepAbort(ctx, 1200);
+        }
+      } catch { /* ignore */ }
+    }
     handle = await launchBrowser(ctx, profileDir, options.headless);
     const { page } = handle;
 
+    try {
     if (options.action === 'submit_email') {
       const r = await submitEmail(ctx, page, options, deadline);
       if (r.dryRun) {
@@ -493,6 +603,29 @@ export async function execute({ params, ctx }) {
       }),
       screenshot: shot,
     };
+    } catch (error) {
+      if (error?.challengeTimeout && options.leaveOpen && !options.headless) {
+        const targetUrl = error.targetUrl || CONFIRM_EMAIL_URL;
+        try {
+          await handle?.close?.();
+        } catch { /* ignore */ }
+        handle = null;
+        let spawned = null;
+        try {
+          spawned = await spawnPersistentChrome(profileDir, targetUrl, ctx);
+        } catch (spawnError) {
+          throw new sdk.SkillError(
+            'need_human',
+            `Cloudflare 挑战未自动通过，且保留持久 Chrome 窗口失败：${spawnError?.message ?? spawnError}；请人工在终端打开 ${new URL(targetUrl).origin} 完成验证后重跑`,
+          );
+        }
+        throw new sdk.SkillError(
+          'need_human',
+          `Cloudflare 挑战未自动通过：已在终端保留有头 Chrome 窗口（profile=${options.accountRef}，CDP 端口 ${spawned.port}）。请用 system.remote_ui observe 截图、act 点击验证框通过后重跑本 skill`,
+        );
+      }
+      throw error;
+    }
   } finally {
     try {
       await handle?.close?.();

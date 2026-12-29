@@ -112,6 +112,7 @@ export function normalizeParams(raw) {
   }
   const dryRun = typeof input.dryRun === 'boolean' ? input.dryRun : true;
   const headless = typeof input.headless === 'boolean' ? input.headless : false;
+  const leaveOpen = typeof input.leaveOpen === 'boolean' ? input.leaveOpen : true;
   const timeoutMs = Math.min(
     Math.max(asInteger(input.timeoutMs, TIMEOUT_DEFAULT_MS, 'timeoutMs'), TIMEOUT_MIN_MS),
     TIMEOUT_MAX_MS,
@@ -125,6 +126,7 @@ export function normalizeParams(raw) {
     accountRef,
     dryRun,
     headless,
+    leaveOpen,
     timeoutMs,
     profileDir: nonEmptyString(input.profileDir) && input.profileDir.startsWith('/') ? input.profileDir : null,
     artifactDir: nonEmptyString(input.artifactDir) && input.artifactDir.startsWith('/') ? input.artifactDir : null,

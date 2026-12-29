@@ -1,0 +1,252 @@
+{
+  "schemaVersion": 1,
+  "id": "africar.account_login",
+  "version": "0.1.0",
+  "name": "AfriCar 国家站登录自检与人工验证协作",
+  "summary": "检查 AfriCar 20 个国家站及 CarYange 的持久 profile 登录态；可自动用本机保存凭据登录，遇 Cloudflare/验证码保持有头 Chrome 等待 system.remote_ui 人工验证。",
+  "description": "对 AfriCar Group 20 个国家站 + CarYange（21 站：cargambia/carlib...）做登录自检与登录修复。action=check：逐站用持久 Chrome profile（默认 africar-<site>）打开 /<lang>/dashboard，只读判断登录态，不提交凭据；site=all 时逐站汇总 logged_in/logged_out/need_human。action=login：未登录时从本机 ~/.ops/secrets/sites.json 读取对应站/registration/同邮箱 AfriCar 条目口令（也可由任务参数 password 临时传入），打开登录页填写并勾选「记住我」提交，随后回 dashboard 复核退出链接。遇到 Cloudflare/Turnstile/验证码：单站 + headless=false + verifySeconds>0 时会把 Chrome 窗口置前并持续轮询等待，人工或外部 AI 通过 system.remote_ui observe 截图、act 点击/粘贴完成验证后，skill 自动继续并复核登录态；等待超时返回 need_human 并在结果中附带 remoteUi 指引。批量 site=all 不会等待，直接对挑战站点记 need_human 后继续下一站。密码只在内存中使用，不写日志/不返回结果。错误码：invalid_params、browser_launch_failed、page_load_timeout、need_human、login_failed、login_not_verified、missing_credentials、rate_limited、check_failed。",
+  "icon": "icon.svg",
+  "category": "account",
+  "tags": [
+    "africar",
+    "登录",
+    "登录态",
+    "自检",
+    "Cloudflare",
+    "system.remote_ui",
+    "人工验证",
+    "有副作用"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://www.carsugu.com/fr/dashboard",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": true,
+  "accountRef": "africar-cargambia",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 600000,
+    "maxMs": 1800000
+  },
+  "params": [
+    {
+      "name": "action",
+      "type": "enum(check,login)",
+      "required": false,
+      "default": "check",
+      "description": "check=只读检查登录态；login=未登录时用本机保存凭据自动登录，遇验证可等待人工协作"
+    },
+    {
+      "name": "site",
+      "type": "enum(all,cargambia,carliberia,angolacar,carisowo,carmunu,carsugu,carsuq,cargebeya,gaadhi,carasigbe,carguinee,carkugura,fiarakodia,mobili,carisoko,voituresci,carghana,carsierraleone,carniger,carcameroun,caryange)",
+      "required": false,
+      "default": "all",
+      "description": "目标站点；all 表示批量检查全部 21 站（批量不等待人工验证）"
+    },
+    {
+      "name": "email",
+      "type": "string",
+      "required": false,
+      "description": "可选登录邮箱/账号；不传时使用 sites.json 对应条目的 username"
+    },
+    {
+      "name": "password",
+      "type": "string",
+      "required": false,
+      "description": "可选站点密码（后台表单填写）；不传时从终端本机 ~/.ops/secrets/sites.json 读取。只在内存中使用，不写日志/不返回结果。"
+    },
+    {
+      "name": "accountRef",
+      "type": "string",
+      "required": false,
+      "description": "可选持久 Chrome profile 名（仅单站可用），默认 africar-<site>"
+    },
+    {
+      "name": "headless",
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "是否无头运行；默认 false。需要 system.remote_ui 人工验证时保持 false，并让 Chrome 窗口可见"
+    },
+    {
+      "name": "autoLogin",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "action=login 时是否自动用本机保存凭据登录；false 则只报告未登录"
+    },
+    {
+      "name": "verifySeconds",
+      "type": "integer",
+      "required": false,
+      "default": 180,
+      "description": "单站有头模式遇到验证时保持窗口等待人工/system.remote_ui 的最长秒数，默认 180，范围 0–600；0 表示不等待"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 600000,
+      "description": "整体执行预算，默认 600000，范围 15000–1800000；批量检查全部站点建议 ≥ 600000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "action",
+      "type": "string",
+      "description": "本次动作 check 或 login"
+    },
+    {
+      "name": "site",
+      "type": "string",
+      "description": "请求的站点 key 或 all"
+    },
+    {
+      "name": "scope",
+      "type": "string",
+      "description": "single 或 all"
+    },
+    {
+      "name": "checkedAt",
+      "type": "string",
+      "description": "检查时间（ISO 8601）"
+    },
+    {
+      "name": "status",
+      "type": "enum(ok,login_required,need_human,failed)",
+      "description": "汇总状态：ok=全部已登录；login_required=有未登录站点；need_human=有站点需要人工验证；failed=有执行错误"
+    },
+    {
+      "name": "total",
+      "type": "integer",
+      "description": "检查的站点总数"
+    },
+    {
+      "name": "loggedInCount",
+      "type": "integer",
+      "description": "登录有效站点数"
+    },
+    {
+      "name": "loggedOutCount",
+      "type": "integer",
+      "description": "未登录站点数"
+    },
+    {
+      "name": "needHumanCount",
+      "type": "integer",
+      "description": "需要人工验证站点数"
+    },
+    {
+      "name": "failedCount",
+      "type": "integer",
+      "description": "其它失败站点数"
+    },
+    {
+      "name": "results",
+      "type": "array",
+      "description": "逐站结果：site/domain/accountRef/status/loggedIn/loginAttempted/username/challenge/url/errorCode/message/remoteUi"
+    },
+    {
+      "name": "domain",
+      "type": "string",
+      "description": "单站模式下的站点域名"
+    },
+    {
+      "name": "accountRef",
+      "type": "string",
+      "description": "单站模式下使用的持久 profile 名"
+    },
+    {
+      "name": "loggedIn",
+      "type": "boolean",
+      "description": "单站模式下最终是否已登录"
+    },
+    {
+      "name": "loginAttempted",
+      "type": "boolean",
+      "description": "单站模式下是否提交了自动登录"
+    },
+    {
+      "name": "username",
+      "type": "string",
+      "description": "单站模式下页面显示的账号名，读不到为 null"
+    },
+    {
+      "name": "errorCode",
+      "type": "string",
+      "description": "单站模式下的错误码（成功为 null）"
+    },
+    {
+      "name": "message",
+      "type": "string",
+      "description": "单站模式下的结果说明"
+    },
+    {
+      "name": "remoteUi",
+      "type": "object",
+      "description": "需要人工验证时给 system.remote_ui 的协作指引（observe/act 参数示例）"
+    }
+  ],
+  "permissions": [
+    "network:cargambia.com",
+    "network:carliberia.com",
+    "network:angolacar.com",
+    "network:carisowo.com",
+    "network:carmunu.com",
+    "network:carsugu.com",
+    "network:carsuq.com",
+    "network:cargebeya.com",
+    "network:gaadhi.com",
+    "network:carasigbe.com",
+    "network:carguinee.com",
+    "network:carkugura.com",
+    "network:fiarakodia.com",
+    "network:mobili.ml",
+    "network:carisoko.com",
+    "network:voitures.ci",
+    "network:carghana.com",
+    "network:carsierraleone.com",
+    "network:carniger.com",
+    "network:carcameroun.com",
+    "network:caryange.com",
+    "account:*"
+  ],
+  "sites": [
+    "cargambia.com",
+    "carliberia.com",
+    "angolacar.com",
+    "carisowo.com",
+    "carmunu.com",
+    "carsugu.com",
+    "carsuq.com",
+    "cargebeya.com",
+    "gaadhi.com",
+    "carasigbe.com",
+    "carguinee.com",
+    "carkugura.com",
+    "fiarakodia.com",
+    "mobili.ml",
+    "carisoko.com",
+    "voitures.ci",
+    "carghana.com",
+    "carsierraleone.com",
+    "carniger.com",
+    "carcameroun.com",
+    "caryange.com"
+  ],
+  "files": [
+    "icon.svg",
+    "src/errors.mjs",
+    "src/lib.mjs",
+    "src/sites.mjs",
+    "src/skill.mjs"
+  ]
+}

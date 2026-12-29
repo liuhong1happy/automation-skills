@@ -28,23 +28,29 @@ const NAME_SELECTORS = [
   'input[placeholder*="page name"]',
   'input[aria-label*="公共主页名称"]',
   'input[aria-label*="Page name"]',
+  'input[aria-label*="Page Name"]',
 ];
 const CATEGORY_SELECTORS = [
+  'input[role="combobox"][aria-label*="类别"]',
+  'input[aria-label*="类别"]',
+  'input[aria-label*="Category" i]',
   'input[placeholder*="添加描述公共主页的类别"]',
   'input[placeholder*="类别"]',
   'input[placeholder*="category" i]',
-  'input[role="combobox"]',
+  // 登录后的新版本创建页：类别是 combobox，但页头还有一个「搜索 Facebook」combobox，必须排除。
+  'input[role="combobox"]:not([aria-label*="搜索"]):not([aria-label*="Search" i]):not([placeholder*="搜索"]):not([placeholder*="Search" i])',
 ];
 const BIO_SELECTORS = [
+  'textarea[aria-label*="个性签名"]',
+  'textarea[aria-label*="简介"]',
+  'textarea[aria-label*="About"]',
+  'textarea[aria-label*="Bio"]',
+  'textarea[aria-label*="Description"]',
   'textarea[placeholder*="简介"]',
   'textarea[placeholder*="描述"]',
   'textarea[placeholder*="About"]',
   'textarea[placeholder*="Bio"]',
   'textarea[placeholder*="Description"]',
-  'textarea[aria-label*="简介"]',
-  'textarea[aria-label*="About"]',
-  'textarea[aria-label*="Bio"]',
-  'textarea[aria-label*="Description"]',
   'input[placeholder*="简介"]',
   'input[placeholder*="描述"]',
   'input[aria-label*="简介"]',
@@ -162,6 +168,18 @@ async function firstVisible(page, selectors) {
   return null;
 }
 
+async function firstVisibleLabeled(page, labelRe) {
+  try {
+    const locator = page.getByLabel(labelRe);
+    const count = await locator.count();
+    for (let i = 0; i < Math.min(count, 8); i += 1) {
+      const item = locator.nth(i);
+      if (await item.isVisible().catch(() => false)) return item;
+    }
+  } catch { /* ignore */ }
+  return null;
+}
+
 async function assertLoggedIn(page, ctx, accountRef, deadline) {
   progress(ctx, 12, '检查 Facebook 登录状态');
   await navigate(page, ME_URL, ctx, deadline, 'Facebook /me');
@@ -188,7 +206,7 @@ async function assertLoggedIn(page, ctx, accountRef, deadline) {
 }
 
 async function ensureCreateForm(page, ctx, deadline) {
-  let nameInput = await firstVisible(page, NAME_SELECTORS);
+  let nameInput = await firstVisible(page, NAME_SELECTORS) ?? await firstVisibleLabeled(page, /公共主页名称|Page name/i);
   if (!nameInput) {
     // 部分版本先显示「商家或品牌 → 开始」入口，再进入表单。
     const start = page.getByRole('button', { name: /^(开始|Get [Ss]tarted|Get started)$/ });
@@ -202,7 +220,7 @@ async function ensureCreateForm(page, ctx, deadline) {
     }
     for (let i = 0; i < 10 && !nameInput; i += 1) {
       await waitMs(ctx, 1000);
-      nameInput = await firstVisible(page, NAME_SELECTORS);
+      nameInput = await firstVisible(page, NAME_SELECTORS) ?? await firstVisibleLabeled(page, /公共主页名称|Page name/i);
       if (Date.now() > deadline) break;
     }
   }
@@ -212,7 +230,7 @@ async function ensureCreateForm(page, ctx, deadline) {
       '未找到「公共主页名称」输入框：Facebook 页面结构可能已改版或当前账号不在创建主页流程',
     );
   }
-  const categoryInput = await firstVisible(page, CATEGORY_SELECTORS);
+  const categoryInput = await firstVisible(page, CATEGORY_SELECTORS) ?? await firstVisibleLabeled(page, /类别|Category/i);
   if (!categoryInput) {
     throw new ctx.sdk.SkillError(
       'form_not_found',
@@ -404,8 +422,34 @@ export async function registerPage(page, ctx, options) {
   }
   steps.push({ step: 'select_category', value: chosen });
   await waitMs(ctx, 1200);
+
+  // 登录后的新版创建页把「个性签名」放在同一表单；旧版在后续向导步骤里。
+  if (options.bio) {
+    const bioInput = await firstVisible(page, BIO_SELECTORS) ?? await firstVisibleLabeled(page, /个性签名|简介|Bio|Description/i);
+    if (bioInput) {
+      const current = await bioInput.inputValue().catch(() => '');
+      if (!current) {
+        await ctx.sdk.abortable(bioInput.fill(options.bio), ctx.signal);
+        steps.push({ step: 'fill_bio', value: options.bio });
+        await waitMs(ctx, 800);
+      }
+    }
+  }
+  if (options.website) {
+    const websiteInput = await firstVisible(page, WEBSITE_SELECTORS);
+    if (websiteInput) {
+      const current = await websiteInput.inputValue().catch(() => '');
+      if (!current) {
+        await ctx.sdk.abortable(websiteInput.fill(options.website), ctx.signal);
+        steps.push({ step: 'fill_website', value: options.website });
+        await waitMs(ctx, 500);
+      }
+    }
+  }
   await assertAccess(page, ctx, options.accountRef, '创建公共主页表单');
 
+  // 等创建按钮从禁用变为可用（新版创建页要求名称+类别填完）。
+  await waitMs(ctx, 800);
   const previewPath = await screenshot(page, artifactsDir, 'preview.png', ctx);
   if (previewPath) screenshots.push(previewPath);
 
@@ -417,25 +461,41 @@ export async function registerPage(page, ctx, options) {
       previewPath,
       screenshots,
       steps,
-      message: '已填写公共主页名称与类别并截图预览；dryRun=true 未点击「继续」，不会创建主页',
+      message: '已填写公共主页名称、类别' + (options.bio ? '与个性签名' : '') + '并截图预览；dryRun=true 未点击「创建公共主页」，不会创建主页',
     });
   }
 
-  // 真实提交：先点「继续」，Facebook 可能在这一步就创建草稿主页，因此此后任何
-  // 不确定都必须 need_human，不能报可重试失败。
-  progress(ctx, 65, '继续创建流程');
-  const continueLabel = await clickVisibleButton(page, ctx, TEXT_ACTION_RE);
-  if (!continueLabel) {
-    throw new sdk.SkillError('submit_button_missing', '未找到可用的「继续/Continue」按钮');
-  }
-  steps.push({ step: 'click_continue', value: continueLabel });
-  log(ctx, 'info', `clicked ${continueLabel}; page may be created from here`);
-  await waitMs(ctx, 4000);
-
-  let submitted = true;
+  // 真实提交：新版登录后创建页直接有「创建公共主页」按钮；旧版先点「继续」进入向导。
+  // 点击后主页可能已创建，此后任何不确定都必须 need_human，不能报可重试失败。
+  progress(ctx, 65, '提交创建主页');
+  let submitted = false;
   let finalClicked = false;
+  let directCreated = false;
+  let continueLabel = null;
+
+  const directCreateLabel = await clickVisibleButton(page, ctx, FINAL_CREATE_RE);
+  if (directCreateLabel) {
+    submitted = true;
+    finalClicked = true;
+    directCreated = true;
+    steps.push({ step: 'click_final_create', value: directCreateLabel });
+    log(ctx, 'info', `clicked final create: ${directCreateLabel}`);
+    await waitMs(ctx, 6000);
+  } else {
+    continueLabel = await clickVisibleButton(page, ctx, TEXT_ACTION_RE);
+    if (!continueLabel) {
+      throw new sdk.SkillError('submit_button_missing', '未找到可用的「继续/Continue」或「创建公共主页」按钮');
+    }
+    submitted = true;
+    steps.push({ step: 'click_continue', value: continueLabel });
+    log(ctx, 'info', `clicked ${continueLabel}; page may be created from here`);
+    await waitMs(ctx, 4000);
+  }
 
   try {
+    if (submitted && finalClicked && directCreated) {
+      // 新版创建页已点击最终创建按钮，直接进入主页列表校验。
+    } else
     for (let i = 0; i < 12; i += 1) {
       const shot = await screenshot(page, artifactsDir, `step-${i + 1}.png`, ctx);
       if (shot) screenshots.push(shot);

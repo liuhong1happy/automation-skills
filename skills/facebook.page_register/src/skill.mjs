@@ -1,4 +1,4 @@
-// skill: facebook.page_register@0.1.0
+// skill: facebook.page_register@0.1.1
 //
 // 用持久 Chrome profile 在 Facebook 创建公共主页。
 //   - dryRun 默认 true：只填名称/类别并截图预览，不点击「继续」，不创建主页。
@@ -17,7 +17,7 @@ import {
 import { registerPage } from './browser.mjs';
 
 export const id = 'facebook.page_register';
-export const version = '0.1.0';
+export const version = '0.1.1';
 
 const DEADLINE_RESERVE_MS = 15000;
 

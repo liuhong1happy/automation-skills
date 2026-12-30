@@ -1,4 +1,4 @@
-// skill: autopartsforum.post@0.1.0
+// skill: autopartsforum.post@0.1.1
 //
 // 在 Auto Parts Forum（www.autopartsforum.com，Invision Community）指定版块发主题帖。
 //
@@ -31,7 +31,7 @@ import {
 } from './lib.mjs';
 
 export const id = 'autopartsforum.post';
-export const version = '0.1.0';
+export const version = '0.1.1';
 
 function isAbort(error, sdk) {
   return (typeof sdk?.AbortError === 'function' && error instanceof sdk.AbortError)
@@ -242,7 +242,8 @@ export async function execute({ params, ctx }) {
     progress(ctx, 50, '填写标题与正文');
     await ctx.sdk.abortable(page.locator('#elInput_topic_title').first().fill(options.title), ctx.signal);
     const editor = page.locator('.cke_wysiwyg_div[contenteditable="true"]').first();
-    if (!(await editor.count())) throw new sdk.SkillError('selector_timeout', '未找到 CKEditor 正文编辑区');
+    const editorReady = await waitFor(ctx, async () => (await editor.count()) > 0, 15000, 400);
+    if (!editorReady) throw new sdk.SkillError('selector_timeout', '未找到 CKEditor 正文编辑区');
     try {
       await ctx.sdk.abortable(editor.click(), ctx.signal);
       // 站点 CKEditor 会恢复上次未提交的草稿；先全选清空再写入，避免旧内容混入。

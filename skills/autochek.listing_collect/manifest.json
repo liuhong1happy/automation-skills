@@ -3,7 +3,7 @@
   "id": "autochek.listing_collect",
   "version": "0.1.0",
   "name": "Autochek 多国车源采集",
-  "summary": "只读采集 Autochek（autochek.africa）左舵国家站 ng/gh/ci（及预留 sn/ma/eg）在售车辆列表，解析 __NEXT_DATA__.props.pageProps.cars.result，详情 Product JSON-LD 兜底，输出统一市场信号 items[]。",
+  "summary": "只读采集 Autochek（autochek.africa）左舵站 ng/gh/ci 在售车辆列表，解析 __NEXT_DATA__ 的 cars.result，详情 JSON-LD 兜底，输出统一市场信号 items[]",
   "description": "只读采集 Autochek（autochek.africa）左舵国家站在售车辆列表：ng（NG/NGN/en）、gh（GH/GHS/en）、ci（CI/XOF/fr）默认启用；sn/ma/eg 预留（2026-12-30 实测重定向到 /welcome，显式指定会报 selector_timeout），ug/ke 等右舵站拒绝。用纯 HTTP fetch 列表页（无需浏览器/登录），解析 <script id=\"__NEXT_DATA__\"> 的 props.pageProps.cars.result（id/title/year/mileage/marketplacePrice/sellingCondition/websiteUrl/marketplaceVisibleDate/summary…），按 ?page_number=N 翻页（每页约 23 条）直到 maxItems/maxPages；列表缺品牌/车型/年/价时用详情页 JSON-LD Product 兜底（detailFallback 默认 true，单次最多 10 条）。遇到 403/Cloudflare 挑战才懒加载 Chrome 回退（headless 默认 true），仍失败抛 need_human。输出 items[]：{site:'autochek', sourceType:'listing', url, postedAt, authorName:null, authorUrl:null, countryCode, language, text, title, brand, model, year, price(数值), currency(NGN/GHS/XOF 等), condition(new/used), relationType(sell/buy/procurement), confidence, evidenceUrl, raw{site,id,…,pageUrl,totalCount,resolvedFromDetail}}，另 perSite[] 汇总各国结果数与页面总数。单站失败不拖垮其它站；全部站点失败抛首个错误码；0 条结果返回 count=0。错误码：invalid_params / url_not_allowed / page_load_timeout / selector_timeout / need_human / rate_limited / browser_launch_failed。只读：不登录、不发帖、不提交任何表单。",
   "icon": "icon.svg",
   "category": "collect",

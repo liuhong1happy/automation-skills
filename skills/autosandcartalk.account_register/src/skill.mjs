@@ -1,4 +1,4 @@
-// skill: autosandcartalk.account_register@0.1.0
+// skill: autosandcartalk.account_register@0.1.1
 //
 // Autos and Car Talk（www.autosandcartalk.com，XenForo）注册/验证/登录（浏览器自动化）：
 //   action=register     打开 /register：字段名是动态 hash，按 autocomplete/type 定位
@@ -28,7 +28,7 @@ import {
 } from './lib.mjs';
 
 export const id = 'autosandcartalk.account_register';
-export const version = '0.1.0';
+export const version = '0.1.1';
 
 function log(ctx, level, message) { try { ctx.log?.(level, message); } catch { /* ignore */ } }
 function isAbort(sdk, error) {
@@ -168,7 +168,7 @@ export async function execute({ params, ctx }) {
       }
       const uname = page.locator('input[autocomplete="username"][required]').first();
       await uname.fill(options.username);
-      await page.locator('input[type="email"]').first().fill(options.email);
+      await page.locator('input[type="email"][required]').first().fill(options.email);
       await page.locator('input[type="password"][required]').first().fill(password);
       const acc = page.locator('input[name="accept"]').first();
       if (await acc.count() && !(await acc.isChecked().catch(() => false))) await acc.check({ force: true }).catch(() => {});

@@ -34,7 +34,7 @@ export function normalizeVerifyUrl(input) {
   try { url = new URL(raw); } catch { return null; }
   if (url.protocol !== 'https:') return null;
   if (!/(^|\.)autosandcartalk\.com$/i.test(url.hostname)) return null;
-  if (!/\/(?:account\/confirmation|register|confirm|activate)/i.test(url.pathname)) return null;
+  if (!/\/(?:account\/confirmation|account-confirmation|register|confirm|activate)/i.test(url.pathname)) return null;
   return url.toString();
 }
 

@@ -34,6 +34,8 @@ test('normalizeParams defaults and validation', () => {
 
 test('normalizeVerifyUrl only allows autosandcartalk confirmation links', () => {
   assert.equal(normalizeVerifyUrl(V), V);
+  const hyphen = 'https://www.autosandcartalk.com/account-confirmation/reginadhanda58287.5711/email?c=5plvJvaXXUDxKIvG';
+  assert.equal(normalizeVerifyUrl(hyphen), hyphen);
   assert.equal(normalizeVerifyUrl('https://autosandcartalk.com/register/confirm?x=1'), 'https://autosandcartalk.com/register/confirm?x=1');
   assert.equal(normalizeVerifyUrl('https://evil.com/account/confirmation/1/2'), null);
   assert.equal(normalizeVerifyUrl('https://www.autosandcartalk.com/login'), null);

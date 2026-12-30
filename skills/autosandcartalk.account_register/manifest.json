@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "autosandcartalk.account_register",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "name": "Autos and Car Talk 注册/验证/登录",
   "summary": "在 autosandcartalk.com（XenForo）浏览器填写注册表单、邮件确认登录；reCAPTCHA 截图走服务端 OCR 接口（大模型配置 vision provider）自动识别点选，失败回退 need_human。",
   "description": "Autos and Car Talk（www.autosandcartalk.com，XenForo）浏览器自动化：action=register → 打开 /register（字段名动态 hash，按 autocomplete=username / type=email / 必填 type=password 定位），勾选 accept，等待 10 秒计时；提交前若出现 Google reCAPTCHA，skill 自动截取挑战框发往平台服务端 OCR 接口 POST /api/agent/v1/ocr（底层复用「运营后台→大模型配置」中启用的 vision 用途 DeepSeek/OpenAI 兼容视觉模型），按返回的目标类别与格子编号自动点选、验证并处理多轮挑战；autoCaptcha=false、服务端 OCR 未配置或识别失败时回退 need_human（不静默提交）。无验证码时直接点 Register 并在出现确认邮件提示时返回 email_verification_sent。action=verify_email → 打开邮件里的确认链接（autosandcartalk.com 的 /account-confirmation、/account/confirmation、/register、/confirm 等）并检测确认成功文案/退出链接 → email_verified。action=login → 打开 /login 填 input[name=login]（用户名或邮箱）+ password，同样支持 OCR 自动完成 reCAPTCHA，成功后检测退出链接返回 login_ok。持久 Chrome profile 默认 autosandcartalk-main，headless 默认 false；口令（8–72 位）未取时从 ~/.ops/secrets/sites.json 的 autosandcartalk-<localpart> 读取；服务端 OCR 地址/设备 token 从 ~/.ops/config.toml 与 ~/.ops/credentials 读取，不写日志/不返回。dryRun 默认 true：register 只检查表单与人机验证状态；verify_email 不消耗链接；login 只检查登录页。错误码：invalid_params、missing_credentials、browser_launch_failed、page_load_timeout、selector_timeout、need_human、register_failed、email_verify_failed、login_failed。",

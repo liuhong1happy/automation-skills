@@ -1,4 +1,4 @@
-// skill: autosandcartalk.account_register@0.2.1
+// skill: autosandcartalk.account_register@0.2.2
 //
 // Autos and Car Talk（www.autosandcartalk.com，XenForo）注册/验证/登录（浏览器自动化）：
 //   action=register     打开 /register：字段名是动态 hash，按 autocomplete/type 定位
@@ -35,7 +35,7 @@ import {
 } from './captcha.mjs';
 
 export const id = 'autosandcartalk.account_register';
-export const version = '0.2.1';
+export const version = '0.2.2';
 
 function log(ctx, level, message) { try { ctx.log?.(level, message); } catch { /* ignore */ } }
 function isAbort(sdk, error) {
@@ -193,14 +193,15 @@ async function readCaptchaState(page) {
 }
 
 async function clickCaptchaAnchor(ctx, page, anchorFrame) {
+  // Playwright frame.locator(...).boundingBox() 已返回相对主页面视口的坐标，
+  // 不要再叠加 iframe 的 frameBox（否则点击坐标会翻倍偏移）。
   const anchorBox = await anchorFrame.locator('#recaptcha-anchor').boundingBox().catch(() => null);
   if (!anchorBox) return false;
-  let frameBox = null;
-  try { frameBox = await (await anchorFrame.frameElement()).boundingBox(); } catch { frameBox = null; }
-  if (!frameBox) return false;
-  await page.mouse.move(frameBox.x + anchorBox.x + anchorBox.width / 2 - 4, frameBox.y + anchorBox.y + anchorBox.height / 2 - 3);
+  const x = anchorBox.x + anchorBox.width / 2;
+  const y = anchorBox.y + anchorBox.height / 2;
+  await page.mouse.move(x - 4, y - 3);
   await sleepAbort(ctx, 150);
-  await page.mouse.click(frameBox.x + anchorBox.x + anchorBox.width / 2, frameBox.y + anchorBox.y + anchorBox.height / 2);
+  await page.mouse.click(x, y);
   return true;
 }
 
@@ -301,7 +302,7 @@ async function solveRecaptcha(ctx, page, options, artifactDir) {
     const verify = state.gridFrame.locator('#recaptcha-verify-button');
     const vb = await verify.boundingBox().catch(() => null);
     if (vb) {
-      await page.mouse.click(frameBox.x + vb.x + vb.width / 2, frameBox.y + vb.y + vb.height / 2);
+      await page.mouse.click(vb.x + vb.width / 2, vb.y + vb.height / 2);
     } else if (await verify.count().catch(() => 0)) {
       await verify.click().catch(() => {});
     } else {

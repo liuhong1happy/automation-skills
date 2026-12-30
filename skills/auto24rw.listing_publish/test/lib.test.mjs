@@ -55,6 +55,7 @@ test('normalizeParams validation', () => {
   assert.throws(() => normalizeParams({ ...base, licensePlate: '' }), ParamError);
   assert.throws(() => normalizeParams({ ...base, email: 'bad' }), ParamError);
   assert.throws(() => normalizeParams({ ...base, phone: '123' }), ParamError);
+  assert.equal(normalizeParams({ ...base, fuel: 'hybrid' }).fuel, 'petrol_hybrid');
   assert.throws(() => normalizeParams({ ...base, fuel: 'hydrogen' }), ParamError);
 });
 

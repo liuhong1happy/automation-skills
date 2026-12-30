@@ -111,8 +111,11 @@ export function normalizeParams(raw) {
   let fuelKey = normalizeEnum(input.fuel || 'petrol', FUEL_OPTIONS, {
     'petrol hybrid': 'petrol_hybrid',
     'diesel hybrid': 'diesel_hybrid',
+    'hybrid': 'petrol_hybrid',
+    'phev': 'petrol_hybrid',
+    'plug in hybrid': 'petrol_hybrid',
     'fully electric': 'electric',
-    'electric': 'electric',
+    'ev': 'electric',
     'essence': 'petrol',
     'gazole': 'diesel',
   });

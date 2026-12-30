@@ -1,4 +1,4 @@
-// skill: auto24rw.listing_publish@0.1.1
+// skill: auto24rw.listing_publish@0.1.2
 //
 // AUTO24.rw（auto24.rw，Next.js + GraphQL）「Sell My Car Quickly」两步表单。
 //
@@ -31,7 +31,7 @@ import {
 } from './lib.mjs';
 
 export const id = 'auto24rw.listing_publish';
-export const version = '0.1.1';
+export const version = '0.1.2';
 
 function isAbort(error, sdk) {
   return (typeof sdk?.AbortError === 'function' && error instanceof sdk.AbortError)
@@ -103,18 +103,22 @@ async function pickDialogItem(page, ctx, wanted, triggerRegex, kind) {
     if (isAbort(error, ctx.sdk)) throw error;
     throw new ctx.sdk.SkillError('option_not_found', `${kind}选择框没有打开`);
   }
-  const result = await ctx.sdk.abortable(page.evaluate((want) => {
+  // 站点品牌/车型用大写展示（如 VW、MERCEDES BENZ），与 transform 输出的
+  // Volkswagen / Mercedes-Benz 可能不同；按字母数字归一后比较，并兼容 VW 别名。
+  const aliases = kind === '品牌' && /volkswagen/i.test(wanted) ? ['VW'] : [];
+  const result = await ctx.sdk.abortable(page.evaluate(({ want, aliases: aliasList }) => {
+    const norm = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
     const dialog = document.querySelector('[role="dialog"]');
     if (!dialog) return { ok: false, options: [] };
     const items = [...dialog.querySelectorAll('div.cursor-pointer')];
     const options = items.map((x) => (x.innerText || '').trim()).filter(Boolean);
-    const target = want.trim().toLowerCase();
-    const hit = items.find((x) => (x.innerText || '').trim().toLowerCase() === target);
+    const targets = [norm(want), ...aliasList.map(norm)].filter(Boolean);
+    const hit = items.find((x) => targets.includes(norm(x.innerText || '')));
     if (!hit) return { ok: false, options };
     hit.scrollIntoView({ block: 'center' });
     hit.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
     return { ok: true, options };
-  }, wanted), ctx.signal);
+  }, { want: wanted, aliases }), ctx.signal);
   if (!result.ok) {
     throw new ctx.sdk.SkillError(
       'option_not_found',

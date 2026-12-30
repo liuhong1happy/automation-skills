@@ -144,7 +144,7 @@ async function requestOcr(ctx, pngBuffer) {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${cfg.token}`,
+        Authorization: `Device ${cfg.token}`,
       },
       body: JSON.stringify(body),
       signal: combined,

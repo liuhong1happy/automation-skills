@@ -36,5 +36,6 @@ test('buildOcrRequest builds data URL body and prompt', () => {
   assert.equal(body.image, 'data:image/png;base64,AAAA');
   assert.equal(body.prompt, CAPTCHA_PROMPT);
   assert.equal(body.jsonMode, true);
+  assert.equal(body.maxTokens, 2048);
   assert.ok(body.prompt.includes('"target"') && body.prompt.includes('"cells"'));
 });

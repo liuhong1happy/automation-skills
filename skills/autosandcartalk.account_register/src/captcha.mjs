@@ -77,6 +77,6 @@ export function buildOcrRequest(base64Image, mime = 'image/png', prompt = CAPTCH
     image: `data:${mime};base64,${base64Image}`,
     prompt,
     jsonMode: true,
-    maxTokens: 512,
+    maxTokens: 2048,
   };
 }

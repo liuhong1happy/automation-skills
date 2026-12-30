@@ -1,4 +1,4 @@
-// skill: autosandcartalk.account_register@0.2.0
+// skill: autosandcartalk.account_register@0.2.1
 //
 // Autos and Car Talk（www.autosandcartalk.com，XenForo）注册/验证/登录（浏览器自动化）：
 //   action=register     打开 /register：字段名是动态 hash，按 autocomplete/type 定位
@@ -35,7 +35,7 @@ import {
 } from './captcha.mjs';
 
 export const id = 'autosandcartalk.account_register';
-export const version = '0.2.0';
+export const version = '0.2.1';
 
 function log(ctx, level, message) { try { ctx.log?.(level, message); } catch { /* ignore */ } }
 function isAbort(sdk, error) {

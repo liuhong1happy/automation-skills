@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "auto24rw.listing_publish",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "name": "AUTO24.rw 卖车回电线索",
   "summary": "在 AUTO24.rw 填写「Sell My Car Quickly」两步表单并提交 CreateSellLead 卖车线索（仅限首次登记在卢旺达的车辆）；默认 dryRun 填表预览不提交。",
   "description": "AUTO24.rw（auto24.rw，Next.js + GraphQL）与 ci/ma/sn/za 的 React SPA 不同：公开入口只有 https://auto24.rw/sell-car 的 Sell My Car Quickly 两步表单，提交走 GraphQL mutation CreateSellLead，站点会电话联系卖家，不是公开车源广告。第 1 步 First Registration 选择 Abroad 会被站点直接拒绝（Auto24 cannot accept a vehicle that was first registered abroad.），因此本 skill 固定 firstRegistration=rwanda，只支持首次登记在卢旺达的车辆；传 firstRegistration=abroad 会返回 unsupported_vehicle。第 1 步字段：First Registration / Number of Owners / Vehicle Type / Year / Car Brand / Car Model / Trim / License Plate（必填）/ Mileage（必填）/ Fuel Type；第 2 步：Title（Mr/Mrs）/ First Name / Last Name / City / Email / Mobile Number（支持 0788123456、+250788123456 等，自动归一为 +250）。点 GET A CALLBACK 打开 Confirmation & Summary 弹窗并勾选 Terms 后才会提交。dryRun 默认 true：填完两步并打开确认弹窗后截图到 artifactDir/preview.png，绝不勾选 Terms 或提交；只有显式 dryRun=false 才提交并等待 CreateSellLead 响应。成功返回 status=submitted、leadId、message；GraphQL 返回 success=false 抛 submit_failed；点击 SUBMIT 后 30 秒内未拿到响应抛 post_unknown，请人工核对，禁止自动重试以免重复提交。使用持久 Chrome profile（accountRef，默认 auto24rw-main；表单不要求登录）。错误码：invalid_params / unsupported_vehicle / artifact_write_failed / browser_launch_failed / page_load_timeout / form_not_ready / option_not_found / validation_failed / submit_failed / post_unknown。",
@@ -45,7 +45,7 @@
       "name": "model",
       "type": "string",
       "required": true,
-      "description": "Car Model，必须与站点车型列表一致（如 Corolla / Jolion）"
+      "description": "Car Model，必须与站点车型列表一致（如 Corolla / Jolion）；支持常见中文别名映射（兰德酷路泽→LANDCRUISER 等）"
     },
     {
       "name": "year",

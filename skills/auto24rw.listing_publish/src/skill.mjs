@@ -1,4 +1,4 @@
-// skill: auto24rw.listing_publish@0.1.4
+// skill: auto24rw.listing_publish@0.1.5
 //
 // AUTO24.rw（auto24.rw，Next.js + GraphQL）「Sell My Car Quickly」两步表单。
 //
@@ -28,10 +28,11 @@ import {
   buildResult,
   buildSellLeadInput,
   normalizeParams,
+  resolveModelAlias,
 } from './lib.mjs';
 
 export const id = 'auto24rw.listing_publish';
-export const version = '0.1.4';
+export const version = '0.1.5';
 
 function isAbort(error, sdk) {
   return (typeof sdk?.AbortError === 'function' && error instanceof sdk.AbortError)
@@ -105,6 +106,7 @@ async function pickDialogItem(page, ctx, wanted, triggerRegex, kind) {
   }
   // 站点品牌/车型用大写展示（如 VW、MERCEDES BENZ），与 transform 输出的
   // Volkswagen / Mercedes-Benz 可能不同；按字母数字归一后比较，并兼容 VW 别名。
+  const wantedForSite = kind === '车型' ? resolveModelAlias(wanted) : wanted;
   const aliases = kind === '品牌' && /volkswagen/i.test(wanted) ? ['VW'] : [];
   const result = await ctx.sdk.abortable(page.evaluate(({ want, aliases: aliasList }) => {
     const norm = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
@@ -118,7 +120,7 @@ async function pickDialogItem(page, ctx, wanted, triggerRegex, kind) {
     hit.scrollIntoView({ block: 'center' });
     hit.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
     return { ok: true, options };
-  }, { want: wanted, aliases }), ctx.signal);
+  }, { want: wantedForSite, aliases }), ctx.signal);
   if (!result.ok) {
     throw new ctx.sdk.SkillError(
       'option_not_found',

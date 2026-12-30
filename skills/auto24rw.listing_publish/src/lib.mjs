@@ -72,6 +72,42 @@ export function normalizePhone(raw) {
   throw invalid('phone must be a Rwanda number (e.g. 0788123456 / +250788123456) or E.164 with +');
 }
 
+
+/** 中文/别名车型 → AUTO24.rw 站点车型标签（站点列表仅少量车型，先常见映射）。 */
+export const MODEL_ALIASES = Object.freeze({
+  '兰德酷路泽': 'LANDCRUISER',
+  '陆地巡洋舰': 'LANDCRUISER',
+  '普拉多': 'LANDCRUISER',
+  '卡罗拉': 'COROLLA',
+  '卡罗拉锐放': 'COROLLA CROSS',
+  '凯美瑞': 'CAMRY',
+  '海拉克斯': 'HILUX',
+  '普锐斯': 'PRIUS',
+  '锋兰达': 'FRONTLANDER',
+  'rav4荣放': 'RAV4',
+  '荣放': 'RAV4',
+  '海豚': 'Dolphin',
+  '元plus': 'ATTO3',
+  '元up': 'YUAN UP',
+  '宋plus': 'SongPlus',
+  '途观': 'TIGUAN',
+  '帕萨特': 'PASSAT',
+  '途昂': 'TERAMONT',
+  'id4crozz': 'i.D4 CROZZ',
+  '哈弗初恋': 'Jolion',
+  '初恋': 'Jolion',
+});
+
+export function resolveModelAlias(model) {
+  const raw = String(model || '').trim();
+  if (!raw) return raw;
+  const key = raw.toLowerCase().replace(/[\s\-_()（）]+/g, '');
+  for (const [alias, target] of Object.entries(MODEL_ALIASES)) {
+    if (alias.toLowerCase().replace(/[\s\-_()（）]+/g, '') === key) return target;
+  }
+  return raw;
+}
+
 export function maskPhone(phone) {
   const raw = String(phone || '');
   if (raw.length <= 4) return raw ? '***' : '';

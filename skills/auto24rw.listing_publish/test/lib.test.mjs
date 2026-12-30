@@ -8,6 +8,7 @@ import {
   maskPhone,
   normalizeParams,
   normalizePhone,
+  resolveModelAlias,
 } from '../src/lib.mjs';
 
 const base = {
@@ -65,6 +66,8 @@ test('normalizePhone and masking', () => {
   assert.equal(normalizePhone('+250 788 123 456'), '+250788123456');
   assert.equal(normalizePhone('+8613648091632'), '+8613648091632');
   assert.equal(maskPhone('+250788123456'), '+250***56');
+  assert.equal(resolveModelAlias('兰德酷路泽'), 'LANDCRUISER');
+  assert.equal(resolveModelAlias('Corolla'), 'Corolla');
 });
 
 test('buildSellLeadInput matches site payload shape', () => {

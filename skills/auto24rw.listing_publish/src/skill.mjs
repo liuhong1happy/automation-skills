@@ -1,4 +1,4 @@
-// skill: auto24rw.listing_publish@0.1.0
+// skill: auto24rw.listing_publish@0.1.1
 //
 // AUTO24.rw（auto24.rw，Next.js + GraphQL）「Sell My Car Quickly」两步表单。
 //
@@ -31,7 +31,7 @@ import {
 } from './lib.mjs';
 
 export const id = 'auto24rw.listing_publish';
-export const version = '0.1.0';
+export const version = '0.1.1';
 
 function isAbort(error, sdk) {
   return (typeof sdk?.AbortError === 'function' && error instanceof sdk.AbortError)
@@ -67,13 +67,21 @@ async function clickDomButton(page, ctx, reSource, { trigger = false } = {}) {
 }
 
 async function clickOption(page, ctx, optionText) {
-  const ok = await ctx.sdk.abortable(page.evaluate((text) => {
-    const opts = [...document.querySelectorAll('[role="option"]')];
-    const el = opts.find((o) => (o.innerText || '').trim().toLowerCase() === text.toLowerCase());
-    if (!el) return false;
-    el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
-    return true;
-  }, optionText), ctx.signal);
+  // Radix Select 的选项列表是异步挂载的，远程终端较慢时 450ms 可能还没出现。
+  const end = Date.now() + 6000;
+  let ok = false;
+  while (Date.now() < end) {
+    if (ctx.signal?.aborted) throw new ctx.sdk.AbortError();
+    ok = await ctx.sdk.abortable(page.evaluate((text) => {
+      const opts = [...document.querySelectorAll('[role="option"]')];
+      const el = opts.find((o) => (o.innerText || '').trim().toLowerCase() === text.toLowerCase());
+      if (!el) return false;
+      el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+      return true;
+    }, optionText), ctx.signal).catch(() => false);
+    if (ok) break;
+    await sleep(ctx, 300);
+  }
   if (!ok) {
     const available = await page.locator('[role="option"]').allInnerTexts().catch(() => []);
     throw new ctx.sdk.SkillError(

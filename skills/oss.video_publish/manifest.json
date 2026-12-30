@@ -1,0 +1,149 @@
+{
+  "schemaVersion": 1,
+  "id": "oss.video_publish",
+  "version": "0.1.0",
+  "name": "OSS 每日视频拉取并发布四平台",
+  "summary": "从阿里云 OSS（oss://yangboxi-static/sinoautocars/）按日期拉取当天新产生的视频和同名文案，调用 social.video_publish 发布到 Facebook Reels / TikTok / Instagram Reels / YouTube；按视频+平台去重，默认 dryRun 只预览，适合每天定时任务拉取前一天内容。",
+  "description": "定时视频分发入口：1) 用阿里云 OSS REST 签名（无第三方 SDK）列出 oss://yangboxi-static/sinoautocars/ 下指定日期（默认 yesterday，北京时间）的 .mp4/.mov/.m4v/.webm 视频与 .txt/.md/.json 文案，下载到 downloadRoot/<YYYY-MM-DD>/（key 含日期优先，否则用 LastModified 转上海时区日期；跳过 zip 等无关文件，按 key+etag+size 去重）；2) 同一日期目录下的视频按同名文案文件（foo.txt / foo.caption.txt / captions.json / caption.txt / 文件名兜底）读取文案，逐个平台调用已安装的市场 skill social.video_publish（platform=facebook_reels/tiktok/instagram_reels/youtube，accountRef 分别取配置里的 facebook-main/tiktok-main/instagram-main/youtube-main，deleteVideoAfterPublish=false）；3) 发布状态写入 $OPS_HOME/state/oss-video-publish/published.json，已发布或 post_unknown 的 (视频, 平台) 跳过，上次 failed_retryable 的会重试；4) 任一平台返回 post_unknown 或 need_human 立即停止整个任务，不自动重试。默认 dryRun=true，只有显式传 dryRun=false 才真正发布（定时任务 input 里传 dryRun:false）。配置（OSS AccessKey/端点/下载目录/账号映射/代理）在 $OPS_HOME/secrets/oss-sinoautocars.json，600 权限，不进代码与日志。",
+  "icon": "icon.svg",
+  "category": "publish",
+  "tags": [
+    "OSS",
+    "视频",
+    "定时任务",
+    "Facebook Reels",
+    "TikTok",
+    "Instagram",
+    "YouTube",
+    "有副作用"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://www.nairaland.com/",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": true,
+  "accountRef": "facebook-main",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 1800000,
+    "maxMs": 1800000
+  },
+  "params": [
+    {
+      "name": "date",
+      "type": "string",
+      "required": false,
+      "default": "yesterday",
+      "description": "拉取并发布的日期：YYYY-MM-DD / today / yesterday（北京时间），默认 yesterday（配合每天 02:00 定时任务拉前一天）"
+    },
+    {
+      "name": "platforms",
+      "type": "string",
+      "required": false,
+      "default": "all",
+      "description": "发布平台：all 或逗号分隔 facebook,tiktok,instagram,youtube"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "默认 true 只预览（social.video_publish 不点发布）；定时任务要传 false 才会真正发布"
+    },
+    {
+      "name": "visibility",
+      "type": "enum(public,unlisted,private)",
+      "required": false,
+      "default": "public",
+      "description": "仅 YouTube 生效的可见性，默认 public"
+    },
+    {
+      "name": "caption",
+      "type": "string",
+      "required": false,
+      "description": "可选：覆盖所有视频的文案（不传则读 OSS 同名 .txt/captions.json，最后兜底文件名）"
+    },
+    {
+      "name": "force",
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "忽略已发布/结果未知记录强制重发（慎用，可能重复发布）"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "date",
+      "type": "string",
+      "description": "实际处理的日期 YYYY-MM-DD（上海时区）"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "description": "本次是否只预览"
+    },
+    {
+      "name": "platforms",
+      "type": "array<string>",
+      "description": "目标平台列表"
+    },
+    {
+      "name": "downloaded",
+      "type": "array<{key,path,bytes,video}>",
+      "description": "本次新下载的 OSS 对象（视频与文案）"
+    },
+    {
+      "name": "skipped",
+      "type": "integer",
+      "description": "已下载过且 etag/size 未变而跳过的对象数"
+    },
+    {
+      "name": "videos",
+      "type": "integer",
+      "description": "该日期目录下扫描到的视频数"
+    },
+    {
+      "name": "results",
+      "type": "array<{video,platform,status,postUrl,code,message,previewPath}>",
+      "description": "逐个 (视频, 平台) 的结果：published / dry_run / skipped / failed_retryable / need_human / post_unknown"
+    },
+    {
+      "name": "stopped",
+      "type": "string",
+      "description": "因 need_human / post_unknown 提前停止时的原因；正常完成时为空"
+    }
+  ],
+  "permissions": [
+    "network:oss-cn-hangzhou.aliyuncs.com",
+    "network:facebook.com",
+    "network:tiktok.com",
+    "network:instagram.com",
+    "network:youtube.com",
+    "disk:artifact",
+    "account:facebook-main",
+    "account:tiktok-main",
+    "account:instagram-main",
+    "account:youtube-main"
+  ],
+  "sites": [
+    "oss-cn-hangzhou.aliyuncs.com",
+    "facebook.com",
+    "tiktok.com",
+    "instagram.com",
+    "youtube.com",
+    "youtu.be"
+  ],
+  "files": [
+    "icon.svg",
+    "src/oss.mjs",
+    "src/skill.mjs"
+  ]
+}

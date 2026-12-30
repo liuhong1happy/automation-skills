@@ -120,6 +120,7 @@ skills/<skill-id>/
 | `autopartsforum.post` | publish | **是** | Auto Parts Forum（Invision）指定版块发主题帖；CKEditor 正文，提交后可能进版主审核队列；默认 dryRun 只填表截图 |
 | `video.promo` | transform | 否 | 车辆图片 + ffmpeg 生成竖版营销短视频（可选 BGM/字幕卡） |
 | `video.generate` | transform | 否 | AI 车辆视频生成（三层兜底）：详情页视频直出 → 无视频且图片 >7 张时 DeepSeek 识图 + 一次性生成 15s+ 视频并超分 → AI 失败/图片不足时本机 ffmpeg 多种运镜/转场轮播兜底；输出 videoPath 供 social.video_publish 使用（0.2.0） |
+| `oss.video_publish` | publish | **是** | 从 OSS（oss://yangboxi-static/sinoautocars/）按日期拉取视频与同名文案，调用 social.video_publish 发四平台（默认 dryRun，按视频+平台去重，适合每天 02:00 拉前一天） |
 | `social.video_publish` | publish | **是** | 视频分发到 Facebook Reels / TikTok / Instagram / YouTube（默认只预览；发布成功后默认删除本地视频文件） |
 | `vehicle.normalize` | transform | 否 | 品牌/车型/年款/价格/里程/变速箱/币种/单位归一 |
 | `vehicle.images` | transform | 否 | 下载/缩放/压缩/水印车辆图片，输出有序产物 |

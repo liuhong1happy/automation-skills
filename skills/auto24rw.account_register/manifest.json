@@ -1,0 +1,167 @@
+{
+  "schemaVersion": 1,
+  "id": "auto24rw.account_register",
+  "version": "0.1.0",
+  "name": "AUTO24.rw 邮箱注册/验证/登录",
+  "summary": "调用 AUTO24.rw（auto24.rw，GraphQL）完成邮箱注册、验证邮件链接、重发验证与登录检查；密码需满足强度规则。",
+  "description": "AUTO24.rw（卢旺达站，Next.js + GraphQL）与 ci/ma/sn/za 的 REST API 不同，本 skill 纯 HTTP 调用 https://api.auto24.rw/graphql：action=register → mutation Signup(input:{name,email,phoneNumber:{code,number},password})（code 默认 250；密码必须 8–64 位且含大写、小写、数字、特殊字符，口令缺省从 ~/.ops/secrets/sites.json 的 auto24rw-<localpart> 读取）；action=verify_email → GET 邮件里的 https://auto24.rw/email-verify/<token>（页面 SSR 完成验证，出现 Email Verified 为准）；action=resend_email → mutation ResendVerificationEmail(email)；action=login → mutation Login(input:{email,password,rememberMe}) 且请求头 user-role: client（缺这个头会返回 Invalid user role），只返回 login_ok / email_not_verified / 报错，不返回 accessToken/refreshToken。实测 Sonia 注册成功、验证邮件到 Hotmail Junk（发件人 noreply@auto24.africa，主题 Auto24 user verification request）、验证后登录返回 success=true 且 isVerified=true。dryRun 默认 true 不发请求；口令不写日志、不返回。错误码：invalid_params、missing_credentials、network_error、register_failed、email_verify_failed、login_failed。",
+  "icon": "icon.svg",
+  "category": "account",
+  "tags": [
+    "auto24",
+    "auto24rw",
+    "注册",
+    "登录",
+    "邮箱验证",
+    "账号",
+    "有副作用"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://auto24.rw",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": true,
+  "accountRef": "",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": []
+  },
+  "timeout": {
+    "defaultMs": 120000,
+    "maxMs": 600000
+  },
+  "params": [
+    {
+      "name": "action",
+      "type": "enum(register,verify_email,resend_email,login)",
+      "required": false,
+      "default": "register",
+      "description": "register=注册并发验证邮件；verify_email=打开邮件里的 verifyUrl 完成验证；resend_email=重发验证邮件；login=登录检查"
+    },
+    {
+      "name": "email",
+      "type": "string",
+      "required": true,
+      "description": "AUTO24.rw 账号邮箱"
+    },
+    {
+      "name": "password",
+      "type": "string",
+      "required": false,
+      "description": "账号口令（8–64 位且含大小写/数字/特殊字符）；register/login 未传时从 ~/.ops/secrets/sites.json 的 auto24rw-<localpart> 读取。不写日志/不返回"
+    },
+    {
+      "name": "name",
+      "type": "string",
+      "required": false,
+      "description": "register 时的姓名；缺省由邮箱用户名推导"
+    },
+    {
+      "name": "phoneCode",
+      "type": "string",
+      "required": false,
+      "default": "250",
+      "description": "register 时的手机国家区号（默认 250 卢旺达，不带 +）"
+    },
+    {
+      "name": "phone",
+      "type": "string",
+      "required": false,
+      "description": "register 时的手机号（6–15 位数字，register 必填；不触发短信验证）"
+    },
+    {
+      "name": "verifyUrl",
+      "type": "string(uri)",
+      "required": false,
+      "description": "verify_email 时的验证邮件链接：https://auto24.rw/email-verify/<token>"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "默认 true：只校验参数不发请求；显式 false 才执行"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 120000,
+      "description": "执行预算，默认 120000，范围 15000–600000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "site",
+      "type": "string",
+      "description": "固定 auto24rw"
+    },
+    {
+      "name": "email",
+      "type": "string",
+      "description": "邮箱"
+    },
+    {
+      "name": "name",
+      "type": "string",
+      "description": "账号姓名"
+    },
+    {
+      "name": "action",
+      "type": "string",
+      "description": "执行的动作"
+    },
+    {
+      "name": "status",
+      "type": "enum(email_verification_sent,email_verified,login_ok,email_not_verified,dry_run_ready)",
+      "description": "结果状态"
+    },
+    {
+      "name": "emailVerified",
+      "type": "boolean",
+      "description": "邮箱是否已验证"
+    },
+    {
+      "name": "loggedIn",
+      "type": "boolean",
+      "description": "登录是否成功"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "description": "是否只预览"
+    },
+    {
+      "name": "nextStep",
+      "type": "string",
+      "description": "下一步提示；无则为 null"
+    },
+    {
+      "name": "checkedAt",
+      "type": "string(datetime)",
+      "description": "完成时间（ISO 8601）"
+    }
+  ],
+  "permissions": [
+    "network:api.auto24.rw",
+    "network:auto24.rw"
+  ],
+  "sites": [
+    "auto24.rw"
+  ],
+  "install": {
+    "source": "market",
+    "verified": true,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  },
+  "files": [
+    "icon.svg",
+    "src/lib.mjs",
+    "src/skill.mjs"
+  ]
+}

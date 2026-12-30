@@ -100,6 +100,7 @@ skills/<skill-id>/
 | `outlook.bind_recovery_email` | account | **是** | Hotmail/Outlook 账号绑定备用邮箱（默认 liuhong1.happy@gmail.com）：account.live.com 安全信息页添加电子邮件，自动读 Gmail 验证码确认；可选 newPassword 同时改密；默认 dryRun 只检查 |
 | `nairaland.account_register` | account | **是** | Nairaland 邮箱注册：submit_email 提交邮箱发确认邮件；complete 传邮件里的 confirmUrl 填 username/password 完成注册；Cloudflare 挑战等待自动通过，超时 need_human；默认 dryRun 只检查 |
 | `auto24.account_register` | account | **是** | AUTO24 四国站（ci/ma/sn/za）邮箱注册/邮箱验证/重发验证/登录检查（纯 API）；注册后验证邮件到 Hotmail 垃圾箱；默认 dryRun 只检查 |
+| `auto24rw.account_register` | account | **是** | AUTO24.rw（GraphQL）邮箱注册/验证/重发/登录；密码需含大小写数字特殊字符；登录需 `user-role: client` 头；默认 dryRun 只检查 |
 | `drccars.listing_publish` | publish | **是** | DRCCARS（刚果金）法语分类广告发布，提交后待审核 |
 | `video.promo` | transform | 否 | 车辆图片 + ffmpeg 生成竖版营销短视频（可选 BGM/字幕卡） |
 | `video.generate` | transform | 否 | AI 车辆视频生成（三层兜底）：详情页视频直出 → 无视频且图片 >7 张时 DeepSeek 识图 + 一次性生成 15s+ 视频并超分 → AI 失败/图片不足时本机 ffmpeg 多种运镜/转场轮播兜底；输出 videoPath 供 social.video_publish 使用（0.2.0） |

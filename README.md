@@ -103,7 +103,7 @@ skills/<skill-id>/
 | `auto24rw.account_register` | account | **是** | AUTO24.rw（GraphQL）邮箱注册/验证/重发/登录；密码需含大小写数字特殊字符；登录需 `user-role: client` 头；默认 dryRun 只检查 |
 | `drccars.account_register` | account | **是** | DRCCARS（Supabase Auth）邮箱注册/确认邮件验证/重发/登录；纯 HTTP；0.2.0 新增 `login_browser` 持久 Chrome 登录保存会话供发帖复用；确认邮件到 Hotmail 垃圾箱；默认 dryRun 只检查 |
 | `autopartsforum.account_register` | account | **是** | Auto Parts Forum（Invision）浏览器注册/邮件验证链接/登录；invisible reCAPTCHA 可直过，遇人机验证 need_human；默认 dryRun 只检查 |
-| `autosandcartalk.account_register` | account | **是** | Autos and Car Talk（XenForo）浏览器注册/验证/登录；遇 Google reCAPTCHA 不做绕过直接 need_human；默认 dryRun 只检查 |
+| `autosandcartalk.account_register` | account | **是** | Autos and Car Talk（XenForo）浏览器注册/验证/登录；reCAPTCHA 截图走服务端 OCR 接口（`POST /api/agent/v1/ocr`，复用大模型配置 vision provider）自动识别点选，失败回退 need_human；默认 dryRun 只检查 |
 | `drccars.listing_publish` | publish | **是** | DRCCARS（刚果金）法语分类广告发布，提交后待审核 |
 | `auto24rw.listing_publish` | publish | **是** | AUTO24.rw「Sell My Car Quickly」两步卖车回电线索表单（GraphQL CreateSellLead）；仅支持首次登记 Rwanda 的车辆，Abroad 被站点拒绝；默认 dryRun 填表预览不提交 |
 | `autopartsforum.post` | publish | **是** | Auto Parts Forum（Invision）指定版块发主题帖；CKEditor 正文，提交后可能进版主审核队列；默认 dryRun 只填表截图 |

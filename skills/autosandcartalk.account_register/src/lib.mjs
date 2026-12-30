@@ -8,7 +8,7 @@ export const SITE = Object.freeze({
   loginUrl: 'https://www.autosandcartalk.com/login',
   defaultAccountRef: 'autosandcartalk-main',
 });
-export const TIMEOUT_DEFAULT_MS = 180000;
+export const TIMEOUT_DEFAULT_MS = 300000;
 export const TIMEOUT_MIN_MS = 15000;
 export const TIMEOUT_MAX_MS = 900000;
 
@@ -76,7 +76,8 @@ export function normalizeParams(raw) {
   }
   const dryRun = typeof input.dryRun === 'boolean' ? input.dryRun : true;
   const headless = typeof input.headless === 'boolean' ? input.headless : false;
-  return { action, email, password, username, verifyUrl, accountRef, dryRun, headless, timeoutMs };
+  const autoCaptcha = typeof input.autoCaptcha === 'boolean' ? input.autoCaptcha : true;
+  return { action, email, password, username, verifyUrl, accountRef, dryRun, headless, autoCaptcha, timeoutMs };
 }
 
 export function pickSecret(secrets, { email = '', username = '' } = {}) {

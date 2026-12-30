@@ -18,7 +18,9 @@ test('normalizeParams defaults and validation', () => {
   assert.equal(p.accountRef, 'autosandcartalk-main');
   assert.equal(p.dryRun, true);
   assert.equal(p.headless, false);
-  assert.equal(p.timeoutMs, 180000);
+  assert.equal(p.autoCaptcha, true);
+  assert.equal(p.timeoutMs, 300000);
+  assert.equal(normalizeParams({ email: 'user@b.com', autoCaptcha: false }).autoCaptcha, false);
 
   const v = normalizeParams({ email: 'user@b.com', action: 'verify_email', verifyUrl: V });
   assert.equal(v.verifyUrl, V);

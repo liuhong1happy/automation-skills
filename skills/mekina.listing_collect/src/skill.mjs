@@ -1,4 +1,4 @@
-// skill: mekina.listing_collect@0.1.0
+// skill: mekina.listing_collect@0.1.2
 //
 // 只读采集 Mekina（mekina.net，埃塞俄比亚）二手车列表：
 //   - 纯 HTTP GET 公开 API：/api/cars/search?meta=1&page=N&pageSize=20&sortBy=default（不登录）；
@@ -20,10 +20,11 @@ import {
   extractMekinaPage,
   normalizeParams,
   toMekinaItem,
+  unwrapMekinaVehicle,
 } from './lib.mjs';
 
 export const id = 'mekina.listing_collect';
-export const version = '0.1.1';
+export const version = '0.1.2';
 
 const NAV_TIMEOUT_MAX = 45000;
 const REQUEST_TIMEOUT_MAX = 30000;
@@ -284,7 +285,8 @@ export async function execute({ params, ctx }) {
         let added = 0;
         for (const car of page.cars) {
           if (items.length >= maxItems) break;
-          const key = car?.id ?? car?._id ?? car?.carId ?? car?.slug ?? `${car?.title}|${car?.price}`;
+          const flat = unwrapMekinaVehicle(car) || {};
+          const key = flat.id ?? flat._id ?? flat.carId ?? flat.slug ?? flat.permalink ?? `${flat.title}|${flat.price}`;
           if (!key || seen.has(key)) continue;
           seen.add(key);
           const item = toMekinaItem(car, { apiUrl, page: pageNumber, total: page.total });

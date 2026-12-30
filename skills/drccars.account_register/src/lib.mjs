@@ -9,6 +9,7 @@ export const SITE = Object.freeze({
   anonKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhvbXBuaXRma2J6ZW15cGtud2JzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzE5MzkzODIsImV4cCI6MjA4NzUxNTM4Mn0._HCFJlWsS9rgfvOlNfKwE71J_9PxSyfehA96Wd5XNmU',
 });
 export const TIMEOUT_DEFAULT_MS = 120000;
+export const ACCOUNT_REF_RE = /^[A-Za-z0-9_-]{1,128}$/;
 export const TIMEOUT_MIN_MS = 15000;
 export const TIMEOUT_MAX_MS = 600000;
 
@@ -48,8 +49,8 @@ export function normalizeVerifyUrl(input) {
 export function normalizeParams(raw) {
   const input = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   let action = typeof input.action === 'string' && input.action.trim() !== '' ? input.action.trim().toLowerCase() : 'register';
-  if (!['register', 'verify_email', 'resend_email', 'login'].includes(action)) {
-    throw invalid('action must be one of register, verify_email, resend_email, login');
+  if (!['register', 'verify_email', 'resend_email', 'login', 'login_browser'].includes(action)) {
+    throw invalid('action must be one of register, verify_email, resend_email, login, login_browser');
   }
   const email = normalizeEmail(input.email);
   const password = typeof input.password === 'string' ? input.password : '';
@@ -79,7 +80,15 @@ export function normalizeParams(raw) {
     timeoutMs = Math.min(Math.max(Math.trunc(n), TIMEOUT_MIN_MS), TIMEOUT_MAX_MS);
   }
   const dryRun = typeof input.dryRun === 'boolean' ? input.dryRun : true;
-  return { action, email, password, name, role, phone, verifyUrl, dryRun, timeoutMs };
+  let accountRef = 'drccars-main';
+  if (input.accountRef !== undefined) {
+    if (typeof input.accountRef !== 'string' || !ACCOUNT_REF_RE.test(input.accountRef.trim())) {
+      throw invalid('accountRef must match A-Za-z0-9_- (max 128)');
+    }
+    accountRef = input.accountRef.trim();
+  }
+  const headless = input.headless === true;
+  return { action, email, password, name, role, phone, verifyUrl, accountRef, headless, dryRun, timeoutMs };
 }
 
 export function pickSecret(secrets, { email = '' } = {}) {

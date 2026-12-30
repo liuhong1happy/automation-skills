@@ -49,3 +49,11 @@ test('pickSecret and misc', () => {
   assert.equal(r.site, 'drccars');
   assert.equal(r.status, 'email_verification_sent');
 });
+
+test('normalizeParams supports login_browser and accountRef', () => {
+  const p = normalizeParams({ email: 'a@b.com', action: 'login_browser', accountRef: 'drccars-sonia_test-1' });
+  assert.equal(p.action, 'login_browser');
+  assert.equal(p.accountRef, 'drccars-sonia_test-1');
+  assert.equal(p.headless, false);
+  assert.throws(() => normalizeParams({ email: 'a@b.com', action: 'login_browser', accountRef: 'bad/name' }), ParamError);
+});

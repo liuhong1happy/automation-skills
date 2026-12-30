@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
   "id": "drccars.account_register",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "name": "DRCCARS 邮箱注册/验证/登录",
-  "summary": "调用 DRCCARS 的 Supabase Auth 接口完成邮箱注册、确认邮件链接验证、重发确认与登录检查；不触发浏览器验证码。",
-  "description": "DRCCARS（www.drccars.com，Next.js + Supabase Auth）注册为纯 HTTP 流程：action=register → POST https://xompnitfkbzemypknwbs.supabase.co/auth/v1/signup?redirect_to=https://www.drccars.com/login，body {email,password,data:{full_name,role,phone,whatsapp}}（role=buyer/seller；phone 默认占位 0812345678，仅写 metadata）；成功后无 session，返回 email_verification_sent。action=verify_email → GET 邮件里的 https://xompnitfkbzemypknwbs.supabase.co/auth/v1/verify?token=...&type=signup&redirect_to=...（返回 303 跳 /login#access_token=... 即验证成功）。action=resend_email → POST /auth/v1/resend {type:signup,email}。action=login → POST /auth/v1/token?grant_type=password {email,password}，只返回 login_ok / email_not_verified / 报错，不返回 access_token。实测 Sonia 注册成功、确认邮件到 Hotmail Junk（发件人 DRCCARS <no-reply@drccars.com>，主题 Confirm your signup – DRCCARS）、验证后登录 200 且 email_confirmed_at 非空。dryRun 默认 true 不发请求；口令不写日志、不返回。错误码：invalid_params、missing_credentials、network_error、duplicate_user、register_failed、email_verify_failed、login_failed。",
+  "summary": "调用 DRCCARS 的 Supabase Auth 接口完成邮箱注册/验证/登录；新增浏览器登录动作保存持久 Chrome 登录态（供发布 skill 复用）。",
+  "description": "DRCCARS（www.drccars.com，Next.js + Supabase Auth）注册为纯 HTTP 流程：action=register → POST https://xompnitfkbzemypknwbs.supabase.co/auth/v1/signup?redirect_to=https://www.drccars.com/login，body {email,password,data:{full_name,role,phone,whatsapp}}（role=buyer/seller；phone 默认占位 0812345678，仅写 metadata）；成功后无 session，返回 email_verification_sent。action=verify_email → GET 邮件里的 https://xompnitfkbzemypknwbs.supabase.co/auth/v1/verify?token=...&type=signup&redirect_to=...（返回 303 跳 /login#access_token=... 即验证成功）。action=resend_email → POST /auth/v1/resend {type:signup,email}。action=login → POST /auth/v1/token?grant_type=password {email,password}，只返回 login_ok / email_not_verified / 报错，不返回 access_token。实测 Sonia 注册成功、确认邮件到 Hotmail Junk（发件人 DRCCARS <no-reply@drccars.com>，主题 Confirm your signup – DRCCARS）、验证后登录 200 且 email_confirmed_at 非空。dryRun 默认 true 不发请求；口令不写日志、不返回。action=login_browser：用持久 Chrome profile（accountRef，默认 drccars-main）打开 https://www.drccars.com/login，处理 Cookie 同意横幅后填邮箱/口令提交，检测到 Supabase 会话 cookie（sb-*-auth-token*）且离开登录页即成功，登录态保存到该 profile 供 drccars.listing_publish 复用。错误码：invalid_params、missing_credentials、browser_launch_failed、page_load_timeout、selector_timeout、network_error、duplicate_user、register_failed、email_verify_failed、login_failed。",
   "icon": "icon.svg",
   "category": "account",
   "tags": [
@@ -26,7 +26,10 @@
     "runtimes": [
       "node"
     ],
-    "tools": []
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
   },
   "timeout": {
     "defaultMs": 120000,
@@ -35,10 +38,10 @@
   "params": [
     {
       "name": "action",
-      "type": "enum(register,verify_email,resend_email,login)",
+      "type": "enum(register,verify_email,resend_email,login,login_browser)",
       "required": false,
       "default": "register",
-      "description": "register=注册并发确认邮件；verify_email=用邮件里的 verifyUrl 验证；resend_email=重发确认邮件；login=登录检查"
+      "description": "register=注册并发确认邮件；verify_email=用邮件里的 verifyUrl 验证；resend_email=重发确认邮件；login=HTTP 登录检查；login_browser=在持久 Chrome profile 中登录并保存会话"
     },
     {
       "name": "email",
@@ -50,7 +53,7 @@
       "name": "password",
       "type": "string",
       "required": false,
-      "description": "账号口令（6–72 位）；register/login 未传时从 ~/.ops/secrets/sites.json 按邮箱匹配读取。不写日志/不返回"
+      "description": "账号口令（6–72 位）；register/login/login_browser 未传时从 ~/.ops/secrets/sites.json 按邮箱匹配读取。不写日志/不返回"
     },
     {
       "name": "name",
@@ -76,6 +79,20 @@
       "type": "string(uri)",
       "required": false,
       "description": "verify_email 时的确认邮件链接（Supabase /auth/v1/verify?...）"
+    },
+    {
+      "name": "accountRef",
+      "type": "string",
+      "required": false,
+      "default": "drccars-main",
+      "description": "login_browser 使用的持久 Chrome profile 名（默认 drccars-main；发布 skill 需传相同 accountRef）"
+    },
+    {
+      "name": "headless",
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "login_browser 是否无头运行，默认 false（有头真实 Chrome）"
     },
     {
       "name": "dryRun",
@@ -146,7 +163,8 @@
   ],
   "permissions": [
     "network:www.drccars.com",
-    "network:xompnitfkbzemypknwbs.supabase.co"
+    "network:xompnitfkbzemypknwbs.supabase.co",
+    "account:drccars-main"
   ],
   "sites": [
     "drccars.com"

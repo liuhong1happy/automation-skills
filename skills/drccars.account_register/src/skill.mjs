@@ -1,4 +1,4 @@
-// skill: drccars.account_register@0.1.0
+// skill: drccars.account_register@0.2.0
 //
 // DRCCARS（www.drccars.com，Next.js + Supabase Auth）邮箱注册/验证/登录（纯 HTTP）：
 //   action=register      POST {supabase}/auth/v1/signup?redirect_to=https://www.drccars.com/login
@@ -7,6 +7,8 @@
 //                        返回 200/30x（跳到 /login#access_token=...）即邮箱已验证
 //   action=resend_email  POST {supabase}/auth/v1/resend {type:signup,email}
 //   action=login         POST {supabase}/auth/v1/token?grant_type=password {email,password}
+//   action=login_browser 持久 Chrome profile 打开 /login 填表登录，保存 Supabase 会话 cookie
+//                        （供 drccars.listing_publish 复用已登录 profile；profile=accountRef）
 //
 // dryRun 默认 true；口令与 access_token 不写日志、不返回。
 // 错误码：invalid_params / missing_credentials / network_error / duplicate_user /
@@ -25,7 +27,7 @@ import {
 } from './lib.mjs';
 
 export const id = 'drccars.account_register';
-export const version = '0.1.0';
+export const version = '0.2.0';
 
 function log(ctx, level, message) { try { ctx.log?.(level, message); } catch { /* ignore */ } }
 
@@ -114,7 +116,7 @@ export async function execute({ params, ctx }) {
   }
 
   let password = '';
-  if (options.action === 'register' || options.action === 'login') {
+  if (options.action === 'register' || options.action === 'login' || options.action === 'login_browser') {
     password = await resolvePassword(options).catch(() => '');
     if (!password) {
       throw new sdk.SkillError(
@@ -133,7 +135,9 @@ export async function execute({ params, ctx }) {
       dryRun: true,
       nextStep: options.action === 'register'
         ? '设置 dryRun=false 调用 Supabase signup（会发确认邮件到该邮箱）'
-        : '设置 dryRun=false 执行',
+        : options.action === 'login_browser'
+          ? `设置 dryRun=false 在持久 Chrome profile ${options.accountRef} 中登录并保存会话`
+          : '设置 dryRun=false 执行',
     });
   }
 
@@ -206,6 +210,87 @@ export async function execute({ params, ctx }) {
       });
     }
     throw new sdk.SkillError('email_verify_failed', `DRCCARS 邮箱验证失败（HTTP ${status}）：链接可能已过期或已被使用`);
+  }
+
+  if (options.action === 'login_browser') {
+    log(ctx, 'info', `DRCCARS login_browser ${options.email} profile=${options.accountRef}`);
+    const { signal } = ctx;
+    let handle = null;
+    let launchPromise = null;
+    try {
+      const profileDir = sdk.ensureProfileDir(options.accountRef);
+      launchPromise = sdk.launchChrome({ profileDir, headless: options.headless });
+      launchPromise.then((late) => {
+        if (signal?.aborted) Promise.resolve(late.close?.()).catch(() => {});
+      }, () => {});
+      try {
+        handle = await sdk.abortable(launchPromise, signal);
+      } catch (error) {
+        if (error?.name === 'AbortError' || error?.code === 'aborted') throw error;
+        throw new sdk.SkillError('browser_launch_failed', `failed to launch Chrome: ${error?.message ?? error}`);
+      }
+      const page = handle.page ?? handle.context?.pages?.()[0] ?? (await sdk.abortable(handle.context.newPage(), signal));
+      try {
+        await sdk.abortable(page.goto(`${SITE.origin}/login`, { waitUntil: 'domcontentloaded', timeout: 60000 }), signal);
+      } catch (error) {
+        if (error?.name === 'AbortError' || error?.code === 'aborted') throw error;
+        throw new sdk.SkillError('page_load_timeout', `打开 DRCCARS 登录页失败：${error?.message ?? error}`);
+      }
+      await sdk.abortable(sdk.sleep(2500), signal);
+      const ready = await page.locator('input[type="email"]').count().catch(() => 0);
+      if (!ready) throw new sdk.SkillError('selector_timeout', 'DRCCARS 登录页未出现邮箱输入框');
+      // 处理 Cookie 同意横幅（不遮挡时也可跳过）。
+      await page.evaluate(() => {
+        const b = [...document.querySelectorAll('button')].find((x) => /^\s*(Accepter|Accept|J'accepte)\s*$/i.test(x.textContent || ''));
+        if (b) b.click();
+      }).catch(() => {});
+      await sdk.abortable(sdk.sleep(600), signal);
+      await page.locator('input[type="email"]').first().fill(options.email);
+      await page.locator('input[type="password"]').first().fill(password);
+      await page.evaluate(() => {
+        const form = document.querySelector('form');
+        const btn = form && [...form.querySelectorAll('button')].find((x) => x.type === 'submit'
+          || /connexion|sign in|log in|se connecter/i.test(x.textContent || ''));
+        if (btn) btn.click();
+        else if (form && form.requestSubmit) form.requestSubmit();
+      });
+      const end = Math.min(Date.now() + 30000, Date.now() + options.timeoutMs);
+      let ok = false;
+      let lastErrorText = '';
+      while (Date.now() < end) {
+        if (signal?.aborted) throw new sdk.AbortError();
+        const cookies = await handle.context.cookies().catch(() => []);
+        const hasAuth = cookies.some((c) => /^sb-.*-auth-token/.test(c.name) && c.value);
+        const url = page.url();
+        if (hasAuth && !/\/login(?:\?|#|$)/.test(url)) { ok = true; break; }
+        const bodyText = await page.locator('body').innerText().catch(() => '');
+        if (/invalid|incorrect|mot de passe|identifiants|erreur/i.test(bodyText) && /\/login/.test(url)) {
+          lastErrorText = bodyText.slice(0, 160).replace(/\s+/g, ' ');
+        }
+        await sdk.abortable(sdk.sleep(1000), signal);
+      }
+      if (!ok) {
+        const bodyText = await page.locator('body').innerText().catch(() => '');
+        if (bodyText.toLowerCase().includes(options.email.toLowerCase()) && !(await page.locator('input[type="password"]').count().catch(() => 0))) ok = true;
+      }
+      if (!ok) {
+        throw new sdk.SkillError('login_failed', `DRCCARS 浏览器登录未成功${lastErrorText ? `：${lastErrorText}` : '（未检测到 Supabase 会话）'}`);
+      }
+      // 多等一会儿让 Chrome 将 cookie 写盘，下次打开 profile 仍保持登录。
+      await sdk.abortable(sdk.sleep(2500), signal);
+      return buildResult({
+        email: options.email,
+        name: options.name,
+        action: 'login_browser',
+        status: 'login_ok',
+        emailVerified: true,
+        loggedIn: true,
+        nextStep: `登录态已保存在 Chrome profile ${options.accountRef}，可运行 drccars.listing_publish（accountRef=${options.accountRef}）`,
+      });
+    } finally {
+      if (handle) await handle.close?.().catch(() => {});
+      else if (launchPromise) Promise.resolve(launchPromise).then((h) => h.close?.()).catch(() => {});
+    }
   }
 
   // login

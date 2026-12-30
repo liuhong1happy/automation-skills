@@ -101,9 +101,16 @@ export const MODEL_ALIASES = Object.freeze({
 export function resolveModelAlias(model) {
   const raw = String(model || '').trim();
   if (!raw) return raw;
-  const key = raw.toLowerCase().replace(/[\s\-_()（）]+/g, '');
-  for (const [alias, target] of Object.entries(MODEL_ALIASES)) {
-    if (alias.toLowerCase().replace(/[\s\-_()（）]+/g, '') === key) return target;
+  const norm = (v) => String(v || '').toLowerCase().replace(/[\s\-_()（）]+/g, '');
+  const key = norm(raw);
+  const entries = Object.entries(MODEL_ALIASES)
+    .map(([alias, target]) => [norm(alias), target, alias])
+    .sort((a, b) => b[0].length - a[0].length);
+  for (const [aliasKey, target] of entries) {
+    if (aliasKey && key === aliasKey) return target;
+  }
+  for (const [aliasKey, target] of entries) {
+    if (aliasKey.length >= 2 && key.startsWith(aliasKey)) return target;
   }
   return raw;
 }

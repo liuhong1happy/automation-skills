@@ -67,6 +67,7 @@ test('normalizePhone and masking', () => {
   assert.equal(normalizePhone('+8613648091632'), '+8613648091632');
   assert.equal(maskPhone('+250788123456'), '+250***56');
   assert.equal(resolveModelAlias('兰德酷路泽'), 'LANDCRUISER');
+  assert.equal(resolveModelAlias('兰德酷路泽 进口'), 'LANDCRUISER');
   assert.equal(resolveModelAlias('Corolla'), 'Corolla');
 });
 

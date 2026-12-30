@@ -1,0 +1,47 @@
+{
+  "_fixtureNote": "SHAPE SAMPLE — synthesized from research notes (mekina API was 403 from the dev host on 2026-12-30); field names intentionally cover common variants the parser tolerates.",
+  "data": [
+    {
+      "id": 10231,
+      "slug": "toyota-corolla-2015",
+      "title": "Toyota Corolla 2015",
+      "brand": { "id": 12, "name": "Toyota" },
+      "model": { "id": 88, "name": "Corolla" },
+      "year": 2015,
+      "price": 1850000,
+      "currency": "ETB",
+      "city": { "id": 1, "name": "Addis Ababa" },
+      "mileage": 120000,
+      "condition": "used",
+      "transmission": "automatic",
+      "fuelType": "petrol",
+      "description": "Clean Toyota Corolla, first owner, full option.",
+      "createdAt": "2026-12-29T09:15:00.000Z",
+      "images": ["https://cdn.mekina.net/cars/10231-1.jpg"],
+      "seller": { "id": 55, "name": "Bole Motors" }
+    },
+    {
+      "id": 10232,
+      "slug": "hyundai-tucson-2018-10232",
+      "name": "Hyundai Tucson 2018",
+      "brand": "Hyundai",
+      "model": "Tucson",
+      "year": "2018",
+      "price": "2,750,000 ETB",
+      "location": { "city": "Adama" },
+      "mileage": 80000,
+      "condition": "used",
+      "transmission": "automatic",
+      "fuelType": "diesel",
+      "description": "Low mileage Tucson, serious buyers only.",
+      "createdAt": 1798628258,
+      "sellerName": "Sara Tesfaye"
+    }
+  ],
+  "meta": {
+    "total": 324,
+    "page": 1,
+    "pageSize": 20,
+    "totalPages": 17
+  }
+}

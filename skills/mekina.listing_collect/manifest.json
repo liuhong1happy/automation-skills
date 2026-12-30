@@ -1,0 +1,135 @@
+{
+  "schemaVersion": 1,
+  "id": "mekina.listing_collect",
+  "version": "0.1.0",
+  "name": "Mekina 埃塞俄比亚车源采集",
+  "summary": "只读采集 mekina.net 二手车公开 API（/api/cars/search?meta=1&page=N&pageSize=20&sortBy=default），纯 HTTP 优先，输出统一市场信号 items[]（ET/ETB/en）。",
+  "description": "只读采集 Mekina（mekina.net，埃塞俄比亚）二手车列表：直接 GET 公开 API https://www.mekina.net/api/cars/search?meta=1&page=1&pageSize=20&sortBy=default（匿名可访问，纯 HTTP 优先，不启动 Chrome）；按 page 翻页直到 maxItems/maxPages。响应解析兼容数组根、{cars}、{data:[]}、{data:{cars/results/items}}、{results/items/listings/records/rows} 等外形，meta 兼容 total/totalCount/totalItems、page/currentPage、pageSize/limit、totalPages/lastPage。条目字段兼容 brand/make 字符串或 {name}、model 字符串或 {name}、price 数字/字符串/{amount,currency}、city/location 字符串或对象、createdAt/publishedAt 等；详情 URL 按 /cars/{slug}-{id} 生成（有 url/link 时优先）。输出 items[]：{site:'mekina', sourceType:'listing', url, postedAt, authorName(卖家), authorUrl:null, countryCode:'ET', language:'en', text, title, brand, model, year, price(数值), currency('ETB' 或响应币种), condition, relationType(sell/buy/procurement), confidence, evidenceUrl, raw{id,slug,city,mileage,fuelType,transmission,priceRaw,createdAt,sellerName,page,apiUrl,totalCount}}，另有 count/totalCount/pagesFetched。仅当 HTTP 返回 403/Cloudflare 挑战时才懒加载 Chrome 回退（打开 /cars/search 后同源 fetch API，headless 默认 true），仍被拦抛 need_human；429 抛 rate_limited；非 JSON 或结构不符抛 selector_timeout；0 条结果返回 count=0。错误码：invalid_params / url_not_allowed / page_load_timeout / selector_timeout / need_human / rate_limited / browser_launch_failed。只读：不登录、不发帖、不提交任何表单。",
+  "icon": "icon.svg",
+  "category": "collect",
+  "tags": [
+    "mekina",
+    "ethiopia",
+    "车源",
+    "采集",
+    "只读",
+    "api"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://www.mekina.net/cars/search",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": false,
+  "accountRef": "mekina-main",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 120000,
+    "maxMs": 600000
+  },
+  "params": [
+    {
+      "name": "url",
+      "type": "string(uri)",
+      "required": false,
+      "description": "mekina.net / www.mekina.net 的 /api/cars/search 或 /cars/search 页；省略时抓默认 API（pageSize=20）"
+    },
+    {
+      "name": "urls",
+      "type": "array<string(uri)>",
+      "required": false,
+      "description": "最多 20 个 Mekina API/搜索 URL；查询参数会映射为 API 参数（强制 meta=1）"
+    },
+    {
+      "name": "maxItems",
+      "type": "integer",
+      "required": false,
+      "default": 20,
+      "description": "最多采集条数，默认 20，范围 1–200"
+    },
+    {
+      "name": "maxPages",
+      "type": "integer",
+      "required": false,
+      "default": 1,
+      "description": "最多翻页数（page=N，每页 20 条），默认 1，范围 1–20"
+    },
+    {
+      "name": "headless",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "默认 true；仅在 HTTP 被 Cloudflare 拦截时回退浏览器"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 120000,
+      "description": "执行预算，默认 120000，范围 5000–600000"
+    },
+    {
+      "name": "accountRef",
+      "type": "string",
+      "required": false,
+      "default": "mekina-main",
+      "description": "回退浏览器时使用的持久 Chrome profile 名称，默认 mekina-main"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "site",
+      "type": "string",
+      "description": "固定 mekina"
+    },
+    {
+      "name": "items",
+      "type": "array<{site,sourceType,url,postedAt,authorName,authorUrl,countryCode,language,text,title,brand,model,year,price,currency,condition,relationType,confidence,evidenceUrl,raw}>",
+      "description": "统一市场信号条目；site=mekina，countryCode=ET，language=en，currency=ETB"
+    },
+    {
+      "name": "count",
+      "type": "integer",
+      "description": "车源条数；0 表示 API 正常但没有车源"
+    },
+    {
+      "name": "totalCount",
+      "type": "integer|null",
+      "description": "API meta 给出的结果总数（抽不到为 null）"
+    },
+    {
+      "name": "pagesFetched",
+      "type": "integer",
+      "description": "实际请求的 API 页数"
+    }
+  ],
+  "permissions": [
+    "network:mekina.net",
+    "network:www.mekina.net",
+    "account:mekina-main"
+  ],
+  "sites": [
+    "mekina.net",
+    "www.mekina.net"
+  ],
+  "install": {
+    "source": "market",
+    "verified": false,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  },
+  "files": [
+    "icon.svg",
+    "src/lib.mjs",
+    "src/skill.mjs"
+  ]
+}

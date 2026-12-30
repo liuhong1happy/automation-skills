@@ -84,6 +84,15 @@ skills/<skill-id>/
 | `africar.listing_collect` | collect | 否 | AfriCar 20 个国家站车辆列表/详情采集（站点语言/本币；含 8 个 200 站与 3 个 403 站 skill 支持） |
 | `cari.listing_collect` | collect | 否 | Cari 13 个左舵国家汽车站车源采集（列表/总数/本币；只读） |
 | `drccars.listing_collect` | collect | 否 | DRCCARS（刚果金法语站）车辆列表/详情采集 |
+| `autochek.listing_collect` | collect | 否 | Autochek 非洲左舵多国站（实测 NG/GH/CI）车源采集；解析 Next.js `__NEXT_DATA__`，详情 JSON-LD 兜底 |
+| `tayara.listing_collect` | collect | 否 | Tayara（突尼斯）二手车列表采集；解析 `__NEXT_DATA__` `searchedListingsAction.newHits` |
+| `mekina.listing_collect` | collect | 否 | Mekina（埃塞俄比亚）车源采集；直连公开 API `/api/cars/search`，纯 HTTP |
+| `coinafrique.listing_collect` | collect | 否 | CoinAfrique 法语非洲多国分类站车辆采集（默认 13 个可访问国家站，SSR） |
+| `carlots.listing_collect` | collect | 否 | Carlots.ng（尼日利亚，原 carmart.ng）车源列表/详情采集 |
+| `carxus.listing_collect` | collect | 否 | CarXus（NG/GH，ASP.NET SSR）车源列表/详情采集；支持 country 过滤 |
+| `wandaloo.listing_collect` | collect | 否 | Wandaloo（摩洛哥）二手车列表/详情采集 |
+| `megebeya.listing_collect` | collect | 否 | Megebeya（埃塞俄比亚）二手车列表/详情采集 |
+| `cheki.listing_collect` | collect | 否 | Cheki Ghana 车源列表采集（JSON-LD ItemList + 卡片补全） |
 | `reddit.collect` | collect | 否 | Reddit 子版块/搜索帖子与前 N 条评论采集（只读，不发帖/评论/投票/私信） |
 | `reddit.lead_analyze` | collect | 否 | Reddit 线索分析（求购买家/经销商/进口商/询价 + 证据链接） |
 | `report.monthly` | diagnostics | 否 | 把月度聚合指标渲染成中文热销车型月报（纯计算，缺指标显式标记） |

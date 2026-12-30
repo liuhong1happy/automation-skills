@@ -1,0 +1,86 @@
+{
+ "page": "/cars-for-sale/[[...slug]]",
+ "query": {},
+ "props": {
+  "pageProps": {
+   "url": "/ng/cars-for-sale",
+   "locale": {
+    "symbol": "NG",
+    "currency": {
+     "name": "Naira",
+     "symbol": "₦",
+     "code": "NGN"
+    },
+    "languages": [
+     {
+      "default": true,
+      "name": "English",
+      "symbol": "EN"
+     }
+    ]
+   },
+   "cars": {
+    "result": [
+     {
+      "id": "ODGh07kbm",
+      "title": "Hyundai Sonata",
+      "imageUrl": "https://media.autochek.africa/file/w_548,q_100/c9h9hhfG.webp",
+      "year": 2013,
+      "sellingCondition": "foreign",
+      "marketplacePrice": 8500000,
+      "marketplaceOldPrice": 8500000,
+      "mileage": 7200,
+      "mileageUnit": "km",
+      "websiteUrl": "https://autochek.africa/ng/cars-for-sale/hyundai/sonata/ODGh07kbm",
+      "transmission": "automatic",
+      "fuelType": "petrol",
+      "marketplaceVisibleDate": "2026-12-30T13:37:38.636Z",
+      "summary": "Car is in a good condition ",
+      "engineDisplacement": 2400
+     },
+     {
+      "id": "gPyZmD_mlG",
+      "title": "TOYOTA Camry",
+      "imageUrl": "https://media.autochek.africa/file/w_363,q_100/6PtfQZWd.webp",
+      "year": 2018,
+      "sellingCondition": "foreign",
+      "marketplacePrice": 23000000,
+      "marketplaceOldPrice": 23000000,
+      "mileage": 0,
+      "mileageUnit": "km",
+      "websiteUrl": "https://autochek.africa/ng/cars-for-sale/toyota/camry/gPyZmD_mlG",
+      "transmission": "automatic",
+      "fuelType": "petrol",
+      "marketplaceVisibleDate": "2026-12-30T12:11:41.152Z",
+      "summary": null,
+      "engineDisplacement": 2487
+     },
+     {
+      "id": "axjD1iObw",
+      "title": "TOYOTA Starlet",
+      "imageUrl": null,
+      "year": 2026,
+      "sellingCondition": "new",
+      "marketplacePrice": 10338983,
+      "marketplaceOldPrice": 10338983,
+      "mileage": 0,
+      "mileageUnit": "km",
+      "websiteUrl": null,
+      "transmission": "automatic",
+      "fuelType": "petrol",
+      "marketplaceVisibleDate": "2026-09-15T14:57:14.705Z",
+      "summary": null,
+      "engineDisplacement": null
+     }
+    ],
+    "pagination": {
+     "total": 8435,
+     "currentPage": 1,
+     "pageSize": 23
+    },
+    "redirect": "",
+    "searchId": "x"
+   }
+  }
+ }
+}

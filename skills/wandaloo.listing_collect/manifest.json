@@ -1,0 +1,136 @@
+{
+  "schemaVersion": 1,
+  "id": "wandaloo.listing_collect",
+  "version": "0.1.0",
+  "name": "Wandaloo 摩洛哥车源采集",
+  "summary": "只读采集 wandaloo.com（摩洛哥）二手车源列表 /occasion/（?pg=N 分页），可选只读打开 /occasion/{slug}/{id}.html 详情补充描述/变速箱/卖家类型，输出统一市场信号 items[]（MA / fr / MAD）。",
+  "description": "只读采集 wandaloo.com（摩洛哥二手车站）在售车源：直连 fetch（Node 内置），不登录、不发帖、不提交任何表单、不绕过验证码。默认打开 https://www.wandaloo.com/occasion/ 列表页（支持 url / urls[]，最多 20 个），按页面 <!-- result-item --> 分隔的 <li class=\"odd|even\"> 卡片抽取：详情链接（/occasion/{slug}/{id}.html）、标题、价格（DH → MAD）、燃料/年份/马力/里程、发布时间（法文日期）、城市、浏览量、图片。列表分页通过 ?pg=N（保留筛选参数），最多翻到 maxPages 页；includeDetails=true（默认）时逐条只读打开详情页 /occasion/{slug}/{id}.html 补充描述（text）、变速箱、卖家类型（Particulier/Professionnel），单条详情失败只记 warn 不影响列表结果；也支持直接传入详情页 URL 抓取单条车源。\n\n输出：{ site:'wandaloo', url, urls, pages, items[], count }。items[] 每条：{site:'wandaloo', sourceType:'listing', url, postedAt, authorName:null, authorUrl:null, countryCode:'MA', language:'fr', text(详情描述或标题), title, brand, model, year, price(数值), currency:'MAD', condition:'used', relationType, confidence, evidenceUrl, raw{site,domain,listingId,city,fuel,gearbox,power,mileage,priceText,postedAtText,views,sellerType,subtitle,description,imageUrl,detailFetched}}。价格无法解析（Sur demande 等）时 price/currency 为 null；缺失字段一律 null 不编造；relationType 默认 sell，标题/正文命中 wanted/buying/looking for/needed/recherche 等判 buy，批发/整柜等判 procurement。0 条结果（页面提示 Aucune annonce / 空列表）返回 count=0，不报错。\n\n错误码：invalid_params（参数类型错误、urls 超过 20 个）、url_not_allowed（非 wandaloo.com/www.wandaloo.com 主机、非 /occasion/ 路径、带凭据或非默认端口、重定向到站外）、page_load_timeout（请求超时、网络失败、HTTP 4xx/5xx 非 401/403/429）、selector_timeout（列表页找不到车源卡片且无空结果提示，疑似结构变化；详情页结构异常）、need_human（HTTP 401/403 或页面出现 Just a moment/验证/访问拦截）、rate_limited（HTTP 429 或限流提示）。headless 为兼容统一调度参数而保留，本 skill 直连 fetch 不启动浏览器。",
+  "icon": "icon.svg",
+  "category": "collect",
+  "tags": [
+    "wandaloo",
+    "morocco",
+    "MA",
+    "车源",
+    "采集",
+    "只读",
+    "摩洛哥"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://www.wandaloo.com/occasion/",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": false,
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": []
+  },
+  "timeout": {
+    "defaultMs": 120000,
+    "maxMs": 600000
+  },
+  "params": [
+    {
+      "name": "url",
+      "type": "string(uri)",
+      "required": false,
+      "description": "可选：wandaloo.com / www.wandaloo.com 的 /occasion/ 列表页或 /occasion/{slug}/{id}.html 详情页；不传时默认 https://www.wandaloo.com/occasion/"
+    },
+    {
+      "name": "urls",
+      "type": "array<string(uri)>",
+      "required": false,
+      "description": "可选：最多 20 个 /occasion/ 列表页或详情页 URL，与 url 去重合并（url 排第一）"
+    },
+    {
+      "name": "maxItems",
+      "type": "integer",
+      "required": false,
+      "default": 20,
+      "description": "最多采集车源条数，默认 20，范围 1–200"
+    },
+    {
+      "name": "maxPages",
+      "type": "integer",
+      "required": false,
+      "default": 1,
+      "description": "每个列表 URL 最多翻页数，默认 1，范围 1–20（通过 ?pg=N 翻页）"
+    },
+    {
+      "name": "includeDetails",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "默认 true：逐条只读打开详情页补充描述/变速箱/卖家类型；false 只采列表页"
+    },
+    {
+      "name": "headless",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "兼容统一调度参数，默认 true；本 skill 直连 fetch，不启动浏览器"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 120000,
+      "description": "执行预算，默认 120000，范围 5000–600000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "site",
+      "type": "string",
+      "description": "固定 wandaloo"
+    },
+    {
+      "name": "url",
+      "type": "string(uri)",
+      "description": "第一个请求的 URL"
+    },
+    {
+      "name": "urls",
+      "type": "array<string(uri)>",
+      "description": "本次请求的 URL 列表（去重后）"
+    },
+    {
+      "name": "pages",
+      "type": "array<string(uri)>",
+      "description": "实际抓取的列表页 URL（含 ?pg=N 翻页）"
+    },
+    {
+      "name": "items",
+      "type": "array<{site,sourceType,url,postedAt,authorName,authorUrl,countryCode,language,text,title,brand,model,year,price,currency,condition,relationType,confidence,evidenceUrl,raw}>",
+      "description": "统一市场信号条目（site=wandaloo, countryCode=MA, language=fr, currency=MAD）"
+    },
+    {
+      "name": "count",
+      "type": "integer",
+      "description": "车源条数；0 表示页面正常但没有车源"
+    }
+  ],
+  "permissions": [
+    "network:www.wandaloo.com",
+    "network:wandaloo.com"
+  ],
+  "sites": [
+    "www.wandaloo.com",
+    "wandaloo.com"
+  ],
+  "install": {
+    "source": "market",
+    "verified": false,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  },
+  "files": [
+    "icon.svg",
+    "src/lib.mjs",
+    "src/skill.mjs"
+  ]
+}

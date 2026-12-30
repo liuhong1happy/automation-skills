@@ -1,0 +1,11 @@
+{
+ "page": "/welcome",
+ "query": {},
+ "props": {
+  "pageProps": {
+   "isnonlocalePage": true,
+   "baseUrl": "https://autochek.africa",
+   "url": "/welcome"
+  }
+ }
+}

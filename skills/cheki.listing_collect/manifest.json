@@ -1,0 +1,129 @@
+{
+  "schemaVersion": 1,
+  "id": "cheki.listing_collect",
+  "version": "0.1.0",
+  "name": "Cheki Ghana 车源采集",
+  "summary": "只读采集 cheki.com.gh（加纳）二手车列表页 /cars（?page=N 分页）：以列表页 JSON-LD ItemList（20 条/页）为主，列表卡片补充价格/车况/城市/车商（不访问详情页），输出统一市场信号 items[]（GH / en / GHS）。",
+  "description": "只读采集 cheki.com.gh（加纳二手车站）在售车源：直连 fetch（Node 内置），不登录、不发帖、不提交任何表单、不绕过验证码。只采列表页 https://cheki.com.gh/cars（支持 url / urls[]，最多 20 个，?page=N 翻页，每页 20 条）。主来源为列表页 JSON-LD ItemList（itemListElement[].name + url → /vehicle/{slug}）；同页卡片 <li data-listing-id> 仅按 URL 匹配补充价格（¢ → GHS，Negotiable 标记）、车况（Brand New/Used/Foreign Used）、城市、变速箱、燃料、颜色、年份、车商名与公开电话、图片；若页面有卡片但无 ItemList 则用卡片条目兜底；不访问详情页（/vehicle/{slug} 直链 301 异常，列表级产出即可）。\n\n输出：{ site:'cheki', url, urls, pages, items[], count }。items[] 每条：{site:'cheki', sourceType:'listing', url, postedAt:null, authorName(车商名或 null), authorUrl:null, countryCode:'GH', language:'en', text/title, brand, model, year, price(数值), currency:'GHS', condition, relationType, confidence, evidenceUrl, raw{site,domain,listingId,city,transmission,fuel,color,conditionText,priceText,priceLabel,dealerName,dealerPhone,cardTitle,imageUrl,source}}。列表页无发布时间，postedAt 为 null；价格/车况卡片缺失时为 null，不编造；relationType 默认 sell，命中 wanted/buying/looking for/needed 判 buy，批发/整柜等判 procurement。0 条结果（No cars found / 空 ItemList）返回 count=0，不报错。\n\n错误码：invalid_params（参数类型错误、urls 超过 20 个）、url_not_allowed（非 cheki.com.gh/www.cheki.com.gh 主机、非 /cars 路径、详情页 /vehicle/...、带凭据或非默认端口、重定向到站外）、page_load_timeout（请求超时、网络失败、HTTP 4xx/5xx 非 401/403/429）、selector_timeout（列表页找不到 JSON-LD ItemList 与卡片且无空结果提示，疑似结构变化）、need_human（HTTP 401/403 或页面出现 Just a moment/验证/访问拦截）、rate_limited（HTTP 429 或限流提示）。headless 为兼容统一调度参数而保留，本 skill 直连 fetch 不启动浏览器。",
+  "icon": "icon.svg",
+  "category": "collect",
+  "tags": [
+    "cheki",
+    "ghana",
+    "GH",
+    "车源",
+    "采集",
+    "只读",
+    "加纳"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://cheki.com.gh/cars",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": false,
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": []
+  },
+  "timeout": {
+    "defaultMs": 120000,
+    "maxMs": 600000
+  },
+  "params": [
+    {
+      "name": "url",
+      "type": "string(uri)",
+      "required": false,
+      "description": "可选：cheki.com.gh / www.cheki.com.gh 的 /cars 列表页；不传时默认 https://cheki.com.gh/cars"
+    },
+    {
+      "name": "urls",
+      "type": "array<string(uri)>",
+      "required": false,
+      "description": "可选：最多 20 个 /cars 列表页 URL，与 url 去重合并（url 排第一）"
+    },
+    {
+      "name": "maxItems",
+      "type": "integer",
+      "required": false,
+      "default": 20,
+      "description": "最多采集车源条数，默认 20，范围 1–200"
+    },
+    {
+      "name": "maxPages",
+      "type": "integer",
+      "required": false,
+      "default": 1,
+      "description": "每个列表 URL 最多翻页数，默认 1，范围 1–20（通过 ?page=N 翻页，每页 20 条）"
+    },
+    {
+      "name": "headless",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "兼容统一调度参数，默认 true；本 skill 直连 fetch，不启动浏览器"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 120000,
+      "description": "执行预算，默认 120000，范围 5000–600000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "site",
+      "type": "string",
+      "description": "固定 cheki"
+    },
+    {
+      "name": "url",
+      "type": "string(uri)",
+      "description": "第一个请求的 URL"
+    },
+    {
+      "name": "urls",
+      "type": "array<string(uri)>",
+      "description": "本次请求的 URL 列表（去重后）"
+    },
+    {
+      "name": "pages",
+      "type": "array<string(uri)>",
+      "description": "实际抓取的列表页 URL（含 ?page=N 翻页）"
+    },
+    {
+      "name": "items",
+      "type": "array<{site,sourceType,url,postedAt,authorName,authorUrl,countryCode,language,text,title,brand,model,year,price,currency,condition,relationType,confidence,evidenceUrl,raw}>",
+      "description": "统一市场信号条目（site=cheki, countryCode=GH, language=en, currency=GHS）"
+    },
+    {
+      "name": "count",
+      "type": "integer",
+      "description": "车源条数；0 表示页面正常但没有车源"
+    }
+  ],
+  "permissions": [
+    "network:cheki.com.gh",
+    "network:www.cheki.com.gh"
+  ],
+  "sites": [
+    "cheki.com.gh",
+    "www.cheki.com.gh"
+  ],
+  "install": {
+    "source": "market",
+    "verified": false,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  },
+  "files": [
+    "icon.svg",
+    "src/lib.mjs",
+    "src/skill.mjs"
+  ]
+}

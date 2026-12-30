@@ -1,0 +1,134 @@
+{
+  "schemaVersion": 1,
+  "id": "tayara.listing_collect",
+  "version": "0.1.0",
+  "name": "Tayara 突尼斯车源采集",
+  "summary": "只读采集 tayara.tn 汽车分类列表，解析 __NEXT_DATA__.props.pageProps.searchedListingsAction.newHits（30 条/页），输出统一市场信号 items[]（TN/TND/fr）。",
+  "description": "只读采集 Tayara（tayara.tn）突尼斯汽车分类（/listing/c/vehicules/voitures/，约 6,000 条）在售车辆列表。用纯 HTTP fetch 列表页（无需浏览器/登录），解析 <script id=\"__NEXT_DATA__\"> 的 props.pageProps.searchedListingsAction.newHits（每页 30 条，id/title/description/price/images/metadata.publisher/metadata.publishedOn/location.governorate+delegation），按 ?page=N 翻页直到 maxItems/maxPages；条目 URL 用规范详情页 https://www.tayara.tn/item/<id>/。输出 items[]：{site:'tayara', sourceType:'listing', url, postedAt, authorName(卖家), authorUrl:null, countryCode:'TN', language:'fr', text(标题+描述), title, brand, model, year, price(数值，保留原值，0/空记 null), currency:'TND', condition, relationType(sell/buy/procurement), confidence, evidenceUrl, raw{id,priceRaw,governorate,delegation,publisherName,isShop,subCategory,publishedOn,pageUrl,totalHits}}，另有 count/totalCount/pagesFetched。遇到 403/Cloudflare 挑战才懒加载 Chrome 回退（headless 默认 true），仍失败抛 need_human。0 条结果返回 count=0；页面结构异常抛 selector_timeout。错误码：invalid_params / url_not_allowed / page_load_timeout / selector_timeout / need_human / rate_limited / browser_launch_failed。只读：不登录、不发帖、不提交任何表单。",
+  "icon": "icon.svg",
+  "category": "collect",
+  "tags": [
+    "tayara",
+    "tunisia",
+    "车源",
+    "采集",
+    "只读"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://www.tayara.tn/listing/c/vehicules/voitures/",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": false,
+  "accountRef": "tayara-main",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 120000,
+    "maxMs": 600000
+  },
+  "params": [
+    {
+      "name": "url",
+      "type": "string(uri)",
+      "required": false,
+      "description": "tayara.tn / www.tayara.tn 的 /listing/... 列表页；省略时抓默认汽车分类列表"
+    },
+    {
+      "name": "urls",
+      "type": "array<string(uri)>",
+      "required": false,
+      "description": "最多 20 个 tayara.tn /listing/... 列表页；与 url 去重合并"
+    },
+    {
+      "name": "maxItems",
+      "type": "integer",
+      "required": false,
+      "default": 20,
+      "description": "最多采集条数，默认 20，范围 1–200"
+    },
+    {
+      "name": "maxPages",
+      "type": "integer",
+      "required": false,
+      "default": 1,
+      "description": "最多翻页数（?page=N，每页 30 条），默认 1，范围 1–20"
+    },
+    {
+      "name": "headless",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "默认 true；仅在 HTTP 被验证页拦截时回退浏览器"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 120000,
+      "description": "执行预算，默认 120000，范围 5000–600000"
+    },
+    {
+      "name": "accountRef",
+      "type": "string",
+      "required": false,
+      "default": "tayara-main",
+      "description": "回退浏览器时使用的持久 Chrome profile 名称，默认 tayara-main"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "site",
+      "type": "string",
+      "description": "固定 tayara"
+    },
+    {
+      "name": "items",
+      "type": "array<{site,sourceType,url,postedAt,authorName,authorUrl,countryCode,language,text,title,brand,model,year,price,currency,condition,relationType,confidence,evidenceUrl,raw}>",
+      "description": "统一市场信号条目；site=tayara，countryCode=TN，language=fr，currency=TND"
+    },
+    {
+      "name": "count",
+      "type": "integer",
+      "description": "车源条数；0 表示页面正常但没有车源"
+    },
+    {
+      "name": "totalCount",
+      "type": "integer|null",
+      "description": "页面给出的结果总数 totalHitsCount（抽不到为 null）"
+    },
+    {
+      "name": "pagesFetched",
+      "type": "integer",
+      "description": "实际抓取的列表页数"
+    }
+  ],
+  "permissions": [
+    "network:tayara.tn",
+    "network:www.tayara.tn",
+    "account:tayara-main"
+  ],
+  "sites": [
+    "tayara.tn",
+    "www.tayara.tn"
+  ],
+  "install": {
+    "source": "market",
+    "verified": false,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  },
+  "files": [
+    "icon.svg",
+    "src/lib.mjs",
+    "src/skill.mjs"
+  ]
+}

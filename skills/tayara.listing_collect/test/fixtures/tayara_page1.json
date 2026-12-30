@@ -1,0 +1,131 @@
+{
+ "page": "/listing/c/[category]/[subCategory]",
+ "query": {
+  "category": "vehicules",
+  "subCategory": "voitures"
+ },
+ "props": {
+  "pageProps": {
+   "searchedListingsAction": {
+    "type": "init",
+    "newHits": [
+     {
+      "id": "6b350dae6e3f411b92148c30",
+      "title": "Dacia sandero essence+gas",
+      "description": "A vendre dacia sandero tres propre telphone 97883078",
+      "images": [
+       "https://cdn.tayara.tn/ce/ce964757-0adf-4768-9892-14d73afffede",
+       "https://cdn.tayara.tn/27/27d31cc6-a0a8-4e14-a207-d00b0ed1de7a"
+      ],
+      "price": 44800,
+      "metadata": {
+       "publisher": {
+        "name": "Publinet Ons",
+        "avatar": "",
+        "isApproved": false,
+        "isShop": false,
+        "id": ""
+       },
+       "subCategory": "60be84be50ab95b45b08a0a4",
+       "state": 2,
+       "publishedOn": "2026-12-30T13:57:02.000Z",
+       "meiliSynced": true,
+       "producttype": 0
+      },
+      "location": {
+       "governorate": "Sousse",
+       "delegation": "Khzema"
+      }
+     },
+     {
+      "id": "6b350d6383ada23b471e5039",
+      "title": "audi 6",
+      "description": "je met en vente audi a 6  1.9tdi",
+      "images": [
+       "https://cdn.tayara.tn/75/759ed769-bdbb-4fbc-b4c4-a2c438e9ff9d"
+      ],
+      "price": 19.5,
+      "metadata": {
+       "publisher": {
+        "name": "sami ben ahmed",
+        "avatar": "",
+        "isApproved": false,
+        "isShop": false,
+        "id": ""
+       },
+       "subCategory": "60be84be50ab95b45b08a0a4",
+       "state": 2,
+       "publishedOn": "2026-12-30T13:55:47.000Z",
+       "meiliSynced": true,
+       "producttype": 0
+      },
+      "location": {
+       "governorate": "Monastir",
+       "delegation": "Monastir"
+      }
+     },
+     {
+      "id": "6b350d1083ada23b471e501e",
+      "title": "Avendre seat Ibiza très propre تسجيل أول ",
+      "description": "🇩🇪 Avendre 🇧🇪Seat Ibiza 🖐️تسجيل أول🖐️ double albrakam 👌\n🇩🇪🇩🇪 Édition Confort Line 🇩🇪🇩🇪👌\n📟 200. 000 MKM ‼️‼️👌\n🗓️ Modèle fin 2012 Série Tu 150👌\n⛽ 1.2 L Essence 5 CV Fiscaux👌\n🐎 Double arbre á cames 🐎👌\n📍 Options : toute options 👌\n✔ Climatiseur galce🖐️\n✔ Vitres électriques👌\n✔ Rétroviseurs électrique👌\n✔ peinture d'origine👌\n✔ 6 Air bag👌\n✔ Double clé 👌\n✔ Vitres tainté👌\n✔ Poste d'origine mp3👌\n✔ Auxiliaire 👌\n✔ 5 roues neuf 👌\n✔ 2 vitres électriques 🖐️\n...🏡 dispo bab aliwa tunisie👌\n⛔ Aucune dépense a prevoir karahba ndhifa barcha\n☎️ Tél : (98 220 193)☎️",
+      "images": [
+       "https://cdn.tayara.tn/a9/a92f0104-0c8b-4e20-af96-82237bc19b24",
+       "https://cdn.tayara.tn/0d/0d4d2730-9942-472a-a47b-e9b4f7484e37"
+      ],
+      "price": 0,
+      "metadata": {
+       "publisher": {
+        "name": "bilel tarhouni",
+        "avatar": "",
+        "isApproved": false,
+        "isShop": false,
+        "id": ""
+       },
+       "subCategory": "60be84be50ab95b45b08a0a4",
+       "state": 2,
+       "publishedOn": "2026-12-30T13:54:24.000Z",
+       "meiliSynced": true,
+       "producttype": 0
+      },
+      "location": {
+       "governorate": "Tunis",
+       "delegation": "Monfleury"
+      }
+     },
+     {
+      "id": "6b350bd5037c7ff1548ffc52",
+      "title": "kia rio 2017",
+      "description": "tout opettion \ntout opettion \ntout opettion \ntel 58337252",
+      "images": [
+       "https://cdn.tayara.tn/63/639d29ec-82f1-4904-b444-3ab70fbfdf70",
+       "https://cdn.tayara.tn/61/6186004c-3a01-435c-9b6a-34b23ae3d3bc"
+      ],
+      "price": 35600,
+      "metadata": {
+       "publisher": {
+        "name": "kalil",
+        "avatar": "",
+        "isApproved": false,
+        "isShop": false,
+        "id": ""
+       },
+       "subCategory": "60be84be50ab95b45b08a0a4",
+       "state": 2,
+       "publishedOn": "2026-12-30T13:49:09.000Z",
+       "meiliSynced": true,
+       "producttype": 0
+      },
+      "location": {
+       "governorate": "Tunis",
+       "delegation": "Tunis"
+      }
+     }
+    ],
+    "totalHitsCount": 6062,
+    "pageNum": 1,
+    "offset": 0,
+    "isSSR": true
+   }
+  }
+ }
+}

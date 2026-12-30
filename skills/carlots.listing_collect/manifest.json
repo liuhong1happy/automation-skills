@@ -1,0 +1,119 @@
+{
+  "schemaVersion": 1,
+  "id": "carlots.listing_collect",
+  "version": "0.1.0",
+  "name": "Carlots.ng 尼日利亚车源采集",
+  "summary": "只读采集 carlots.ng（carmart.ng 已并入同站）在售车辆列表与详情，输出统一市场信号 items[]（site=carlots，NG/NGN/en）。",
+  "description": "只读采集 carlots.ng（尼日利亚二手车分类站；www.carlots.ng 与已 301 并入的 carmart.ng 统一到 carlots.ng）。默认抓 https://carlots.ng/cars，按 /cars/2、/cars/3… 翻页到 maxPages，抽取 SSR 卡片 li.listing（详情链接 /cars/{slug}_i{id}、标题、品牌、价格 ₦、成色徽章 Tokunbo/Nigerian Used/Foreign Used、发布时间、地区、图片）；卡片缺失时用页面 JSON-LD ItemList（name/url/offers.price/priceCurrency）兜底；urls 里给出详情页地址时抓详情页（JSON-LD Vehicle：型号/年份/里程/变速箱/燃料/车身/颜色/成色/价格/描述，DOM div.field[data-spec] 兜底）。纯 HTTP SSR 抓取（Node 内置 fetch），不启动浏览器、不登录、不提交任何表单。输出 items[]：{site:'carlots', sourceType:'listing', url, postedAt, authorName:null, authorUrl:null, countryCode:'NG', language:'en', text, title, brand, model, year, price(数值), currency:'NGN', condition, relationType, confidence, evidenceUrl, raw{site,domain,adId,priceText,conditionText,postedAtText,locationText,imageUrl,mileage,transmission,fuel,bodyType,color,model,detailFetched,source}}，以及 url/urls/count。品牌/车型/年款从标题与品牌字段解析（不确定给 null）；relationType 默认 sell，命中 wanted/buying/looking for 等归 buy，wholesale/bulk/fleet order 等归 procurement。0 条结果返回 count=0 不报错，页面结构异常抛 selector_timeout。错误码：invalid_params / url_not_allowed / page_load_timeout / selector_timeout / need_human（HTTP 403 或人机验证/访问受限页）/ rate_limited（HTTP 429 或限流提示）。",
+  "icon": "icon.svg",
+  "category": "collect",
+  "tags": [
+    "carlots",
+    "carmart",
+    "nigeria",
+    "车源",
+    "采集",
+    "只读"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://carlots.ng/cars",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": false,
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": []
+  },
+  "timeout": {
+    "defaultMs": 120000,
+    "maxMs": 600000
+  },
+  "params": [
+    {
+      "name": "urls",
+      "type": "array<string(uri)>",
+      "required": false,
+      "description": "可选：列表页（如 https://carlots.ng/cars、/cars/toyota-for-sale）或详情页（/cars/{slug}_i{id}），最多 20 个；默认 https://carlots.ng/cars"
+    },
+    {
+      "name": "maxItems",
+      "type": "integer",
+      "required": false,
+      "default": 20,
+      "description": "最多采集条数，默认 20，范围 1–200"
+    },
+    {
+      "name": "maxPages",
+      "type": "integer",
+      "required": false,
+      "default": 1,
+      "description": "列表页最多翻页数，默认 1，范围 1–20（/cars → /cars/2 → /cars/3 …）"
+    },
+    {
+      "name": "headless",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "保留兼容参数，默认 true；本 skill 为纯 HTTP SSR 抓取，不启动浏览器"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 120000,
+      "description": "执行预算，默认 120000，范围 5000–600000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "site",
+      "type": "string",
+      "description": "固定 carlots"
+    },
+    {
+      "name": "url",
+      "type": "string(uri)",
+      "description": "第一个实际采集的页面地址"
+    },
+    {
+      "name": "urls",
+      "type": "array<string(uri)>",
+      "description": "本次实际请求的页面地址（去重后）"
+    },
+    {
+      "name": "items",
+      "type": "array<{site,sourceType,url,postedAt,authorName,authorUrl,countryCode,language,text,title,brand,model,year,price,currency,condition,relationType,confidence,evidenceUrl,raw}>",
+      "description": "统一市场信号条目（site=carlots, sourceType=listing），可直接写入 ops.market_signal"
+    },
+    {
+      "name": "count",
+      "type": "integer",
+      "description": "车源条数；0 表示页面正常但没有车源"
+    }
+  ],
+  "permissions": [
+    "network:carlots.ng",
+    "network:www.carlots.ng",
+    "network:carmart.ng",
+    "network:www.carmart.ng"
+  ],
+  "sites": [
+    "carlots.ng",
+    "carmart.ng"
+  ],
+  "install": {
+    "source": "market",
+    "verified": false,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  },
+  "files": [
+    "icon.svg",
+    "src/lib.mjs",
+    "src/skill.mjs"
+  ]
+}

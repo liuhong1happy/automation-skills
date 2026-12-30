@@ -1,0 +1,148 @@
+{
+  "schemaVersion": 1,
+  "id": "autochek.listing_collect",
+  "version": "0.1.0",
+  "name": "Autochek 多国车源采集",
+  "summary": "只读采集 Autochek（autochek.africa）左舵国家站 ng/gh/ci（及预留 sn/ma/eg）在售车辆列表，解析 __NEXT_DATA__.props.pageProps.cars.result，详情 Product JSON-LD 兜底，输出统一市场信号 items[]。",
+  "description": "只读采集 Autochek（autochek.africa）左舵国家站在售车辆列表：ng（NG/NGN/en）、gh（GH/GHS/en）、ci（CI/XOF/fr）默认启用；sn/ma/eg 预留（2026-12-30 实测重定向到 /welcome，显式指定会报 selector_timeout），ug/ke 等右舵站拒绝。用纯 HTTP fetch 列表页（无需浏览器/登录），解析 <script id=\"__NEXT_DATA__\"> 的 props.pageProps.cars.result（id/title/year/mileage/marketplacePrice/sellingCondition/websiteUrl/marketplaceVisibleDate/summary…），按 ?page_number=N 翻页（每页约 23 条）直到 maxItems/maxPages；列表缺品牌/车型/年/价时用详情页 JSON-LD Product 兜底（detailFallback 默认 true，单次最多 10 条）。遇到 403/Cloudflare 挑战才懒加载 Chrome 回退（headless 默认 true），仍失败抛 need_human。输出 items[]：{site:'autochek', sourceType:'listing', url, postedAt, authorName:null, authorUrl:null, countryCode, language, text, title, brand, model, year, price(数值), currency(NGN/GHS/XOF 等), condition(new/used), relationType(sell/buy/procurement), confidence, evidenceUrl, raw{site,id,…,pageUrl,totalCount,resolvedFromDetail}}，另 perSite[] 汇总各国结果数与页面总数。单站失败不拖垮其它站；全部站点失败抛首个错误码；0 条结果返回 count=0。错误码：invalid_params / url_not_allowed / page_load_timeout / selector_timeout / need_human / rate_limited / browser_launch_failed。只读：不登录、不发帖、不提交任何表单。",
+  "icon": "icon.svg",
+  "category": "collect",
+  "tags": [
+    "autochek",
+    "africa",
+    "车源",
+    "采集",
+    "只读",
+    "多国"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://www.autochek.africa/ng/cars-for-sale",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": false,
+  "accountRef": "autochek-main",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 120000,
+    "maxMs": 600000
+  },
+  "params": [
+    {
+      "name": "sites",
+      "type": "array<enum(ng,gh,ci,sn,ma,eg)>",
+      "required": false,
+      "default": [
+        "ng",
+        "gh",
+        "ci"
+      ],
+      "description": "要采集的国家站，默认 ng/gh/ci（在线左舵站）；sn/ma/eg 预留（当前重定向 /welcome）"
+    },
+    {
+      "name": "url",
+      "type": "string(uri)",
+      "required": false,
+      "description": "autochek.africa / www.autochek.africa 的 /<国家>/... 页面；与 urls 都可省略（按 sites 抓默认列表页）"
+    },
+    {
+      "name": "urls",
+      "type": "array<string(uri)>",
+      "required": false,
+      "description": "最多 20 个列表页 URL；按路径首段归属国家站，与 url 去重合并"
+    },
+    {
+      "name": "maxItems",
+      "type": "integer",
+      "required": false,
+      "default": 20,
+      "description": "最多采集条数（全部目标合计），默认 20，范围 1–200"
+    },
+    {
+      "name": "maxPages",
+      "type": "integer",
+      "required": false,
+      "default": 1,
+      "description": "每个目标最多翻页数（?page_number=N），默认 1，范围 1–20"
+    },
+    {
+      "name": "detailFallback",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "默认 true：列表条目缺品牌/车型/年/价时，只读抓详情页 Product JSON-LD 兜底补齐"
+    },
+    {
+      "name": "headless",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "默认 true；仅在 HTTP 被验证页拦截时回退浏览器，与有头模式共用 profile"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 120000,
+      "description": "执行预算，默认 120000，范围 5000–600000"
+    },
+    {
+      "name": "accountRef",
+      "type": "string",
+      "required": false,
+      "default": "autochek-main",
+      "description": "回退浏览器时使用的持久 Chrome profile 名称，默认 autochek-main"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "site",
+      "type": "string",
+      "description": "固定 autochek"
+    },
+    {
+      "name": "items",
+      "type": "array<{site,sourceType,url,postedAt,authorName,authorUrl,countryCode,language,text,title,brand,model,year,price,currency,condition,relationType,confidence,evidenceUrl,raw}>",
+      "description": "统一市场信号条目；site=autochek，countryCode/currency 按国家站（NG/NGN、GH/GHS、CI/XOF…）"
+    },
+    {
+      "name": "count",
+      "type": "integer",
+      "description": "全部站点合计条数；0 表示页面正常但没有车源"
+    },
+    {
+      "name": "perSite",
+      "type": "array<{site,siteKey,countryCode,language,currency,url,count,totalCount,status,error?}>",
+      "description": "各国家站采集汇总；status=ok|error，失败时 error={code,message}"
+    }
+  ],
+  "permissions": [
+    "network:autochek.africa",
+    "network:www.autochek.africa",
+    "account:autochek-main"
+  ],
+  "sites": [
+    "autochek.africa",
+    "www.autochek.africa"
+  ],
+  "install": {
+    "source": "market",
+    "verified": false,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  },
+  "files": [
+    "icon.svg",
+    "src/lib.mjs",
+    "src/skill.mjs"
+  ]
+}

@@ -101,10 +101,12 @@ skills/<skill-id>/
 | `nairaland.account_register` | account | **是** | Nairaland 邮箱注册：submit_email 提交邮箱发确认邮件；complete 传邮件里的 confirmUrl 填 username/password 完成注册；Cloudflare 挑战等待自动通过，超时 need_human；默认 dryRun 只检查 |
 | `auto24.account_register` | account | **是** | AUTO24 四国站（ci/ma/sn/za）邮箱注册/邮箱验证/重发验证/登录检查（纯 API）；注册后验证邮件到 Hotmail 垃圾箱；默认 dryRun 只检查 |
 | `auto24rw.account_register` | account | **是** | AUTO24.rw（GraphQL）邮箱注册/验证/重发/登录；密码需含大小写数字特殊字符；登录需 `user-role: client` 头；默认 dryRun 只检查 |
-| `drccars.account_register` | account | **是** | DRCCARS（Supabase Auth）邮箱注册/确认邮件验证/重发/登录；纯 HTTP；确认邮件到 Hotmail 垃圾箱；默认 dryRun 只检查 |
+| `drccars.account_register` | account | **是** | DRCCARS（Supabase Auth）邮箱注册/确认邮件验证/重发/登录；纯 HTTP；0.2.0 新增 `login_browser` 持久 Chrome 登录保存会话供发帖复用；确认邮件到 Hotmail 垃圾箱；默认 dryRun 只检查 |
 | `autopartsforum.account_register` | account | **是** | Auto Parts Forum（Invision）浏览器注册/邮件验证链接/登录；invisible reCAPTCHA 可直过，遇人机验证 need_human；默认 dryRun 只检查 |
 | `autosandcartalk.account_register` | account | **是** | Autos and Car Talk（XenForo）浏览器注册/验证/登录；遇 Google reCAPTCHA 不做绕过直接 need_human；默认 dryRun 只检查 |
 | `drccars.listing_publish` | publish | **是** | DRCCARS（刚果金）法语分类广告发布，提交后待审核 |
+| `auto24rw.listing_publish` | publish | **是** | AUTO24.rw「Sell My Car Quickly」两步卖车回电线索表单（GraphQL CreateSellLead）；仅支持首次登记 Rwanda 的车辆，Abroad 被站点拒绝；默认 dryRun 填表预览不提交 |
+| `autopartsforum.post` | publish | **是** | Auto Parts Forum（Invision）指定版块发主题帖；CKEditor 正文，提交后可能进版主审核队列；默认 dryRun 只填表截图 |
 | `video.promo` | transform | 否 | 车辆图片 + ffmpeg 生成竖版营销短视频（可选 BGM/字幕卡） |
 | `video.generate` | transform | 否 | AI 车辆视频生成（三层兜底）：详情页视频直出 → 无视频且图片 >7 张时 DeepSeek 识图 + 一次性生成 15s+ 视频并超分 → AI 失败/图片不足时本机 ffmpeg 多种运镜/转场轮播兜底；输出 videoPath 供 social.video_publish 使用（0.2.0） |
 | `social.video_publish` | publish | **是** | 视频分发到 Facebook Reels / TikTok / Instagram / YouTube（默认只预览；发布成功后默认删除本地视频文件） |

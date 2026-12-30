@@ -1,0 +1,252 @@
+{
+  "schemaVersion": 1,
+  "id": "auto24rw.listing_publish",
+  "version": "0.1.0",
+  "name": "AUTO24.rw 卖车回电线索",
+  "summary": "在 AUTO24.rw 填写「Sell My Car Quickly」两步表单并提交 CreateSellLead 卖车线索（仅限首次登记在卢旺达的车辆）；默认 dryRun 填表预览不提交。",
+  "description": "AUTO24.rw（auto24.rw，Next.js + GraphQL）与 ci/ma/sn/za 的 React SPA 不同：公开入口只有 https://auto24.rw/sell-car 的 Sell My Car Quickly 两步表单，提交走 GraphQL mutation CreateSellLead，站点会电话联系卖家，不是公开车源广告。第 1 步 First Registration 选择 Abroad 会被站点直接拒绝（Auto24 cannot accept a vehicle that was first registered abroad.），因此本 skill 固定 firstRegistration=rwanda，只支持首次登记在卢旺达的车辆；传 firstRegistration=abroad 会返回 unsupported_vehicle。第 1 步字段：First Registration / Number of Owners / Vehicle Type / Year / Car Brand / Car Model / Trim / License Plate（必填）/ Mileage（必填）/ Fuel Type；第 2 步：Title（Mr/Mrs）/ First Name / Last Name / City / Email / Mobile Number（支持 0788123456、+250788123456 等，自动归一为 +250）。点 GET A CALLBACK 打开 Confirmation & Summary 弹窗并勾选 Terms 后才会提交。dryRun 默认 true：填完两步并打开确认弹窗后截图到 artifactDir/preview.png，绝不勾选 Terms 或提交；只有显式 dryRun=false 才提交并等待 CreateSellLead 响应。成功返回 status=submitted、leadId、message；GraphQL 返回 success=false 抛 submit_failed；点击 SUBMIT 后 30 秒内未拿到响应抛 post_unknown，请人工核对，禁止自动重试以免重复提交。使用持久 Chrome profile（accountRef，默认 auto24rw-main；表单不要求登录）。错误码：invalid_params / unsupported_vehicle / artifact_write_failed / browser_launch_failed / page_load_timeout / form_not_ready / option_not_found / validation_failed / submit_failed / post_unknown。",
+  "icon": "icon.svg",
+  "category": "publish",
+  "tags": [
+    "auto24rw",
+    "auto24.rw",
+    "卢旺达",
+    "卖车线索",
+    "回电表单",
+    "有副作用"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://auto24.rw/sell-car",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": true,
+  "accountRef": "auto24rw-main",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 180000,
+    "maxMs": 600000
+  },
+  "params": [
+    {
+      "name": "make",
+      "type": "string",
+      "required": true,
+      "description": "Car Brand，必须与站点品牌列表一致（如 Toyota / Haval / BYD）"
+    },
+    {
+      "name": "model",
+      "type": "string",
+      "required": true,
+      "description": "Car Model，必须与站点车型列表一致（如 Corolla / Jolion）"
+    },
+    {
+      "name": "year",
+      "type": "integer",
+      "required": true,
+      "description": "Year，1986–当前年份"
+    },
+    {
+      "name": "mileageKm",
+      "type": "integer",
+      "required": true,
+      "description": "Mileage（公里），0–1000000"
+    },
+    {
+      "name": "licensePlate",
+      "type": "string",
+      "required": true,
+      "description": "License Plate，必填（站点缺少车牌无法提交）；字母/数字/空格/连字符，最多 20 字符"
+    },
+    {
+      "name": "trim",
+      "type": "string",
+      "required": false,
+      "description": "Car Trim（选填）"
+    },
+    {
+      "name": "fuel",
+      "type": "enum(diesel,petrol,petrol_hybrid,diesel_hybrid,electric)",
+      "required": false,
+      "default": "petrol",
+      "description": "Fuel Type，默认 petrol"
+    },
+    {
+      "name": "vehicleType",
+      "type": "enum(private,commercial)",
+      "required": false,
+      "default": "private",
+      "description": "Vehicle Type，默认 private（Private Vehicle）"
+    },
+    {
+      "name": "owners",
+      "type": "enum(first_owner,second_owner)",
+      "required": false,
+      "default": "first_owner",
+      "description": "Number of Owners，默认 first_owner（1st owner）"
+    },
+    {
+      "name": "title",
+      "type": "enum(mr,mrs)",
+      "required": false,
+      "default": "mr",
+      "description": "联系人称谓 Title，默认 mr"
+    },
+    {
+      "name": "firstName",
+      "type": "string",
+      "required": true,
+      "description": "联系人 First Name"
+    },
+    {
+      "name": "lastName",
+      "type": "string",
+      "required": true,
+      "description": "联系人 Last Name"
+    },
+    {
+      "name": "city",
+      "type": "string",
+      "required": true,
+      "description": "联系人 City（如 Kigali）"
+    },
+    {
+      "name": "email",
+      "type": "string",
+      "required": true,
+      "description": "联系人 Email"
+    },
+    {
+      "name": "phone",
+      "type": "string",
+      "required": true,
+      "description": "Mobile Number；卢旺达号码可写 0788123456 或 +250788123456，其它国家必须带 + 国际区号"
+    },
+    {
+      "name": "firstRegistration",
+      "type": "string",
+      "required": false,
+      "default": "rwanda",
+      "description": "固定 rwanda；传 abroad/其它值返回 unsupported_vehicle（站点拒绝海外首次登记车辆）"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "默认 true：填完两步并打开确认弹窗后截图，不勾选 Terms/不提交；显式 false 才提交"
+    },
+    {
+      "name": "accountRef",
+      "type": "string",
+      "required": false,
+      "default": "auto24rw-main",
+      "description": "持久 Chrome profile 名，默认 auto24rw-main"
+    },
+    {
+      "name": "headless",
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "是否无头运行，默认 false"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 180000,
+      "description": "执行预算，默认 180000，范围 15000–600000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "site",
+      "type": "string",
+      "description": "固定 auto24rw"
+    },
+    {
+      "name": "action",
+      "type": "string",
+      "description": "固定 publish"
+    },
+    {
+      "name": "status",
+      "type": "enum(dry_run_ready,submitted)",
+      "description": "结果状态"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "description": "是否只预览"
+    },
+    {
+      "name": "make",
+      "type": "string",
+      "description": "品牌"
+    },
+    {
+      "name": "model",
+      "type": "string",
+      "description": "车型"
+    },
+    {
+      "name": "year",
+      "type": "integer",
+      "description": "年份"
+    },
+    {
+      "name": "leadId",
+      "type": "string",
+      "description": "CreateSellLead 返回的线索 id；dryRun 为 null"
+    },
+    {
+      "name": "message",
+      "type": "string",
+      "description": "站点返回消息"
+    },
+    {
+      "name": "phoneMasked",
+      "type": "string",
+      "description": "脱敏手机号"
+    },
+    {
+      "name": "nextStep",
+      "type": "string",
+      "description": "下一步提示"
+    },
+    {
+      "name": "checkedAt",
+      "type": "string(datetime)",
+      "description": "完成时间（ISO 8601）"
+    }
+  ],
+  "permissions": [
+    "network:auto24.rw",
+    "network:api.auto24.rw",
+    "disk:artifact",
+    "account:auto24rw-main"
+  ],
+  "sites": [
+    "auto24.rw"
+  ],
+  "install": {
+    "source": "market",
+    "verified": false,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  },
+  "files": [
+    "icon.svg",
+    "src/lib.mjs",
+    "src/skill.mjs"
+  ]
+}

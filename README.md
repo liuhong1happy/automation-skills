@@ -91,6 +91,7 @@ skills/<skill-id>/
 | `carlots.listing_collect` | collect | 否 | Carlots.ng（尼日利亚，原 carmart.ng）车源列表/详情采集 |
 | `carxus.listing_collect` | collect | 否 | CarXus（NG/GH，ASP.NET SSR）车源列表/详情采集；支持 country 过滤 |
 | `wandaloo.listing_collect` | collect | 否 | Wandaloo（摩洛哥）二手车列表/详情采集 |
+| `wandaloo.forum_collect` | collect | 否 | Wandaloo 论坛（摩洛哥）公开评论求购/采购意向帖采集；默认 wantedOnly 过滤 buy/procurement，纯 HTTP SSR |
 | `megebeya.listing_collect` | collect | 否 | Megebeya（埃塞俄比亚）二手车列表/详情采集 |
 | `cheki.listing_collect` | collect | 否 | Cheki Ghana 车源列表采集（JSON-LD ItemList + 卡片补全） |
 | `reddit.collect` | collect | 否 | Reddit 子版块/搜索帖子与前 N 条评论采集（只读，不发帖/评论/投票/私信） |

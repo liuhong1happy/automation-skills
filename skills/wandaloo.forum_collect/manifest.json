@@ -1,0 +1,125 @@
+{
+  "schemaVersion": 1,
+  "id": "wandaloo.forum_collect",
+  "version": "0.1.0",
+  "name": "Wandaloo 论坛求购帖采集",
+  "summary": "只读采集 Wandaloo 论坛公开评论（/forum/ 及 /forum/N.html），默认识别并筛选摩洛哥求购/采购意向帖，输出统一市场信号 items[]。",
+  "description": "只读采集 Wandaloo 论坛（www.wandaloo.com/forum/，摩洛哥，MA / fr）：纯 HTTP 抓取论坛 SSR 评论页（首页 /forum/ 与分页 /forum/2.html…/forum/100.html，每页约 10 条评论），解析评论 id、车型上下文、作者、法语日期、正文、赞/踩数与心情；使用法语求购模式（je cherche / je recherche / je veux acheter / je souhaite acheter / je compte acheter / avis pour l'achat / où acheter / looking for / wanted 等）和采购模式（grossiste / en gros / importation / flotte / bulk 等）判定 relationType=buy/procurement；默认 wantedOnly=true 只输出求购/采购帖，wantedOnly=false 输出全部评论（relationType=sell）；wantedOnly 过滤时若命中数量未达 maxItems，会继续按 maxPages 向后翻页扫描。支持 url/urls（最多 20 个 /forum/ 或 /forum/N.html 起始页）、maxItems（默认 20，1–200）、maxPages（默认 5，1–100）、wantedOnly（默认 true）、headless（兼容参数，纯 HTTP 不启动浏览器）、timeoutMs（默认 120000，5000–600000）。输出 { site:'wandaloo', items[], count, pagesFetched, scannedComments }；item 字段：{ site:'wandaloo', sourceType:'forum_post', url, postedAt, authorName, authorUrl:null, countryCode:'MA', language:'fr', text, title, brand, model, year, price:null, currency:null, condition:null, relationType, confidence, evidenceUrl, raw{commentId, vehicleContext, pageNumber, pageUrl, dateText, mood, likes, dislikes, wanted} }。0 条结果返回 count=0，末页无评论停止；页面反爬/挑战返回 need_human，HTTP 429 返回 rate_limited，页面结构异常返回 selector_timeout。只读：不登录、不发帖、不提交任何表单。错误码：invalid_params、url_not_allowed、page_load_timeout、selector_timeout、need_human、rate_limited。",
+  "icon": "icon.svg",
+  "category": "collect",
+  "tags": [
+    "wandaloo",
+    "摩洛哥",
+    "汽车论坛",
+    "求购帖",
+    "只读",
+    "采集"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://www.wandaloo.com/forum/",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": false,
+  "accountRef": "",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": []
+  },
+  "timeout": {
+    "defaultMs": 120000,
+    "maxMs": 600000
+  },
+  "params": [
+    {
+      "name": "url",
+      "type": "string(uri)",
+      "required": false,
+      "description": "可选：Wandaloo 论坛起始页（/forum/ 或 /forum/<数字>.html），默认 https://www.wandaloo.com/forum/"
+    },
+    {
+      "name": "urls",
+      "type": "array<string(uri)>",
+      "required": false,
+      "description": "可选：多个论坛起始页，最多 20 个；与 url 去重合并"
+    },
+    {
+      "name": "maxItems",
+      "type": "integer",
+      "required": false,
+      "default": 20,
+      "description": "最多返回条数，默认 20，范围 1–200"
+    },
+    {
+      "name": "maxPages",
+      "type": "integer",
+      "required": false,
+      "default": 5,
+      "description": "每个起始 URL 最多翻页数，默认 5，范围 1–100"
+    },
+    {
+      "name": "wantedOnly",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "默认 true：只返回求购/采购意向帖（relationType=buy/procurement）；false 返回全部评论"
+    },
+    {
+      "name": "headless",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "兼容参数；本 skill 纯 HTTP SSR 抓取，不启动浏览器"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 120000,
+      "description": "执行预算，默认 120000，范围 5000–600000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "site",
+      "type": "string",
+      "description": "固定 wandaloo"
+    },
+    {
+      "name": "items",
+      "type": "array<object>",
+      "description": "统一市场信号条目（sourceType=forum_post）"
+    },
+    {
+      "name": "count",
+      "type": "integer",
+      "description": "返回条数"
+    },
+    {
+      "name": "pagesFetched",
+      "type": "integer",
+      "description": "实际抓取页数"
+    },
+    {
+      "name": "scannedComments",
+      "type": "integer",
+      "description": "扫描的评论总数"
+    }
+  ],
+  "permissions": [
+    "network"
+  ],
+  "sites": [
+    "wandaloo.com",
+    "www.wandaloo.com"
+  ],
+  "install": {
+    "source": "market"
+  },
+  "files": [
+    "icon.svg",
+    "src/lib.mjs",
+    "src/skill.mjs"
+  ]
+}

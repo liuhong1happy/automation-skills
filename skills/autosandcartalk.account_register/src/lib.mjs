@@ -77,7 +77,8 @@ export function normalizeParams(raw) {
   const dryRun = typeof input.dryRun === 'boolean' ? input.dryRun : true;
   const headless = typeof input.headless === 'boolean' ? input.headless : false;
   const autoCaptcha = typeof input.autoCaptcha === 'boolean' ? input.autoCaptcha : true;
-  return { action, email, password, username, verifyUrl, accountRef, dryRun, headless, autoCaptcha, timeoutMs };
+  const artifactDir = typeof input.artifactDir === 'string' && input.artifactDir.trim() !== '' ? input.artifactDir.trim() : '';
+  return { action, email, password, username, verifyUrl, accountRef, dryRun, headless, autoCaptcha, timeoutMs, artifactDir };
 }
 
 export function pickSecret(secrets, { email = '', username = '' } = {}) {

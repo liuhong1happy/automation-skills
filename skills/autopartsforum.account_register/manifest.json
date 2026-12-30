@@ -1,0 +1,179 @@
+{
+  "schemaVersion": 1,
+  "id": "autopartsforum.account_register",
+  "version": "0.1.0",
+  "name": "Auto Parts Forum 注册/验证/登录",
+  "summary": "在 autopartsforum.com（Invision Community）浏览器注册账号、点邮件链接验证并登录；遇 reCAPTCHA 人机验证返回 need_human，不自动绕过。",
+  "description": "Auto Parts Forum（www.autopartsforum.com，Invision Community）浏览器自动化：action=register → 打开 /register 填 username / email_address / password / password_confirm 并勾选条款 → 点 Create my Account（站点配置了 invisible reCAPTCHA，实测普通 Chrome 可以直接提交；若页面出现「Verify you are human / 进行人机身份验证」则抛 need_human，不做验证码识别/绕过）→ 出现 Please confirm your email 即返回 email_verification_sent；action=verify_email → 打开参数 verifyUrl（邮件里的 https://www.autopartsforum.com/...do=validate... 链接）并点击 Validate my account，确认验证成功返回 email_verified；action=login → 打开 /login 填 input[name=auth]（邮箱）+ password 并点 Sign In，页面出现 Sign Out 返回 login_ok。使用持久 Chrome profile（默认 autopartsforum-main，headless 默认 false）；口令（8–72 位）未传时从 ~/.ops/secrets/sites.json 的 autopartsforum-<localpart> 读取。dryRun 默认 true：register 只检查表单、verify_email 不消耗链接、login 只检查登录页；口令不写日志、不返回。实测 Sonia 注册 → 确认邮件到 Hotmail Inbox（发件人 Auto Parts Forum，主题 You must validate your account to continue）→ 验证成功。错误码：invalid_params、missing_credentials、browser_launch_failed、page_load_timeout、selector_timeout、need_human、register_failed、email_verify_failed、login_failed。",
+  "icon": "icon.svg",
+  "category": "account",
+  "tags": [
+    "autopartsforum",
+    "汽配",
+    "论坛",
+    "注册",
+    "登录",
+    "邮箱验证",
+    "账号",
+    "有副作用"
+  ],
+  "author": "ops-platform",
+  "homepage": "https://www.autopartsforum.com/register",
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": true,
+  "accountRef": "autopartsforum-main",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 180000,
+    "maxMs": 900000
+  },
+  "params": [
+    {
+      "name": "action",
+      "type": "enum(register,verify_email,login)",
+      "required": false,
+      "default": "register",
+      "description": "register=注册；verify_email=打开邮件验证链接并点击 Validate my account；login=登录检查"
+    },
+    {
+      "name": "email",
+      "type": "string",
+      "required": true,
+      "description": "Auto Parts Forum 账号邮箱"
+    },
+    {
+      "name": "username",
+      "type": "string",
+      "required": false,
+      "description": "register 时的用户名/显示名（3–26 位字母数字 . _ - 空格）；缺省由邮箱用户名推导"
+    },
+    {
+      "name": "password",
+      "type": "string",
+      "required": false,
+      "description": "账号口令（8–72 位）；register/login 未传时从 ~/.ops/secrets/sites.json 的 autopartsforum-<localpart> 读取。不写日志/不返回"
+    },
+    {
+      "name": "verifyUrl",
+      "type": "string(uri)",
+      "required": false,
+      "description": "verify_email 时的验证链接（邮件里的 https://www.autopartsforum.com/...do=validate...）"
+    },
+    {
+      "name": "accountRef",
+      "type": "string",
+      "required": false,
+      "default": "autopartsforum-main",
+      "description": "持久 Chrome profile 名，默认 autopartsforum-main"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "默认 true：只检查表单/页面不提交；显式 false 才执行"
+    },
+    {
+      "name": "headless",
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "是否无头运行，默认 false（invisible reCAPTCHA 推荐有头）"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 180000,
+      "description": "执行预算，默认 180000，范围 15000–900000"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "site",
+      "type": "string",
+      "description": "固定 autopartsforum"
+    },
+    {
+      "name": "email",
+      "type": "string",
+      "description": "邮箱"
+    },
+    {
+      "name": "username",
+      "type": "string",
+      "description": "用户名/显示名"
+    },
+    {
+      "name": "action",
+      "type": "string",
+      "description": "执行的动作"
+    },
+    {
+      "name": "status",
+      "type": "enum(email_verification_sent,email_verified,login_ok,registered,dry_run_ready)",
+      "description": "结果状态"
+    },
+    {
+      "name": "emailVerified",
+      "type": "boolean",
+      "description": "邮箱是否已验证"
+    },
+    {
+      "name": "loggedIn",
+      "type": "boolean",
+      "description": "是否已登录"
+    },
+    {
+      "name": "dryRun",
+      "type": "boolean",
+      "description": "是否只预览"
+    },
+    {
+      "name": "nextStep",
+      "type": "string",
+      "description": "下一步提示；无则为 null"
+    },
+    {
+      "name": "checkedAt",
+      "type": "string(datetime)",
+      "description": "完成时间（ISO 8601）"
+    },
+    {
+      "name": "screenshot",
+      "type": "string",
+      "description": "关键状态截图文件名（artifactDir 内）；无截图为 null"
+    }
+  ],
+  "permissions": [
+    "network:www.autopartsforum.com",
+    "disk:artifact",
+    "account:autopartsforum-main"
+  ],
+  "sites": [
+    "autopartsforum.com",
+    "www.autopartsforum.com"
+  ],
+  "install": {
+    "source": "market",
+    "verified": true,
+    "sha256": null,
+    "signature": null,
+    "installedAt": null,
+    "previousVersion": null
+  },
+  "files": [
+    "icon.svg",
+    "src/lib.mjs",
+    "src/skill.mjs"
+  ]
+}

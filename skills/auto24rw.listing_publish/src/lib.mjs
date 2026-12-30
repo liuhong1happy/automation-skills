@@ -175,9 +175,11 @@ export function normalizeParams(raw) {
   }
   const dryRun = typeof input.dryRun === 'boolean' ? input.dryRun : true;
   const artifactDir = typeof input.artifactDir === 'string' && input.artifactDir.trim() !== '' ? input.artifactDir.trim() : '';
+  const vin = typeof input.vin === 'string' ? input.vin.trim() : '';
+  if (vin.length > 64) throw invalid('vin is too long (max 64)');
 
   return {
-    make, model, year, mileageKm, licensePlate, trim: trimValue,
+    make, model, year, mileageKm, licensePlate, trim: trimValue, vin,
     fuel: fuelKey, fuelLabel: FUEL_OPTIONS[fuelKey],
     vehicleType: vehicleTypeKey, vehicleTypeLabel: VEHICLE_TYPE_OPTIONS[vehicleTypeKey],
     owners: ownerKey, ownerLabel: OWNER_OPTIONS[ownerKey],

@@ -1,4 +1,4 @@
-// skill: auto24rw.listing_publish@0.1.2
+// skill: auto24rw.listing_publish@0.1.3
 //
 // AUTO24.rw（auto24.rw，Next.js + GraphQL）「Sell My Car Quickly」两步表单。
 //
@@ -31,7 +31,7 @@ import {
 } from './lib.mjs';
 
 export const id = 'auto24rw.listing_publish';
-export const version = '0.1.2';
+export const version = '0.1.3';
 
 function isAbort(error, sdk) {
   return (typeof sdk?.AbortError === 'function' && error instanceof sdk.AbortError)

@@ -108,8 +108,10 @@ export function normalizeParams(raw) {
   }
   const dryRun = typeof input.dryRun === 'boolean' ? input.dryRun : true;
   const artifactDir = typeof input.artifactDir === 'string' && input.artifactDir.trim() !== '' ? input.artifactDir.trim() : '';
+  const vin = typeof input.vin === 'string' ? input.vin.trim() : '';
+  if (vin.length > 64) throw invalid('vin is too long (max 64)');
 
-  return { title, body, forumId, forumName: forumName(forumId), accountRef, headless, dryRun, timeoutMs, artifactDir };
+  return { title, body, forumId, forumName: forumName(forumId), vin, accountRef, headless, dryRun, timeoutMs, artifactDir };
 }
 
 /** 从 ~/.ops/secrets/sites.json 的 site 凭据里取登录账号（不打印密码）。 */

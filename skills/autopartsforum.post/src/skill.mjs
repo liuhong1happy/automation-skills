@@ -1,4 +1,4 @@
-// skill: autopartsforum.post@0.1.1
+// skill: autopartsforum.post@0.1.2
 //
 // 在 Auto Parts Forum（www.autopartsforum.com，Invision Community）指定版块发主题帖。
 //
@@ -31,7 +31,7 @@ import {
 } from './lib.mjs';
 
 export const id = 'autopartsforum.post';
-export const version = '0.1.1';
+export const version = '0.1.2';
 
 function isAbort(error, sdk) {
   return (typeof sdk?.AbortError === 'function' && error instanceof sdk.AbortError)

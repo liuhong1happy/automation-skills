@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "autopartsforum.post",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "name": "Auto Parts Forum 发帖",
   "summary": "在 Auto Parts Forum（Invision Community）指定版块发主题帖，默认 dryRun 只填标题/正文并截图；支持未登录时用本机凭据自动登录一次。",
   "description": "Auto Parts Forum（www.autopartsforum.com，Invision Community）发新主题帖：先打开 /submit/，在版块选择树里点选 forumId（默认 42 = Auto Parts Classifieds），Continue 进入 /forum/<id>-<slug>/?do=add；标题填 #elInput_topic_title，正文写入 CKEditor 的 div.cke_wysiwyg_div[contenteditable=true]（点进编辑区 insertText，纯文本，换行保留），隐藏字段 textarea[name=topic_content] 在提交时由编辑器同步。提交按钮为表单内 Submit Topic。Auto Parts Classifieds 页面实测提示「Your content will need to be approved by a moderator」；提交后若进入 /topic/<id>-… 视为成功，页面出现审核提示则 status=pending_approval、moderationPending=true，否则 posted。dryRun 默认 true：填表并截图到 artifactDir/preview.png，绝不点击 Submit Topic；显式 dryRun=false 才提交。未登录时尝试读取本机 ~/.ops/secrets/sites.json 里的 <accountRef> 条目（如 autopartsforum-soniaschlief798702）自动登录一次，登录页字段 input[name=auth] + input[name=password]；没有凭据或登录失败抛 account_not_logged_in。使用持久 Chrome profile（accountRef，默认 autopartsforum-main，headless 默认 false）。错误码：invalid_params / artifact_write_failed / browser_launch_failed / page_load_timeout / account_not_logged_in / option_not_found / selector_timeout / post_failed / need_human。",
@@ -51,6 +51,12 @@
       "required": false,
       "default": "42",
       "description": "目标版块 id（默认 42 Auto Parts Classifieds）或别名 classifieds/suppliers/general/oem/brands/training/tools/used/news"
+    },
+    {
+      "name": "vin",
+      "type": "string",
+      "required": false,
+      "description": "发布幂等键（仅记录/用于平台按渠道去重，不写入正文；最长 64 字符）"
     },
     {
       "name": "dryRun",

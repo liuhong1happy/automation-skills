@@ -103,6 +103,7 @@ skills/<skill-id>/
 | `auto24rw.account_register` | account | **是** | AUTO24.rw（GraphQL）邮箱注册/验证/重发/登录；密码需含大小写数字特殊字符；登录需 `user-role: client` 头；默认 dryRun 只检查 |
 | `drccars.account_register` | account | **是** | DRCCARS（Supabase Auth）邮箱注册/确认邮件验证/重发/登录；纯 HTTP；确认邮件到 Hotmail 垃圾箱；默认 dryRun 只检查 |
 | `autopartsforum.account_register` | account | **是** | Auto Parts Forum（Invision）浏览器注册/邮件验证链接/登录；invisible reCAPTCHA 可直过，遇人机验证 need_human；默认 dryRun 只检查 |
+| `autosandcartalk.account_register` | account | **是** | Autos and Car Talk（XenForo）浏览器注册/验证/登录；遇 Google reCAPTCHA 不做绕过直接 need_human；默认 dryRun 只检查 |
 | `drccars.listing_publish` | publish | **是** | DRCCARS（刚果金）法语分类广告发布，提交后待审核 |
 | `video.promo` | transform | 否 | 车辆图片 + ffmpeg 生成竖版营销短视频（可选 BGM/字幕卡） |
 | `video.generate` | transform | 否 | AI 车辆视频生成（三层兜底）：详情页视频直出 → 无视频且图片 >7 张时 DeepSeek 识图 + 一次性生成 15s+ 视频并超分 → AI 失败/图片不足时本机 ffmpeg 多种运镜/转场轮播兜底；输出 videoPath 供 social.video_publish 使用（0.2.0） |

@@ -346,3 +346,52 @@ test('execute maps Cloudflare 403 to need_human when browser fallback cannot lau
     );
   });
 });
+
+test('parses real API shape { vehicles:[{car:{id,attributes}}], total, pagination }', () => {
+  const actual = {
+    vehicles: [
+      {
+        car: {
+          id: 18258,
+          attributes: {
+            title: 'BYD Leopard 3 Ultra',
+            location: 'Addis Ababa',
+            slug: 'byd-leopard-3-1798559111946',
+            permalink: 'byd-leopard-3-1798559111946-18258',
+            createdAt: '2026-12-29T15:45:12.012Z',
+            car_publication_date: '2026-12-29T15:46:05.478Z',
+            price: { price: 8770000, currency: 'ETB' },
+            seller: { name: 'Level Cars', phone: '+251938716879' },
+            car_ch: {
+              year_made: '2025', fuel: 'Electric', transmission: 'Automatic', mileage: 0,
+              brand: { data: { attributes: { name: 'BYD' } } },
+              model: { data: { attributes: { name: 'Leopard' } } },
+            },
+          },
+        },
+        permalink: 'byd-leopard-3-1798559111946-18258',
+      },
+    ],
+    total: 324,
+    pagination: { page: 1, pageSize: 20, pageCount: 17 },
+  };
+  const page = extractMekinaPage(actual);
+  assert.equal(page.cars.length, 1);
+  assert.equal(page.total, 324);
+  assert.equal(page.page, 1);
+  assert.equal(page.pageSize, 20);
+  assert.equal(page.totalPages, 17);
+  const item = toMekinaItem(page.cars[0], { apiUrl: SITE.defaultApiUrl, page: 1, total: 324 });
+  assert.equal(item.site, 'mekina');
+  assert.equal(item.title, 'BYD Leopard 3 Ultra');
+  assert.equal(item.brand, 'BYD');
+  assert.equal(item.model, 'Leopard');
+  assert.equal(item.year, 2025);
+  assert.equal(item.price, 8770000);
+  assert.equal(item.currency, 'ETB');
+  assert.equal(item.countryCode, 'ET');
+  assert.equal(item.url, 'https://www.mekina.net/cars/byd-leopard-3-1798559111946-18258');
+  assert.equal(item.authorName, 'Level Cars');
+  assert.equal(item.postedAt, '2026-12-29T15:46:05.478Z');
+  assert.equal(item.raw.fuelType, 'Electric');
+});

@@ -23,7 +23,7 @@ import {
 } from './lib.mjs';
 
 export const id = 'mekina.listing_collect';
-export const version = '0.1.0';
+export const version = '0.1.1';
 
 const NAV_TIMEOUT_MAX = 45000;
 const REQUEST_TIMEOUT_MAX = 30000;

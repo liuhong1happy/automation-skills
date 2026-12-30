@@ -251,9 +251,9 @@ export function extractMekinaPage(json) {
   if (!json || typeof json !== 'object') return null;
   const data = json.data;
   const candidates = [
-    json.cars, json.results, json.items, json.listings, json.records, json.rows, json.ads,
+    json.cars, json.results, json.items, json.listings, json.records, json.rows, json.ads, json.vehicles,
     Array.isArray(data) ? data : undefined,
-    data?.cars, data?.results, data?.items, data?.listings, data?.records, data?.rows, data?.ads,
+    data?.cars, data?.results, data?.items, data?.listings, data?.records, data?.rows, data?.ads, data?.vehicles,
   ];
   let cars = null;
   let container = json;
@@ -264,7 +264,7 @@ export function extractMekinaPage(json) {
     }
   }
   if (!cars) return null;
-  if (cars === data?.cars || cars === data?.results || cars === data?.items || cars === data?.listings || cars === data?.records || cars === data?.rows || cars === data?.ads) {
+  if (cars === data?.cars || cars === data?.results || cars === data?.items || cars === data?.listings || cars === data?.records || cars === data?.rows || cars === data?.ads || cars === data?.vehicles) {
     container = data;
   }
   const meta = pickMeta(json, container);
@@ -532,8 +532,39 @@ function resolveUrl(rawUrl, id, slug, origin) {
  * opts: { apiUrl, page, total }
  * 兼容 car.brand 为字符串或 { name }、car.price 为数字或字符串、car.location 为字符串或对象。
  */
+/** 把真实 API 的 { car: { id, attributes }, permalink } 外壳拍平成解析用对象。 */
+export function unwrapMekinaVehicle(entry) {
+  if (!entry || typeof entry !== 'object' || !entry.car || typeof entry.car !== 'object') return entry;
+  const inner = entry.car;
+  const attrs = inner.attributes && typeof inner.attributes === 'object' ? inner.attributes : {};
+  const carCh = attrs.car_ch && typeof attrs.car_ch === 'object' ? attrs.car_ch : {};
+  const brand = carCh.brand?.data?.attributes?.name ?? nameOf(carCh.brand) ?? attrs.brand;
+  const model = carCh.model?.data?.attributes?.name ?? nameOf(carCh.model) ?? attrs.model;
+  const priceObj = attrs.price && typeof attrs.price === 'object' ? attrs.price : null;
+  const permalink = textOrNull(attrs.permalink ?? entry.permalink);
+  return {
+    ...attrs,
+    id: inner.id ?? attrs.id ?? attrs.displayId,
+    title: attrs.title,
+    brand,
+    model,
+    year: carCh.year_made,
+    price: priceObj ?? attrs.price,
+    currency: priceObj?.currency ?? attrs.currency,
+    location: attrs.location,
+    seller: attrs.seller,
+    condition: attrs.condition ?? carCh.condition,
+    mileage: carCh.mileage,
+    fuelType: carCh.fuel,
+    transmission: carCh.transmission,
+    createdAt: attrs.car_publication_date ?? attrs.createdAt,
+    slug: attrs.slug,
+    url: permalink ? `${SITE.origin}/cars/${permalink}` : undefined,
+  };
+}
+
 export function toMekinaItem(car, opts = {}) {
-  const raw = car && typeof car === 'object' ? car : {};
+  const raw = car && typeof car === 'object' ? unwrapMekinaVehicle(car) : {};
   const id = textOrNull(raw.id ?? raw._id ?? raw.carId ?? raw.uuid);
   const priceObj = objectOrNull(raw.price);
   const brand = nameOf(raw.brand) ?? nameOf(raw.make) ?? textOrNull(raw.brandName) ?? textOrNull(raw.makeName);

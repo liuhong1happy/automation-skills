@@ -4,9 +4,10 @@
 //   https://www.china-usedcar.com/en/vehicle/LVGDC46A3EG594515
 //   h1 标题、.pinfo-id VIN、.pinfo-price-main/CAR_PRICE 价格、
 //   .pinfo-cell + .specs table tr 规格、G_IMAGES / .gallery img 图片。
-// 2026-12-31 起新车没有预生成静态详情页：/en/vehicle/<VIN> 会 302 到
-//   /en/cars?detail=<id>（客户端渲染），等 h1 可见后再抽取，规格在 table tr，
-//   图片路径为 /car/photos/，并兼容 JSON-LD Car 价格。
+// 详情页正常由服务端生成静态页面（/<lang>/vehicle/<VIN>）；新车在静态页
+// 还没生成/不可用时才会 302 到 /en/cars?detail=<id>（客户端渲染的兜底视图）。
+// 两种形态都兼容：等 h1 可见后再抽取（静态页也有 h1），规格兼容 table tr，
+// 图片兼容 /car/photos/ 路径，并支持 JSON-LD Car 价格。
 
 export const site = Object.freeze({
   id: 'china-usedcar',

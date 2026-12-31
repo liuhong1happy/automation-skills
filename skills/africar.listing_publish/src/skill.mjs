@@ -58,12 +58,13 @@ import {
   parseCongratulationUrl,
   parseDisplayedPrice,
   parseListingUrl,
+  parseUpsellListingUrl,
 } from './lib.mjs';
 import { buildSiteUrls, SIGN_OUT_HREF_PATTERN, SITES } from './sites.mjs';
 import { buildOcrRequest, parseServerAddress, parseTurnstileReply } from './cf_ocr.mjs';
 
 export const id = 'africar.listing_publish';
-export const version = '0.3.22';
+export const version = '0.3.23';
 
 const NAV_TIMEOUT_MAX = 45000;
 const FORM_WAIT_MS = 25000;
@@ -1461,6 +1462,47 @@ async function prepareImages(normalized, artifactDir, ctx) {
 }
 
 /** 提交后回查公开页是否已 200（CarIsowo 需要带 Cloudflare clearance，用页面上下文请求）。 */
+async function clickNoOptionPublish(page, ctx) {
+  const info = await ctx.sdk.abortable(
+    page.evaluate(() => {
+      const norm = (v) => String(v || '').replace(/\s+/g, ' ').trim();
+      const cands = [...document.querySelectorAll('button, input[type="submit"], input[type="button"], a')]
+        .filter((el) => {
+          const text = norm(el.innerText || el.value || '');
+          if (!/^publier$/i.test(text)) return false;
+          const rect = el.getBoundingClientRect();
+          return rect.width > 0 && rect.height > 0;
+        });
+      const pick = cands.find((el) => /aucune option/i.test(norm(el.closest('div,section,form,li')?.innerText)))
+        || cands[cands.length - 1]
+        || null;
+      if (!pick) return { ok: false, candidats: cands.length, extrait: norm(document.body.innerText).slice(0, 300) };
+      pick.setAttribute('data-africar-publish-btn', '1');
+      pick.scrollIntoView({ block: 'center' });
+      return { ok: true, tag: pick.tagName, id: pick.id || null, total: cands.length };
+    }),
+    ctx.signal,
+  );
+  if (!info.ok) {
+    throw new ctx.sdk.SkillError(
+      'post_unknown',
+      `已创建广告但找不到「AUCUNE OPTION / PUBLIER」按钮（${JSON.stringify(info)}）；请人工核对站点广告`,
+    );
+  }
+  await sleep(ctx, 400);
+  const btn = page.locator('[data-africar-publish-btn="1"]').first();
+  try {
+    await ctx.sdk.abortable(btn.click({ timeout: 12000 }), ctx.signal);
+  } catch (error) {
+    if (isAbort(error, ctx.sdk)) throw error;
+    await ctx.sdk.abortable(
+      page.evaluate(() => document.querySelector('[data-africar-publish-btn="1"]')?.click()),
+      ctx.signal,
+    );
+  }
+  return info;
+}
+
 async function isPublicListingReachable(page, config, listingId, ctx) {
   const urls = buildSiteUrls(config);
   try {
@@ -1833,6 +1875,7 @@ export async function execute({ params, ctx }) {
       page
         .waitForURL(
           (url) => /\/[a-z]{2}\/(?:congratulation|vehicle_listings\/\d+)/i.test(url.pathname)
+            || /annonces-verifiees-inspectees/i.test(url.pathname)
             || /\/(?:users\/sign_in|login)/i.test(url.pathname),
           { timeout: Math.min(remainingMs(deadline, CONFIRM_WAIT_MS), CONFIRM_WAIT_MS) },
         )
@@ -1864,7 +1907,8 @@ export async function execute({ params, ctx }) {
     const redirectEnd = Math.min(deadline, Date.now() + 45000);
     let currentUrl = page.url();
     while (Date.now() < redirectEnd) {
-      if (parseCongratulationUrl(config, currentUrl) || parseListingUrl(config, currentUrl)) break;
+      if (parseCongratulationUrl(config, currentUrl) || parseListingUrl(config, currentUrl)
+        || parseUpsellListingUrl(config, currentUrl)) break;
       await sleep(ctx, 1500);
       currentUrl = page.url();
       if (!/\/ads\/new/.test(new URL(currentUrl).pathname)) {
@@ -1890,11 +1934,38 @@ export async function execute({ params, ctx }) {
       );
     }
 
+    // 部分站点（voituresci）提交后先到推广选项页：
+    // /<lang>/annonces-verifiees-inspectees?listing_id=<id>，需选择 AUCUNE OPTION 并点 PUBLIER。
+    const upsellBefore = parseUpsellListingUrl(config, currentUrl);
+    if (upsellBefore) {
+      log(ctx, 'info', `listing ${upsellBefore.id} created; on options page, clicking AUCUNE OPTION -> PUBLIER`);
+      const clickInfo = await clickNoOptionPublish(page, ctx);
+      log(ctx, 'info', `PUBLIER clicked: ${JSON.stringify(clickInfo)}`);
+      const afterEnd = Math.min(deadline, Date.now() + 30000);
+      while (Date.now() < afterEnd) {
+        await sleep(ctx, 1500);
+        const u = page.url();
+        if (!parseUpsellListingUrl(config, u)) {
+          await sleep(ctx, 2000);
+          break;
+        }
+      }
+      currentUrl = page.url();
+      if (parseUpsellListingUrl(config, currentUrl)) {
+        throw new sdk.SkillError(
+          'post_unknown',
+          `listing ${upsellBefore.id} 已创建但停在推广选项页（PUBLIER 未生效，当前 ${currentUrl}）；`
+            + '请人工在浏览器点 PUBLIER 并核对站点广告',
+        );
+      }
+      log(ctx, 'info', `after PUBLIER: ${currentUrl}`);
+    }
+
     const congratulation = parseCongratulationUrl(config, currentUrl);
     const listing = parseListingUrl(config, currentUrl);
     const notice = matchRateLimitNotice(currentState.bodyText)
       ?? matchRateLimitNotice(responseBody);
-    const listingId = listing?.id ?? congratulation?.id ?? null;
+    const listingId = listing?.id ?? congratulation?.id ?? upsellBefore?.id ?? null;
 
     let publicReachable = false;
     if (listingId) {
@@ -1904,7 +1975,7 @@ export async function execute({ params, ctx }) {
     const outcome = classifySubmitOutcome({
       clicked: true,
       listingId,
-      viaCongratulation: Boolean(congratulation) && !listing,
+      viaCongratulation: (Boolean(congratulation) || Boolean(upsellBefore)) && !listing,
       publicReachable,
       guestPath,
       notice,

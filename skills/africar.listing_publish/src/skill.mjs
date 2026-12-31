@@ -1,4 +1,4 @@
-// skill: africar.listing_publish@0.3.10
+// skill: africar.listing_publish@0.3.11
 //
 // 用已登录的持久 Chrome profile，在 AfriCar Group 的国家站发布一条车源：
 //   CarGambia / CarLiberia / AngolaCar / CarIsowo / CarMunu
@@ -19,7 +19,7 @@
 //   - 照片用 Dropzone 的动态隐藏 input（input.dz-hidden-input），单张 ≤5MB。
 //   - 价格只收该站本币，不换算；填完读回 #price-input，被 autoNumeric 截断即 invalid_params。
 //   - 电话填 intl-tel-input 后读回，显示值与原号不一致（国码重复）即 invalid_params。
-//   - Cloudflare/Turnstile 最多等 15s 自动过 + 点一次；仍被拦抛 need_human（不绕过）。
+//   - Cloudflare/Turnstile：自动截图挑战框 → 服务端 OCR 找点击目标 → 自动点击（最多 3 次）；仍被拦抛 need_human（不绕过）。
 //     有头模式下会关闭本次浏览器，并启动脱离任务进程组的持久 Chrome 窗口停在验证页；
 //     人工点过 Turnstile 后重跑，skill 会先用 CDP 正常关闭保留窗口以落盘 cf_clearance，
 //     再用同一 profile 继续发布。
@@ -60,9 +60,10 @@ import {
   parseListingUrl,
 } from './lib.mjs';
 import { buildSiteUrls, SIGN_OUT_HREF_PATTERN, SITES } from './sites.mjs';
+import { buildOcrRequest, parseServerAddress, parseTurnstileReply } from './cf_ocr.mjs';
 
 export const id = 'africar.listing_publish';
-export const version = '0.3.10';
+export const version = '0.3.11';
 
 const NAV_TIMEOUT_MAX = 45000;
 const FORM_WAIT_MS = 25000;
@@ -71,8 +72,10 @@ const UPLOAD_WAIT_MS = 45000;
 const SELECT_READY_MS = 15000;
 const CONFIRM_WAIT_MS = 45000;
 const SUBMIT_RESPONSE_TIMEOUT_MS = 60000;
-const CF_GRACE_MS = 90000;
-const CF_CLICK_WAIT_MS = 60000;
+const CF_FIRST_CLICK_MS = 5000;
+const CF_CLICK_WAIT_MS = 15000;
+const CF_FINAL_WAIT_MS = 10000;
+const CF_MAX_CLICKS = 3;
 const CASCADE_ROUNDS = 4;
 const LINKED_SELECTS = Object.freeze([
   'listing[brand_id]',
@@ -353,9 +356,102 @@ function readPhoneInPage() {
 // 浏览器步骤
 // ---------------------------------------------------------------------------
 
+async function loadCfOcrConfig() {
+  const opsHome = (process.env.OPS_HOME && process.env.OPS_HOME.trim()) || path.join(os.homedir(), '.ops');
+  let cfgText = '';
+  let token = '';
+  try { cfgText = await fs.readFile(path.join(opsHome, 'config.toml'), 'utf8'); } catch { cfgText = ''; }
+  try { token = (await fs.readFile(path.join(opsHome, 'credentials'), 'utf8')).trim(); } catch { token = ''; }
+  const server = parseServerAddress(cfgText);
+  if (!server || !token) return null;
+  return { url: `${server}/api/agent/v1/ocr`, token };
+}
+
+async function requestCfOcr(ctx, pngBuffer) {
+  const cfg = await loadCfOcrConfig();
+  if (!cfg) throw new Error('OCR 识图接口未配置（~/.ops/config.toml server 或 ~/.ops/credentials device token 缺失）');
+  const timeout = AbortSignal.timeout(30000);
+  const combined = ctx.signal && AbortSignal.any ? AbortSignal.any([ctx.signal, timeout]) : timeout;
+  const res = await fetch(cfg.url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Device ${cfg.token}` },
+    body: JSON.stringify(buildOcrRequest(pngBuffer.toString('base64'), 'image/png')),
+    signal: combined,
+  });
+  const raw = await res.text().catch(() => '');
+  let json = null;
+  try { json = raw ? JSON.parse(raw) : null; } catch { json = null; }
+  if (!res.ok) {
+    const message = json?.message || json?.details?.reason || `HTTP ${res.status}`;
+    throw new Error(`OCR 接口错误：${String(message).slice(0, 160)}`);
+  }
+  const text = json?.data?.text ?? json?.text ?? '';
+  if (typeof text !== 'string' || text.trim() === '') throw new Error('OCR 接口没有返回识别内容');
+  return text;
+}
+
+/** 截图 Turnstile 挑战框 → OCR 找点击目标 → 点击（OCR 不可用时退回点左侧复选框位置）。 */
+async function solveTurnstileOnce(page, ctx) {
+  const viewport = page.viewportSize() || { width: 1280, height: 720 };
+  let box = null;
+  for (const frame of page.frames().filter((f) => CHALLENGE_FRAME_RE.test(f.url()))) {
+    try {
+      const b = await frame.locator('body').boundingBox();
+      if (b && b.width >= 20 && b.height >= 10) { box = b; break; }
+    } catch { /* cross-origin frame race */ }
+  }
+  const clip = box
+    ? {
+      x: Math.max(0, Math.floor(box.x)),
+      y: Math.max(0, Math.floor(box.y)),
+      width: Math.max(1, Math.ceil(box.width)),
+      height: Math.max(1, Math.ceil(box.height)),
+    }
+    : { x: 0, y: 0, width: viewport.width, height: viewport.height };
+  let png;
+  try {
+    png = await ctx.sdk.abortable(page.screenshot({ clip, fullPage: false }), ctx.signal);
+  } catch (error) {
+    if (isAbort(error, ctx.sdk)) throw error;
+    log(ctx, 'warn', `Turnstile screenshot failed: ${error?.message ?? error}`);
+    return false;
+  }
+  let parsed = null;
+  try {
+    const rawText = await requestCfOcr(ctx, png);
+    parsed = parseTurnstileReply(rawText);
+    if (parsed) log(ctx, 'info', `Turnstile OCR -> click=[${parsed.x},${parsed.y}] text="${parsed.text}"`);
+    else log(ctx, 'warn', `Turnstile OCR unparsable: ${String(rawText).replace(/\s+/g, ' ').slice(0, 120)}`);
+  } catch (error) {
+    if (isAbort(error, ctx.sdk)) throw error;
+    log(ctx, 'warn', `Turnstile OCR failed: ${error?.message ?? error}`);
+  }
+  let x;
+  let y;
+  if (parsed) {
+    x = clip.x + (parsed.x / 1000) * clip.width;
+    y = clip.y + (parsed.y / 1000) * clip.height;
+  } else if (box) {
+    // 兜底：Turnstile 复选框在框体左侧约 20px，而不是框体正中心。
+    x = box.x + Math.min(30, box.width * 0.12);
+    y = box.y + box.height / 2;
+  } else {
+    x = viewport.width / 2;
+    y = viewport.height * 0.4;
+  }
+  x = Math.min(Math.max(x, 1), viewport.width - 1);
+  y = Math.min(Math.max(y, 1), viewport.height - 1);
+  await ctx.sdk.abortable(page.mouse.move(x - 4, y - 3), ctx.signal).catch(() => {});
+  await sleep(ctx, 150);
+  await ctx.sdk.abortable(page.mouse.click(x, y), ctx.signal).catch(() => {});
+  log(ctx, 'info', `Turnstile click at (${Math.round(x)}, ${Math.round(y)}) [${parsed ? 'OCR' : 'fallback'}]`);
+  return true;
+}
+
 async function settleChallenge(page, ctx, deadline) {
   const started = Date.now();
-  let clicked = false;
+  let clicks = 0;
+  let nextClickAt = started + CF_FIRST_CLICK_MS;
   for (;;) {
     let title = '';
     let body = '';
@@ -380,34 +476,22 @@ async function settleChallenge(page, ctx, deadline) {
     const challenged = CHALLENGE_RE.test(title) || CHALLENGE_RE.test(body);
     if (!challenged) return;
 
-    const elapsed = Date.now() - started;
-    if (!clicked && elapsed >= CF_GRACE_MS) {
-      clicked = true;
-      log(ctx, 'info', 'Cloudflare/Turnstile still challenging, trying one click');
+    const now = Date.now();
+    if (clicks < CF_MAX_CLICKS && now >= nextClickAt) {
+      clicks += 1;
       try {
-        const frames = page.frames().filter((frame) => CHALLENGE_FRAME_RE.test(frame.url()));
-        for (const frame of frames) {
-          const box = await frame.locator('body').boundingBox().catch(() => null);
-          if (box) {
-            await ctx.sdk.abortable(
-              page.mouse.click(box.x + box.width / 2, box.y + box.height / 2),
-              ctx.signal,
-            ).catch(() => {});
-          }
-        }
-        if (frames.length === 0) {
-          await ctx.sdk.abortable(page.mouse.click(640, 400), ctx.signal).catch(() => {});
-        }
+        await solveTurnstileOnce(page, ctx);
       } catch (error) {
         if (isAbort(error, ctx.sdk)) throw error;
-        log(ctx, 'warn', `Turnstile click failed: ${error?.message ?? error}`);
+        log(ctx, 'warn', `Turnstile OCR click failed: ${error?.message ?? error}`);
       }
+      nextClickAt = Date.now() + CF_CLICK_WAIT_MS;
     }
 
-    if (clicked && elapsed >= CF_GRACE_MS + CF_CLICK_WAIT_MS) {
+    if (clicks >= CF_MAX_CLICKS && Date.now() >= nextClickAt + CF_FINAL_WAIT_MS) {
       const err = new ctx.sdk.SkillError(
         'need_human',
-        'Cloudflare/Turnstile 验证超过等待时间；已关闭本次浏览器，请用 system.remote_ui 在保留的 Chrome 窗口里点击验证框，然后重跑本 skill'
+        'Cloudflare/Turnstile 验证自动 OCR 点击 3 次仍未通过；已关闭本次浏览器，请用 system.remote_ui 在保留的 Chrome 窗口里点击验证框，然后重跑本 skill'
           + '（skill 不会绕过验证）',
       );
       err.cloudflareChallenge = true;

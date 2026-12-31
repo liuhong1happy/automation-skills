@@ -4,6 +4,9 @@
 //   https://www.china-usedcar.com/en/vehicle/LVGDC46A3EG594515
 //   h1 标题、.pinfo-id VIN、.pinfo-price-main/CAR_PRICE 价格、
 //   .pinfo-cell + .specs table tr 规格、G_IMAGES / .gallery img 图片。
+// 2026-12-31 起新车没有预生成静态详情页：/en/vehicle/<VIN> 会 302 到
+//   /en/cars?detail=<id>（客户端渲染），等 h1 可见后再抽取，规格在 table tr，
+//   图片路径为 /car/photos/，并兼容 JSON-LD Car 价格。
 
 export const site = Object.freeze({
   id: 'china-usedcar',
@@ -27,6 +30,9 @@ export const site = Object.freeze({
   /** 详情页公开访问，默认无头。 */
   headlessDefault: true,
 
+  /** 新版导购站客户端渲染，等 h1 出现再抽取（旧版静态页同样有 h1）。 */
+  waitForSelector: 'h1',
+
   /** 传给页面上下文提取脚本的选择器。 */
   selectors: Object.freeze({
     title: ['h1', '.pinfo-title'],
@@ -34,7 +40,9 @@ export const site = Object.freeze({
     price: ['.pinfo-price-main'],
     specCells: '.pinfo-cell',
     specRows: '.specs table tr',
+    specTableRows: 'table tr',
     galleryImages: '#gallery img, .gallery img',
     allImages: 'img',
+    imageUrlIncludes: '/car/photos/',
   }),
 });

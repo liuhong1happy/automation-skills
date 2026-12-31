@@ -1,4 +1,4 @@
-// skill: africar.listing_publish@0.3.9
+// skill: africar.listing_publish@0.3.10
 //
 // 用已登录的持久 Chrome profile，在 AfriCar Group 的国家站发布一条车源：
 //   CarGambia / CarLiberia / AngolaCar / CarIsowo / CarMunu
@@ -62,7 +62,7 @@ import {
 import { buildSiteUrls, SIGN_OUT_HREF_PATTERN, SITES } from './sites.mjs';
 
 export const id = 'africar.listing_publish';
-export const version = '0.3.9';
+export const version = '0.3.10';
 
 const NAV_TIMEOUT_MAX = 45000;
 const FORM_WAIT_MS = 25000;
@@ -714,6 +714,8 @@ async function attachPhotos(page, files, ctx) {
 function selectionMatches(target, selectState) {
   if (!selectState?.value) return false;
   const text = selectState.text ?? '';
+  // 兜底选项 __any__：只要下拉已有有效值就算命中，避免级联轮次里反复重填。
+  if (Array.isArray(target.aliases) && target.aliases.includes('__any__')) return Boolean(text);
   if (target.name === LINKED_SELECTS[2]) {
     const haystack = text.toLowerCase();
     return target.aliases.some((alias) => haystack.includes(alias.toLowerCase()));

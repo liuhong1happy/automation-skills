@@ -151,6 +151,7 @@ export const MODEL_FALLBACK_ALIASES = Object.freeze({
   'zeekr 9x 2026款': Object.freeze(['atlas']),
   // 鸿蒙智行 尚界Z7 退回 MG 后的近似 SUV 型号；具体型号仍写在标题和正文里。
   'hima 尚界z7': Object.freeze(['rx5', 'zs', 'gs']),
+  'hima 尚界z7 2026款': Object.freeze(['rx5', 'zs', 'gs']),
   'hima 尚界z7 2026款 max+': Object.freeze(['rx5', 'zs', 'gs']),
   'hima shangjie z7': Object.freeze(['rx5', 'zs', 'gs']),
 });

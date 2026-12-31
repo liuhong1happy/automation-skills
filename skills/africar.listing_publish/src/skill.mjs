@@ -63,7 +63,7 @@ import { buildSiteUrls, SIGN_OUT_HREF_PATTERN, SITES } from './sites.mjs';
 import { buildOcrRequest, parseServerAddress, parseTurnstileReply } from './cf_ocr.mjs';
 
 export const id = 'africar.listing_publish';
-export const version = '0.3.20';
+export const version = '0.3.21';
 
 const NAV_TIMEOUT_MAX = 45000;
 const FORM_WAIT_MS = 25000;
@@ -1068,11 +1068,20 @@ function escapeRegExp(value) {
 }
 
 async function fillCascading(page, normalized, ctx) {
+  const hasBodySelect = await ctx.sdk.abortable(
+    page.evaluate((name) => Boolean(document.querySelector(`select[name="${name}"]`)), LINKED_SELECTS[2]),
+    ctx.signal,
+  );
   const targets = [
     { name: LINKED_SELECTS[0], aliases: [normalized.make], label: 'brand', contains: false },
     { name: LINKED_SELECTS[1], aliases: [normalized.model], label: 'model', contains: false, reverseContains: true },
-    { name: LINKED_SELECTS[2], aliases: normalized.bodyAliases, label: 'body', contains: true },
+    ...(hasBodySelect
+      ? [{ name: LINKED_SELECTS[2], aliases: normalized.bodyAliases, label: 'body', contains: true }]
+      : []),
   ];
+  if (!hasBodySelect) {
+    log(ctx, 'warn', `body select (${LINKED_SELECTS[2]}) not offered by ${normalized.site}; skipped cascade body`);
+  }
 
   for (let round = 0; round < CASCADE_ROUNDS; round += 1) {
     for (const target of targets) {

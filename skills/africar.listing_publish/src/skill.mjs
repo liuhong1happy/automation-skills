@@ -63,7 +63,7 @@ import { buildSiteUrls, SIGN_OUT_HREF_PATTERN, SITES } from './sites.mjs';
 import { buildOcrRequest, parseServerAddress, parseTurnstileReply } from './cf_ocr.mjs';
 
 export const id = 'africar.listing_publish';
-export const version = '0.3.17';
+export const version = '0.3.18';
 
 const NAV_TIMEOUT_MAX = 45000;
 const FORM_WAIT_MS = 25000;
@@ -1137,19 +1137,34 @@ async function fillCascading(page, normalized, ctx) {
 async function fillStepOne(page, normalized, ctx) {
   // 1. 不参与级联的单选框。
   await setRadio(page, { ids: ['listing_car_type_car'], aliases: ['car'], label: 'car type' }, ctx);
-  await setRadio(page, {
-    ids: normalized.condition === 'import'
-      ? ['listing_condition_import_listing']
-      : normalized.condition === 'used'
-        ? ['listing_condition_used_listing']
-        : ['listing_condition_new_listing'],
-    aliases: normalized.condition === 'import'
-      ? ['import', 'importation', 'importado']
-      : normalized.condition === 'used'
-        ? ['used', 'occasion', 'usado']
-        : ['new', 'neuf', 'novo'],
-    label: 'condition',
-  }, ctx);
+  try {
+    await setRadio(page, {
+      ids: normalized.condition === 'import'
+        ? ['listing_condition_import_listing']
+        : normalized.condition === 'used'
+          ? ['listing_condition_used_listing']
+          : ['listing_condition_new_listing'],
+      aliases: normalized.condition === 'import'
+        ? ['import', 'importation', 'importado']
+        : normalized.condition === 'used'
+          ? ['used', 'occasion', 'usado']
+          : ['new', 'neuf', 'novo'],
+      label: 'condition',
+    }, ctx);
+  } catch (error) {
+    // 部分站点（如 voituresci）没有 condition 单选，只留隐藏字段 listing[condition]
+    // （默认 used_listing）；此时保留站点默认值继续，不因缺单选项整条失败。
+    const hidden = await ctx.sdk.abortable(
+      page.evaluate(() => {
+        const el = document.querySelector('input[name="listing[condition]"]');
+        if (!el || el.type !== 'hidden' || !el.value) return null;
+        return { id: el.id || null, value: el.value };
+      }),
+      ctx.signal,
+    );
+    if (!hidden) throw error;
+    log(ctx, 'warn', `condition radio not offered by ${normalized.site}; keeping hidden listing[condition]=${hidden.value}`);
+  }
   await setRadio(page, {
     ids: normalized.transmission === 'automatic'
       ? ['listing_gear_type_automatic']

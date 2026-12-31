@@ -1,4 +1,4 @@
-// skill: africar.listing_publish@0.3.14
+// skill: africar.listing_publish@0.3.15
 //
 // 用已登录的持久 Chrome profile，在 AfriCar Group 的国家站发布一条车源：
 //   CarGambia / CarLiberia / AngolaCar / CarIsowo / CarMunu
@@ -63,7 +63,7 @@ import { buildSiteUrls, SIGN_OUT_HREF_PATTERN, SITES } from './sites.mjs';
 import { buildOcrRequest, parseServerAddress, parseTurnstileReply } from './cf_ocr.mjs';
 
 export const id = 'africar.listing_publish';
-export const version = '0.3.14';
+export const version = '0.3.15';
 
 const NAV_TIMEOUT_MAX = 45000;
 const FORM_WAIT_MS = 25000;
@@ -950,6 +950,31 @@ async function fillPrice(page, price, ctx) {
     }
     log(ctx, 'warn', `price attempt ${attempt} rendered "${rendered}", retrying`);
     await sleep(ctx, 500);
+    if (attempt === 2) {
+      // 第 3 次：直接走 AutoNumeric / 原生 value setter + input/change 事件，
+      // 绕过键盘输入被表单重排吞字的问题。
+      await page.evaluate((value) => {
+        const el = document.querySelector('#price-input');
+        if (!el) return;
+        try {
+          if (el.autoNumeric && typeof el.autoNumeric.set === 'function') {
+            el.autoNumeric.set(value);
+          } else if (window.AutoNumeric && typeof window.AutoNumeric.getAutoNumericElement === 'function') {
+            const a = window.AutoNumeric.getAutoNumericElement(el);
+            if (a && typeof a.set === 'function') a.set(value);
+            else throw new Error('no instance');
+          } else {
+            throw new Error('no autoNumeric');
+          }
+        } catch {
+          const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+          setter.call(el, String(value));
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+          el.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      }, price).catch(() => {});
+      await sleep(ctx, 700);
+    }
   }
   throw new ctx.sdk.SkillError(
     'invalid_params',

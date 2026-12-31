@@ -63,7 +63,7 @@ import { buildSiteUrls, SIGN_OUT_HREF_PATTERN, SITES } from './sites.mjs';
 import { buildOcrRequest, parseServerAddress, parseTurnstileReply } from './cf_ocr.mjs';
 
 export const id = 'africar.listing_publish';
-export const version = '0.3.18';
+export const version = '0.3.19';
 
 const NAV_TIMEOUT_MAX = 45000;
 const FORM_WAIT_MS = 25000;
@@ -226,7 +226,7 @@ async function readStateSafe(page, ctx) {
  * 选单选框：优先用实测 id，找不到再按 label / value 的文字匹配。
  * payload: { ids, aliases }
  */
-function setRadioInPage({ ids, aliases }) {
+function setRadioInPage({ ids, aliases, hiddenNames }) {
   const norm = (value) => String(value || '')
     .replace(/[‐-―−]/g, '-')
     .replace(/\s+/g, ' ')
@@ -262,7 +262,16 @@ function setRadioInPage({ ids, aliases }) {
       return wanted.some((alias) => text.includes(alias));
     });
   }
-  if (!hit) return { ok: false, by: 'none' };
+  if (!hit) {
+    // 某些站点（如 voituresci）把 car_type/condition/wheel 做成隐藏字段而不是单选，
+    // 保留站点默认值（car / used_listing / left）继续，不因缺少单选项失败。
+    for (const name of hiddenNames || []) {
+      const hidden = document.querySelector(`input[name="${name}"]`);
+      if (!hidden || hidden.type !== 'hidden' || !hidden.value) continue;
+      return { ok: true, by: 'hidden', id: hidden.id || null, label: hidden.value };
+    }
+    return { ok: false, by: 'none' };
+  }
   fire(hit);
   return { ok: hit.checked, by: 'label', id: hit.id, label: labelText(hit) };
 }
@@ -872,13 +881,13 @@ async function openForm(page, { config, urls, ctx, deadline }) {
   return state;
 }
 
-async function setRadio(page, { ids, aliases, label }, ctx) {
+async function setRadio(page, { ids, aliases, label, hiddenNames }, ctx) {
   // 表单是客户端渲染/水合的，单选项可能比 #listing-form 晚出现：轮询最多 6 秒。
   const until = Date.now() + 6000;
   let result;
   for (;;) {
     result = await ctx.sdk.abortable(
-      page.evaluate(setRadioInPage, { ids, aliases }),
+      page.evaluate(setRadioInPage, { ids, aliases, hiddenNames }),
       ctx.signal,
     );
     if (result.ok || Date.now() >= until) break;
@@ -887,7 +896,11 @@ async function setRadio(page, { ids, aliases, label }, ctx) {
   if (!result.ok) {
     throw new ctx.sdk.SkillError('post_failed', `找不到可选的 ${label} 单选项`);
   }
-  log(ctx, 'info', `${label} selected: ${result.id ?? result.label ?? result.by}`);
+  if (result.by === 'hidden') {
+    log(ctx, 'warn', `${label}: no radio offered; keeping hidden field value=${result.label}`);
+  } else {
+    log(ctx, 'info', `${label} selected: ${result.id ?? result.label ?? result.by}`);
+  }
   return result;
 }
 
@@ -1136,45 +1149,38 @@ async function fillCascading(page, normalized, ctx) {
 
 async function fillStepOne(page, normalized, ctx) {
   // 1. 不参与级联的单选框。
-  await setRadio(page, { ids: ['listing_car_type_car'], aliases: ['car'], label: 'car type' }, ctx);
-  try {
-    await setRadio(page, {
-      ids: normalized.condition === 'import'
-        ? ['listing_condition_import_listing']
-        : normalized.condition === 'used'
-          ? ['listing_condition_used_listing']
-          : ['listing_condition_new_listing'],
-      aliases: normalized.condition === 'import'
-        ? ['import', 'importation', 'importado']
-        : normalized.condition === 'used'
-          ? ['used', 'occasion', 'usado']
-          : ['new', 'neuf', 'novo'],
-      label: 'condition',
-    }, ctx);
-  } catch (error) {
-    // 部分站点（如 voituresci）没有 condition 单选，只留隐藏字段 listing[condition]
-    // （默认 used_listing）；此时保留站点默认值继续，不因缺单选项整条失败。
-    const hidden = await ctx.sdk.abortable(
-      page.evaluate(() => {
-        const el = document.querySelector('input[name="listing[condition]"]');
-        if (!el || el.type !== 'hidden' || !el.value) return null;
-        return { id: el.id || null, value: el.value };
-      }),
-      ctx.signal,
-    );
-    if (!hidden) throw error;
-    log(ctx, 'warn', `condition radio not offered by ${normalized.site}; keeping hidden listing[condition]=${hidden.value}`);
-  }
+  await setRadio(page, {
+    ids: ['listing_car_type_car'],
+    aliases: ['car'],
+    hiddenNames: ['listing[car_type]'],
+    label: 'car type',
+  }, ctx);
+  await setRadio(page, {
+    ids: normalized.condition === 'import'
+      ? ['listing_condition_import_listing']
+      : normalized.condition === 'used'
+        ? ['listing_condition_used_listing']
+        : ['listing_condition_new_listing'],
+    aliases: normalized.condition === 'import'
+      ? ['import', 'importation', 'importado']
+      : normalized.condition === 'used'
+        ? ['used', 'occasion', 'usado']
+        : ['new', 'neuf', 'novo'],
+    hiddenNames: ['listing[condition]'],
+    label: 'condition',
+  }, ctx);
   await setRadio(page, {
     ids: normalized.transmission === 'automatic'
       ? ['listing_gear_type_automatic']
       : ['listing_gear_type_manual'],
     aliases: optionAliases('transmission', normalized.transmission),
+    hiddenNames: ['listing[gear_type]'],
     label: 'transmission',
   }, ctx);
   await setRadio(page, {
     ids: normalized.drive === 'left' ? ['listing_wheel_left'] : ['listing_wheel_right'],
     aliases: optionAliases('drive', normalized.drive),
+    hiddenNames: ['listing[wheel]'],
     label: 'drive',
   }, ctx);
 

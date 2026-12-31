@@ -63,7 +63,7 @@ import { buildSiteUrls, SIGN_OUT_HREF_PATTERN, SITES } from './sites.mjs';
 import { buildOcrRequest, parseServerAddress, parseTurnstileReply } from './cf_ocr.mjs';
 
 export const id = 'africar.listing_publish';
-export const version = '0.3.19';
+export const version = '0.3.20';
 
 const NAV_TIMEOUT_MAX = 45000;
 const FORM_WAIT_MS = 25000;
@@ -1266,11 +1266,20 @@ async function fillPlainSelects(page, normalized, ctx) {
     if (!applied) throw error;
   }
   if (normalized.drivetrain) {
-    await setSelect(page, {
-      name: 'listing[drive_wheel_configuration]',
-      aliases: optionAliases('drivetrain', normalized.drivetrain),
-      label: 'drivetrain',
-    }, ctx);
+    // 部分站点（如 voituresci）没有 drive_wheel_configuration 下拉；缺字段时跳过。
+    const hasDrivetrain = await ctx.sdk.abortable(
+      page.evaluate(() => Boolean(document.querySelector('select[name="listing[drive_wheel_configuration]"]'))),
+      ctx.signal,
+    );
+    if (hasDrivetrain) {
+      await setSelect(page, {
+        name: 'listing[drive_wheel_configuration]',
+        aliases: optionAliases('drivetrain', normalized.drivetrain),
+        label: 'drivetrain',
+      }, ctx);
+    } else {
+      log(ctx, 'warn', `drivetrain select not offered by ${normalized.site}; skipped`);
+    }
   }
 }
 

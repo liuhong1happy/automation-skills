@@ -1,4 +1,4 @@
-// skill: africar.listing_publish@0.3.8
+// skill: africar.listing_publish@0.3.9
 //
 // 用已登录的持久 Chrome profile，在 AfriCar Group 的国家站发布一条车源：
 //   CarGambia / CarLiberia / AngolaCar / CarIsowo / CarMunu
@@ -43,6 +43,7 @@ import path from 'node:path';
 import { loadSiteCredentials } from './login.mjs';
 import {
   BRAND_FALLBACK_ALIASES,
+  GENERIC_BRAND_FALLBACKS,
   IMAGE_MAX_BYTES,
   MODEL_FALLBACK_ALIASES,
   InputError,
@@ -61,7 +62,7 @@ import {
 import { buildSiteUrls, SIGN_OUT_HREF_PATTERN, SITES } from './sites.mjs';
 
 export const id = 'africar.listing_publish';
-export const version = '0.3.8';
+export const version = '0.3.9';
 
 const NAV_TIMEOUT_MAX = 45000;
 const FORM_WAIT_MS = 25000;
@@ -302,6 +303,11 @@ function chooseSelectInPage({ name, aliases, contains, reverseContains }) {
     });
     candidates.sort((a, b) => norm(b.text).length - norm(a.text).length);
     hit = candidates[0];
+  }
+  if (!hit && wanted.includes('__any__')) {
+    // 最后兜底：站点品牌/车型库里没有对应项，也没有 other，选第一个有效选项；
+    // 具体品牌/型号仍保留在标题和正文里，至少能发出去。
+    hit = options.find((option) => !/^(other|autres?|otro|outro)$/.test(norm(option.text))) || options[0];
   }
   if (!hit) {
     return {
@@ -755,9 +761,13 @@ async function fillCascading(page, normalized, ctx) {
         // 中国品牌/车型通常不在这些非洲站的车型库里；品牌先试母品牌别名，
         // 再退回「other」；把具体型号留在标题和正文里，比直接失败更符合投放需要。
         const modelKey = `${normalized.make || ''} ${normalized.model || ''}`.trim().toLowerCase().replace(/\s+/g, ' ');
+        const brandKey = String(normalized.make || '').trim().toLowerCase();
+        const brandSpecific = BRAND_FALLBACK_ALIASES[brandKey] || [];
         const fallbacks = target.label === 'brand'
-          ? [...(BRAND_FALLBACK_ALIASES[String(normalized.make || '').trim().toLowerCase()] || []), 'other']
-          : ['other', ...(MODEL_FALLBACK_ALIASES[modelKey] || [])];
+          ? [...brandSpecific, ...GENERIC_BRAND_FALLBACKS, '__any__']
+          : target.label === 'model'
+            ? ['other', ...(MODEL_FALLBACK_ALIASES[modelKey] || []), '__any__']
+            : ['other', '__any__'];
         let lastError = error;
         for (const alias of fallbacks) {
           log(ctx, 'warn', `${target.label} "${target.aliases[0]}" not in site list; falling back to "${alias}"`);

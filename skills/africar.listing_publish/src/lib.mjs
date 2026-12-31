@@ -129,7 +129,16 @@ export const BRAND_FALLBACK_ALIASES = Object.freeze({
   // 极氪（Zeekr）在非洲站品牌库通常没有独立项，先找 Zeekr，再退回母公司 Geely。
   '极氪': Object.freeze(['zeekr', 'geely']),
   zeekr: Object.freeze(['geely']),
+  // 鸿蒙智行/尚界（SAIC + Huawei）2026 新款，非洲站品牌库没有独立项；
+  // 退回 SAIC 旗下已有的 MG，再把具体型号留在标题和正文里。
+  hima: Object.freeze(['mg', 'geely', 'byd']),
+  shangjie: Object.freeze(['mg', 'geely', 'byd']),
+  '鸿蒙智行': Object.freeze(['mg', 'geely', 'byd']),
+  '尚界': Object.freeze(['mg', 'geely', 'byd']),
 });
+
+// 站点品牌库没有该品牌时的通用兜底（大多数非洲站有 these 中的前几个）。
+export const GENERIC_BRAND_FALLBACKS = Object.freeze(['other', 'mg', 'byd', 'geely', 'changan', 'great wall', 'haval', 'chery', 'toyota']);
 
 // 主推车型在部分国家站车型库里缺失时（如 Tank 300 不在老版 Great Wall/Haval 列表里）：
 // 精确匹配和 other 都失败后，按此表选同源近似车型；具体型号仍写在标题和正文里。
@@ -140,6 +149,10 @@ export const MODEL_FALLBACK_ALIASES = Object.freeze({
   // 具体型号仍保留在标题和正文中。
   'zeekr 9x': Object.freeze(['atlas']),
   'zeekr 9x 2026款': Object.freeze(['atlas']),
+  // 鸿蒙智行 尚界Z7 退回 MG 后的近似 SUV 型号；具体型号仍写在标题和正文里。
+  'hima 尚界z7': Object.freeze(['rx5', 'zs', 'gs']),
+  'hima 尚界z7 2026款 max+': Object.freeze(['rx5', 'zs', 'gs']),
+  'hima shangjie z7': Object.freeze(['rx5', 'zs', 'gs']),
 });
 
 export const FUEL_ALIASES = Object.freeze({

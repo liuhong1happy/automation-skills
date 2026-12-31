@@ -63,7 +63,7 @@ import { buildSiteUrls, SIGN_OUT_HREF_PATTERN, SITES } from './sites.mjs';
 import { buildOcrRequest, parseServerAddress, parseTurnstileReply } from './cf_ocr.mjs';
 
 export const id = 'africar.listing_publish';
-export const version = '0.3.21';
+export const version = '0.3.22';
 
 const NAV_TIMEOUT_MAX = 45000;
 const FORM_WAIT_MS = 25000;
@@ -1720,8 +1720,8 @@ export async function execute({ params, ctx }) {
     log(
       ctx,
       'info',
-      `cascade ok: ${cascade.selects[LINKED_SELECTS[0]].text} → `
-        + `${cascade.selects[LINKED_SELECTS[1]].text} → ${cascade.selects[LINKED_SELECTS[2]].text}`,
+      `cascade ok: ${cascade.selects?.[LINKED_SELECTS[0]]?.text ?? '-'} → `
+        + `${cascade.selects?.[LINKED_SELECTS[1]]?.text ?? '-'} → ${cascade.selects?.[LINKED_SELECTS[2]]?.text ?? '(no body select)'}`,
     );
 
     // 第 1 步截图（不管 dryRun 都留档，失败时用来定位）。

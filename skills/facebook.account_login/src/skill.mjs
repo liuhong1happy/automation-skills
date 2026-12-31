@@ -28,7 +28,7 @@ import {
 } from './params.mjs';
 
 export const id = 'facebook.account_login';
-export const version = '0.1.7';
+export const version = '0.1.8';
 
 const FB_ME_URL = 'https://www.facebook.com/me';
 const FB_LOGIN_URL = 'https://www.facebook.com/login';
@@ -361,8 +361,8 @@ async function loginFlow(page, ctx, options, deadline, result) {
       continue;
     }
     if (isTwoStepPath(state.url)) {
-      // Facebook 设备识别有时在两步验证页停留几秒后自动放行；先给一个宽限期再判 need_human。
-      const graceEnd = Math.min(end, Date.now() + 10000);
+      // Facebook 设备识别有时在两步验证页停留十几秒后自动放行；先给 20s 宽限期再判 need_human。
+      const graceEnd = Math.min(end, Date.now() + 20000);
       while (Date.now() < graceEnd) {
         await waitMs(ctx, 1000);
         state = await readPage(page, ctx);

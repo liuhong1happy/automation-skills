@@ -607,14 +607,15 @@ export function parseCongratulationUrl(config, raw) {
  * 解析部分站点的推广选项页：/<lang>/annonces-verifiees-inspectees?listing_id=<id>
  * 提交后广告已创建，但需要在该页选择「AUCUNE OPTION」并点 PUBLIER 才正式发布。
  */
-export function parseUpsellListingUrl(raw) {
-  if (typeof raw !== 'string' || raw === '') return null;
+export function parseUpsellListingUrl(config, raw) {
+  if (!config || typeof raw !== 'string' || raw === '') return null;
   let url;
   try {
     url = new URL(raw);
   } catch {
     return null;
   }
+  if (!isAllowedSiteHost(config, url.hostname)) return null;
   if (!/annonces-verifiees-inspectees/i.test(url.pathname)) return null;
   const id = url.searchParams.get('listing_id');
   if (!/^\d+$/.test(id ?? '')) return null;

@@ -1,4 +1,4 @@
-// skill: africar.listing_publish@0.3.15
+// skill: africar.listing_publish@0.3.16
 //
 // 用已登录的持久 Chrome profile，在 AfriCar Group 的国家站发布一条车源：
 //   CarGambia / CarLiberia / AngolaCar / CarIsowo / CarMunu
@@ -63,7 +63,7 @@ import { buildSiteUrls, SIGN_OUT_HREF_PATTERN, SITES } from './sites.mjs';
 import { buildOcrRequest, parseServerAddress, parseTurnstileReply } from './cf_ocr.mjs';
 
 export const id = 'africar.listing_publish';
-export const version = '0.3.15';
+export const version = '0.3.16';
 
 const NAV_TIMEOUT_MAX = 45000;
 const FORM_WAIT_MS = 25000;
@@ -931,13 +931,23 @@ async function fillPrice(page, price, ctx) {
   if ((await input.count()) === 0) {
     throw new ctx.sdk.SkillError('post_failed', 'price field (#price-input) not found');
   }
+  // 部分站点 #price-input 带 html maxlength（如 7），大额本币（XOF/XAF 上千万）
+  // 会被直接截断/清空；先把 maxlength 去掉，再填价格。
+  await page.evaluate(() => {
+    const el = document.querySelector('#price-input');
+    if (el) { el.removeAttribute('maxlength'); el.maxLength = -1; }
+  }).catch(() => {});
   // autoNumeric 会在每次按键后重排分组；逐字符 type 偶尔会被重排截断，
   // 改用一次性 insertText（等价粘贴）并最多重试 3 次。
   let rendered = '';
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     await ctx.sdk.abortable(input.click({ clickCount: 3, timeout: 15000 }), ctx.signal);
     await ctx.sdk.abortable(page.keyboard.press(process.platform === 'darwin' ? 'Meta+A' : 'Control+A'), ctx.signal).catch(() => {});
-    await ctx.sdk.abortable(page.keyboard.insertText(String(price)), ctx.signal);
+    if (attempt === 1) {
+      await ctx.sdk.abortable(page.keyboard.type(String(price), { delay: 30 }), ctx.signal);
+    } else {
+      await ctx.sdk.abortable(page.keyboard.insertText(String(price)), ctx.signal);
+    }
     await ctx.sdk.abortable(
       page.locator('textarea[name="listing[description]"]').first().click({ timeout: 5000 }),
       ctx.signal,

@@ -64,7 +64,7 @@ import { buildSiteUrls, SIGN_OUT_HREF_PATTERN, SITES } from './sites.mjs';
 import { buildOcrRequest, parseServerAddress, parseTurnstileReply } from './cf_ocr.mjs';
 
 export const id = 'africar.listing_publish';
-export const version = '0.3.23';
+export const version = '0.3.24';
 
 const NAV_TIMEOUT_MAX = 45000;
 const FORM_WAIT_MS = 25000;
@@ -1731,6 +1731,67 @@ export async function execute({ params, ctx }) {
     const page = launcher.page
       ?? launcher.context?.pages?.()[0]
       ?? await sdk.abortable(launcher.context.newPage(), signal);
+
+    if (normalized.resumeListingId) {
+      // 恢复模式：广告已创建但停在推广选项页（如 voituresci listing_id=…），
+      // 直接打开选项页点 AUCUNE OPTION -> PUBLIER，不再重复提交表单。
+      progress(ctx, 25, '打开推广选项页');
+      const upsellUrl = `${config.origin}/${config.lang}/annonces-verifiees-inspectees?listing_id=${normalized.resumeListingId}`;
+      await goto(page, upsellUrl, ctx, deadline);
+      const landed = page.url();
+      log(ctx, 'info', `resume listing ${normalized.resumeListingId}: landed ${landed}`);
+      if (/\/users\/sign_in|\/login(?:[/?#]|$)/i.test(landed)) {
+        throw new sdk.SkillError('account_not_logged_in', `恢复发布需要登录 ${config.site}（当前 ${landed}）`);
+      }
+      const landedListing = parseListingUrl(config, landed);
+      let publicReachable = false;
+      if (!parseUpsellListingUrl(config, landed) && !landedListing) {
+        publicReachable = await isPublicListingReachable(page, config, normalized.resumeListingId, ctx);
+        if (!publicReachable) {
+          throw new sdk.SkillError(
+            'post_unknown',
+            `无法打开推广选项页（当前 ${landed}）；请人工核对广告 ${normalized.resumeListingId}`,
+          );
+        }
+      } else if (parseUpsellListingUrl(config, landed)) {
+        log(ctx, 'info', `options page for listing ${normalized.resumeListingId}; clicking AUCUNE OPTION -> PUBLIER`);
+        const clickInfo = await clickNoOptionPublish(page, ctx);
+        log(ctx, 'info', `PUBLIER clicked: ${JSON.stringify(clickInfo)}`);
+        const afterEnd = Math.min(deadline, Date.now() + 30000);
+        while (Date.now() < afterEnd) {
+          await sleep(ctx, 1500);
+          if (!parseUpsellListingUrl(config, page.url())) {
+            await sleep(ctx, 2000);
+            break;
+          }
+        }
+        log(ctx, 'info', `after PUBLIER: ${page.url()}`);
+        if (parseUpsellListingUrl(config, page.url())) {
+          throw new sdk.SkillError(
+            'post_unknown',
+            `listing ${normalized.resumeListingId} 仍停在推广选项页（PUBLIER 未生效，当前 ${page.url()}）；请人工核对`,
+          );
+        }
+        publicReachable = await isPublicListingReachable(page, config, normalized.resumeListingId, ctx);
+      } else {
+        publicReachable = await isPublicListingReachable(page, config, normalized.resumeListingId, ctx);
+      }
+      const outcome = publicReachable ? 'published' : 'pending_review';
+      progress(ctx, 100, outcome === 'published' ? '发布成功' : '已提交，待审核');
+      return buildResult({
+        site: config.site,
+        dryRun: false,
+        status: outcome,
+        listingUrl: urls.publicListing(normalized.resumeListingId),
+        listingId: normalized.resumeListingId,
+        title: normalized.title,
+        price: normalized.price,
+        currency: normalized.currency,
+        attachments: normalized.imageUrls.length,
+        postedAt: new Date().toISOString(),
+        sourceUrl: normalized.sourceUrl,
+      });
+    }
 
     progress(ctx, 25, '校验登录态');
     await assertLoggedIn(page, {

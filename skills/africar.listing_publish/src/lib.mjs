@@ -807,6 +807,14 @@ export function normalizeParams(raw, options = {}) {
     TIMEOUT_MAX_MS,
   );
 
+  let resumeListingId = null;
+  if (input.resumeListingId !== undefined && input.resumeListingId !== null
+    && String(input.resumeListingId).trim() !== '') {
+    const rawResume = String(input.resumeListingId).trim();
+    if (!/^\d+$/.test(rawResume)) throw invalid('resumeListingId must be digits');
+    resumeListingId = rawResume;
+  }
+
   return {
     site: config.site,
     config,
@@ -842,6 +850,7 @@ export function normalizeParams(raw, options = {}) {
     timeoutMs,
     profileDir: validateOptionalAbsoluteDir(input.profileDir, 'profileDir'),
     artifactDir: validateOptionalAbsoluteDir(input.artifactDir, 'artifactDir'),
+    resumeListingId,
   };
 }
 

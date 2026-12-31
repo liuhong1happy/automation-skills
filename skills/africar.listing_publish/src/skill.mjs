@@ -1,4 +1,4 @@
-// skill: africar.listing_publish@0.3.13
+// skill: africar.listing_publish@0.3.14
 //
 // 用已登录的持久 Chrome profile，在 AfriCar Group 的国家站发布一条车源：
 //   CarGambia / CarLiberia / AngolaCar / CarIsowo / CarMunu
@@ -63,7 +63,7 @@ import { buildSiteUrls, SIGN_OUT_HREF_PATTERN, SITES } from './sites.mjs';
 import { buildOcrRequest, parseServerAddress, parseTurnstileReply } from './cf_ocr.mjs';
 
 export const id = 'africar.listing_publish';
-export const version = '0.3.13';
+export const version = '0.3.14';
 
 const NAV_TIMEOUT_MAX = 45000;
 const FORM_WAIT_MS = 25000;
@@ -873,10 +873,17 @@ async function openForm(page, { config, urls, ctx, deadline }) {
 }
 
 async function setRadio(page, { ids, aliases, label }, ctx) {
-  const result = await ctx.sdk.abortable(
-    page.evaluate(setRadioInPage, { ids, aliases }),
-    ctx.signal,
-  );
+  // 表单是客户端渲染/水合的，单选项可能比 #listing-form 晚出现：轮询最多 6 秒。
+  const until = Date.now() + 6000;
+  let result;
+  for (;;) {
+    result = await ctx.sdk.abortable(
+      page.evaluate(setRadioInPage, { ids, aliases }),
+      ctx.signal,
+    );
+    if (result.ok || Date.now() >= until) break;
+    await sleep(ctx, 400);
+  }
   if (!result.ok) {
     throw new ctx.sdk.SkillError('post_failed', `找不到可选的 ${label} 单选项`);
   }
@@ -924,24 +931,31 @@ async function fillPrice(page, price, ctx) {
   if ((await input.count()) === 0) {
     throw new ctx.sdk.SkillError('post_failed', 'price field (#price-input) not found');
   }
-  await ctx.sdk.abortable(input.click({ clickCount: 3, timeout: 15000 }), ctx.signal);
-  await ctx.sdk.abortable(page.keyboard.type(String(price), { delay: 30 }), ctx.signal);
-  await ctx.sdk.abortable(
-    page.locator('textarea[name="listing[description]"]').first().click({ timeout: 5000 }),
-    ctx.signal,
-  ).catch(() => {});
-  await sleep(ctx, 900);
-
-  const rendered = await ctx.sdk.abortable(input.inputValue(), ctx.signal);
-  const shownAmount = parseDisplayedPrice(rendered);
-  if (shownAmount !== price) {
-    throw new ctx.sdk.SkillError(
-      'invalid_params',
-      `price ${price} 被站点改写/截断成 "${rendered}"；`
-        + '请确认是本币整数且在站点允许区间内（skill 不会换算货币）',
-    );
+  // autoNumeric 会在每次按键后重排分组；逐字符 type 偶尔会被重排截断，
+  // 改用一次性 insertText（等价粘贴）并最多重试 3 次。
+  let rendered = '';
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    await ctx.sdk.abortable(input.click({ clickCount: 3, timeout: 15000 }), ctx.signal);
+    await ctx.sdk.abortable(page.keyboard.press(process.platform === 'darwin' ? 'Meta+A' : 'Control+A'), ctx.signal).catch(() => {});
+    await ctx.sdk.abortable(page.keyboard.insertText(String(price)), ctx.signal);
+    await ctx.sdk.abortable(
+      page.locator('textarea[name="listing[description]"]').first().click({ timeout: 5000 }),
+      ctx.signal,
+    ).catch(() => {});
+    await sleep(ctx, 900);
+    rendered = await ctx.sdk.abortable(input.inputValue(), ctx.signal);
+    if (parseDisplayedPrice(rendered) === price) {
+      log(ctx, 'info', `price entered: ${rendered}${attempt > 1 ? ` (attempt ${attempt})` : ''}`);
+      return;
+    }
+    log(ctx, 'warn', `price attempt ${attempt} rendered "${rendered}", retrying`);
+    await sleep(ctx, 500);
   }
-  log(ctx, 'info', `price entered: ${rendered}`);
+  throw new ctx.sdk.SkillError(
+    'invalid_params',
+    `price ${price} 被站点改写/截断成 "${rendered}"；`
+      + '请确认是本币整数且在站点允许区间内（skill 不会换算货币）',
+  );
 }
 
 async function attachPhotos(page, files, ctx) {

@@ -28,7 +28,7 @@ import {
 } from './params.mjs';
 
 export const id = 'facebook.account_login';
-export const version = '0.1.6';
+export const version = '0.1.7';
 
 const FB_ME_URL = 'https://www.facebook.com/me';
 const FB_LOGIN_URL = 'https://www.facebook.com/login';
@@ -265,6 +265,37 @@ async function fillLogin(page, ctx, deadline, email, password) {
   if (!clicked) throw new ctx.sdk.SkillError('login_failed', '未找到登录按钮');
 }
 
+async function persistFacebookCookies(page, ctx) {
+  // Facebook 登录后 c_user/xs 有时是会话 cookie；Chrome 一关就丢，下次任务又要求登录。
+  // 登录成功后把 facebook.com 的会话 cookie 显式延长为 30 天持久 cookie，并等落盘。
+  try {
+    const context = page.context();
+    const cookies = await ctx.sdk.abortable(context.cookies(), ctx.signal);
+    const now = Math.floor(Date.now() / 1000);
+    const patched = (cookies || [])
+      .filter((c) => /(^|\.)facebook\.com$/i.test(c.domain || ''))
+      .map((c) => ({
+        name: c.name,
+        value: c.value,
+        domain: c.domain,
+        path: c.path || '/',
+        expires: c.expires && c.expires > now + 86400 ? c.expires : now + 30 * 86400,
+        httpOnly: Boolean(c.httpOnly),
+        secure: Boolean(c.secure),
+        sameSite: c.sameSite || 'Lax',
+      }));
+    if (patched.length > 0) {
+      await ctx.sdk.abortable(context.addCookies(patched), ctx.signal);
+      log(ctx, 'info', `persisted ${patched.length} facebook cookie(s) for 30 days`);
+    }
+  } catch (error) {
+    if (isAbort(error, ctx.sdk)) throw error;
+    log(ctx, 'warn', `persist facebook cookies failed: ${error?.message ?? error}`);
+  }
+  await waitMs(ctx, 1500);
+  return true;
+}
+
 async function loginFlow(page, ctx, options, deadline, result) {
   let creds = null;
   if (options.email && options.password) {
@@ -330,12 +361,22 @@ async function loginFlow(page, ctx, options, deadline, result) {
       continue;
     }
     if (isTwoStepPath(state.url)) {
-      result.status = 'need_human';
-      result.errorCode = 'need_human';
-      result.message = `登录进入两步验证/检查点页面（${state.url}），需人工完成`;
-      result.url = state.url;
-      result.screenshotPath = await screenshot(page, options.artifactDir, 'two-step.png', ctx);
-      return result;
+      // Facebook 设备识别有时在两步验证页停留几秒后自动放行；先给一个宽限期再判 need_human。
+      const graceEnd = Math.min(end, Date.now() + 10000);
+      while (Date.now() < graceEnd) {
+        await waitMs(ctx, 1000);
+        state = await readPage(page, ctx);
+        if (!isTwoStepPath(state.url)) break;
+      }
+      if (isTwoStepPath(state.url)) {
+        result.status = 'need_human';
+        result.errorCode = 'need_human';
+        result.message = `登录进入两步验证/检查点页面（${state.url}），需人工完成`;
+        result.url = state.url;
+        result.screenshotPath = await screenshot(page, options.artifactDir, 'two-step.png', ctx);
+        return result;
+      }
+      continue;
     }
     if (matchLoginError(text)) {
       result.status = 'login_failed';
@@ -795,6 +836,7 @@ export async function execute({ params, ctx }) {
       result.profile = before.profile;
       result.url = before.state?.url || page.url();
       result.message = 'profile 已登录；如需切换账号请传 force=true 或先执行 action=logout';
+      await persistFacebookCookies(page, ctx);
       return result;
     }
     if (before.loggedIn && options.force) {
@@ -803,6 +845,9 @@ export async function execute({ params, ctx }) {
       await waitMs(ctx, 800);
     }
     outcome = await loginFlow(page, ctx, options, deadline, result);
+    if (outcome.status === 'logged_in') {
+      await persistFacebookCookies(page, ctx);
+    }
     if (options.leaveOpen && outcome.status === 'need_human') {
       const currentUrl = page.url();
       try {

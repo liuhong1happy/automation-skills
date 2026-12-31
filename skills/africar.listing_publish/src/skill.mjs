@@ -1,4 +1,4 @@
-// skill: africar.listing_publish@0.3.12
+// skill: africar.listing_publish@0.3.13
 //
 // 用已登录的持久 Chrome profile，在 AfriCar Group 的国家站发布一条车源：
 //   CarGambia / CarLiberia / AngolaCar / CarIsowo / CarMunu
@@ -19,7 +19,7 @@
 //   - 照片用 Dropzone 的动态隐藏 input（input.dz-hidden-input），单张 ≤5MB。
 //   - 价格只收该站本币，不换算；填完读回 #price-input，被 autoNumeric 截断即 invalid_params。
 //   - 电话填 intl-tel-input 后读回，显示值与原号不一致（国码重复）即 invalid_params。
-//   - Cloudflare/Turnstile：系统整屏截图（screencapture/签名 helper）→ 服务端 OCR 找点击目标 → 虚拟鼠标点击（CGEvent ops-input，最多 3 次）；仍被拦抛 need_human（不绕过）。
+//   - Cloudflare/Turnstile：调用 system.screenshot（整屏截图）→ 服务端 OCR 找点击目标 → 调用 system.input（CGEvent 虚拟鼠标 move/click），最多 3 次；仍被拦抛 need_human（不绕过）。
 //     有头模式下会关闭本次浏览器，并启动脱离任务进程组的持久 Chrome 窗口停在验证页；
 //     人工点过 Turnstile 后重跑，skill 会先用 CDP 正常关闭保留窗口以落盘 cf_clearance，
 //     再用同一 profile 继续发布。
@@ -63,7 +63,7 @@ import { buildSiteUrls, SIGN_OUT_HREF_PATTERN, SITES } from './sites.mjs';
 import { buildOcrRequest, parseServerAddress, parseTurnstileReply } from './cf_ocr.mjs';
 
 export const id = 'africar.listing_publish';
-export const version = '0.3.12';
+export const version = '0.3.13';
 
 const NAV_TIMEOUT_MAX = 45000;
 const FORM_WAIT_MS = 25000;
@@ -429,8 +429,74 @@ function screenPointSize() {
   return { w: 1440, h: 900 };
 }
 
-/** 系统整屏截图（macOS screencapture / 签名 helper），返回 PNG Buffer。 */
+function compareSkillVersion(a, b) {
+  const pa = String(a).split('-')[0].split('.').map((x) => Number(x) || 0);
+  const pb = String(b).split('-')[0].split('.').map((x) => Number(x) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
+    const d = (pa[i] || 0) - (pb[i] || 0);
+    if (d !== 0) return d;
+  }
+  return String(a).localeCompare(String(b));
+}
+
+const systemSkillCache = new Map();
+/** 动态加载已安装的 system.* skill（取最大版本），优先走系统 skill 的截图/键鼠能力。 */
+async function loadSystemSkill(id) {
+  if (systemSkillCache.has(id)) return systemSkillCache.get(id);
+  const opsHome = (process.env.OPS_HOME && process.env.OPS_HOME.trim()) || path.join(os.homedir(), '.ops');
+  const root = path.join(opsHome, 'skills', id);
+  let versions = [];
+  try {
+    versions = (await fs.readdir(root, { withFileTypes: true }))
+      .filter((e) => e.isDirectory()).map((e) => e.name).sort((a, b) => compareSkillVersion(b, a));
+  } catch { systemSkillCache.set(id, null); return null; }
+  for (const v of versions) {
+    let entry = 'src/skill.mjs';
+    try {
+      const m = JSON.parse(await fs.readFile(path.join(root, v, 'manifest.json'), 'utf8'));
+      if (typeof m.entry === 'string' && m.entry) entry = m.entry;
+    } catch { /* use default */ }
+    const file = path.join(root, v, entry);
+    if (!fsSync.existsSync(file)) continue;
+    try {
+      const mod = await import(`file://${file}`);
+      if (mod && typeof mod.execute === 'function') {
+        systemSkillCache.set(id, mod);
+        return mod;
+      }
+    } catch { /* try next */ }
+  }
+  systemSkillCache.set(id, null);
+  return null;
+}
+
+/** 系统整屏截图：优先调用 system.screenshot skill（action=desktop），不可用时回退直连 helper。 */
 async function systemScreenshotPng(ctx) {
+  if (process.platform === 'darwin') {
+    try {
+      const skill = await loadSystemSkill('system.screenshot');
+      if (skill) {
+        const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'cf-turnstile-shot-'));
+        try {
+          const r = await skill.execute({ params: { action: 'desktop', artifactDir: dir }, ctx });
+          const file = (r && typeof r.path === 'string' && r.path) || path.join(dir, 'screenshot.png');
+          if (fsSync.existsSync(file)) {
+            log(ctx, 'info', 'Turnstile screenshot via system.screenshot skill');
+            return await fs.readFile(file);
+          }
+        } finally {
+          try { await fs.rm(dir, { recursive: true, force: true }); } catch { /* ignore */ }
+        }
+      }
+    } catch (error) {
+      log(ctx, 'warn', `system.screenshot skill failed: ${error?.message ?? error}`);
+    }
+  }
+  return directSystemScreenshotPng(ctx);
+}
+
+/** 系统整屏截图直连兜底（macOS screencapture / 签名 helper）。 */
+async function directSystemScreenshotPng(ctx) {
   const outPath = path.join(os.tmpdir(), `cf-turnstile-${process.pid}-${Date.now()}.png`);
   const signed = signedRunnerBin();
   const res = signed
@@ -448,8 +514,27 @@ async function systemScreenshotPng(ctx) {
   }
 }
 
-/** 模拟虚拟鼠标点击（CGEvent，经 ops-input / 签名 helper）。 */
+/** 虚拟鼠标点击：优先调用 system.input skill（move + click，dryRun=false），不可用时回退直连 ops-input。 */
 async function systemClick(x, y, ctx) {
+  try {
+    const skill = await loadSystemSkill('system.input');
+    if (skill) {
+      const px = Math.round(x);
+      const py = Math.round(y);
+      await skill.execute({ params: { action: 'move', x: px - 4, y: py - 3, dryRun: false }, ctx });
+      await sleep(ctx, 120);
+      await skill.execute({ params: { action: 'click', x: px, y: py, button: 'left', clickCount: 1, dryRun: false }, ctx });
+      log(ctx, 'info', 'Turnstile click via system.input skill');
+      return 'system.input';
+    }
+  } catch (error) {
+    log(ctx, 'warn', `system.input skill failed, fallback ops-input: ${error?.message ?? error}`);
+  }
+  return directSystemClick(x, y, ctx);
+}
+
+/** 模拟虚拟鼠标点击直连兜底（CGEvent，经 ops-input / 签名 helper）。 */
+async function directSystemClick(x, y, ctx) {
   const px = Math.round(x);
   const py = Math.round(y);
   const signed = signedRunnerBin();

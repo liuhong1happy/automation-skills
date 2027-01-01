@@ -21,7 +21,7 @@ import {
 } from './lib.mjs';
 
 export const id = SKILL_ID;
-export const version = '0.1.5';
+export const version = '0.1.6';
 
 const FORM_WAIT_MS = 30000;
 const STEP2_WAIT_MS = 20000;
@@ -197,8 +197,8 @@ async function openSelect(page, ctx, placeholderRe, deadline) {
   }
 }
 
-async function readOptions(page, ctx) {
-  const end = Date.now() + 8000;
+async function readOptions(page, ctx, timeoutMs = 8000) {
+  const end = Date.now() + timeoutMs;
   for (;;) {
     const options = await ctx.sdk.abortable(
       page.evaluate(() => {
@@ -256,37 +256,50 @@ async function pickOption(page, ctx, optionText) {
 
 async function selectField(page, ctx, { placeholderRe, label, choose, deadline, search }) {
   await openSelect(page, ctx, placeholderRe, deadline);
+  let options = [];
   if (search) {
-    let typed = false;
-    try {
-      const input = page.locator('[data-ops-target="1"] input').first();
-      if ((await input.count()) > 0) {
-        // 不再真实点击输入框（部分站点会因点击把刚展开的下拉关掉），只做 focus + 键盘输入。
-        await input.focus({ timeout: 3000 }).catch(() => {});
-        await ctx.sdk.abortable(page.keyboard.type(String(search), { delay: 35 }), ctx.signal);
-        typed = true;
+    const raw = String(search).trim();
+    const terms = [raw];
+    for (let len = raw.length - 1; len >= Math.max(3, Math.ceil(raw.length / 2)); len -= 1) {
+      terms.push(raw.slice(0, len));
+    }
+    for (const term of terms) {
+      try {
+        const input = page.locator('[data-ops-target="1"] input').first();
+        if ((await input.count()) > 0) {
+          await input.focus({ timeout: 3000 }).catch(() => {});
+          await input.fill('', { timeout: 3000 }).catch(() => {});
+          await sleep(ctx, 200);
+        }
+        await ctx.sdk.abortable(page.keyboard.type(term, { delay: 35 }), ctx.signal);
+      } catch (error) {
+        if (isAbort(error, ctx.sdk)) throw error;
       }
-    } catch (error) {
-      if (isAbort(error, ctx.sdk)) throw error;
+      await sleep(ctx, 1100);
+      options = await readOptions(page, ctx, 1500);
+      if (options.length > 0) {
+        const hit = choose(options);
+        if (hit) {
+          await pickOption(page, ctx, hit);
+          log(ctx, 'info', `${label} selected: ${hit}`);
+          return hit;
+        }
+      }
     }
-    if (!typed) {
-      await ctx.sdk.abortable(page.keyboard.type(String(search), { delay: 35 }), ctx.signal);
-    }
-    await sleep(ctx, 1200);
-  }
-  let options = await readOptions(page, ctx);
-  if (search && options.length === 0) {
-    // 输入搜索词后无匹配（如站点写 "RAV 4"、车源带 "Rav4"）：清空搜索读取全量列表再本地归一匹配。
+    // 搜索词都无结果（或未过滤出目标）：清空输入读取当下列表再尝试本地归一匹配。
     try {
       const input = page.locator('[data-ops-target="1"] input').first();
       if ((await input.count()) > 0) {
         await input.fill('', { timeout: 3000 }).catch(() => {});
-        await sleep(ctx, 900);
-        options = await readOptions(page, ctx);
+        await sleep(ctx, 800);
+        const full = await readOptions(page, ctx, 1500);
+        if (full.length > 0) options = full;
       }
     } catch (error) {
       if (isAbort(error, ctx.sdk)) throw error;
     }
+  } else {
+    options = await readOptions(page, ctx);
   }
   if (options.length === 0) {
     throw new ctx.sdk.SkillError('option_not_found', `${label} 下拉没有选项`);

@@ -29,7 +29,7 @@ import {
 import { captchaVisible, solveRecaptcha } from './recaptcha.mjs';
 
 export const id = 'facebook.account_login';
-export const version = '0.1.9';
+export const version = '0.1.10';
 
 const FB_ME_URL = 'https://www.facebook.com/me';
 const FB_LOGIN_URL = 'https://www.facebook.com/login';
@@ -372,7 +372,8 @@ async function loginFlow(page, ctx, options, deadline, result) {
     last = state;
     const text = `${state.alertText}\n${state.bodyText}`;
 
-    if (state.captchaDom || matchChallenge(text)) {
+    const hasCaptcha = state.captchaDom || matchChallenge(text) || await captchaVisible(page).catch(() => false);
+    if (hasCaptcha) {
       if (await autoSolveCaptcha(ctx, page, options)) continue;
       const held = await holdChallenge(page, ctx, options, challengeHold);
       if (!held.cleared) {
@@ -386,9 +387,17 @@ async function loginFlow(page, ctx, options, deadline, result) {
       continue;
     }
     if (isTwoStepPath(state.url)) {
-      // Facebook 设备识别有时在两步验证页停留十几秒后自动放行；先给 20s 宽限期再判 need_human。
-      const graceEnd = Math.min(end, Date.now() + 20000);
+      // 两步验证页内嵌 reCAPTCHA：先尝试 OCR 自动完成（在宽限期循环里持续处理）。
+      const graceEnd = Math.min(end, Date.now() + 60000);
       while (Date.now() < graceEnd) {
+        if (await captchaVisible(page).catch(() => false)) {
+          if (await autoSolveCaptcha(ctx, page, options)) {
+            await waitMs(ctx, 1500);
+            state = await readPage(page, ctx);
+            if (!isTwoStepPath(state.url)) break;
+            continue;
+          }
+        }
         await waitMs(ctx, 1000);
         state = await readPage(page, ctx);
         if (!isTwoStepPath(state.url)) break;

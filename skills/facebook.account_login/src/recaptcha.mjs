@@ -18,11 +18,15 @@ function sleepAbort(ctx, ms) {
 function log(ctx, level, message) { try { ctx.log?.(level, message); } catch { /* ignore */ } }
 
 export async function captchaVisible(page) {
+  try {
+    if (await page.locator('iframe[src*="recaptcha"], iframe[src*="fbsbx.com/captcha"], iframe[src*="challenges.cloudflare.com"]').count() > 0) return true;
+  } catch { /* ignore */ }
   for (const frame of page.frames()) {
-    if (!/recaptcha/i.test(frame.url())) continue;
+    if (!/recaptcha|fbsbx\.com\/captcha/i.test(frame.url())) continue;
     const text = await frame.locator('body').innerText().catch(() => '');
     if (/Verify you are human|进行人机身份验证|I'm not a robot|reCAPTCHA/i.test(text)) return true;
     try { if ((await frame.locator('#recaptcha-anchor').count()) > 0) return true; } catch { /* ignore */ }
+    try { if ((await frame.locator('[role="checkbox"], .recaptcha-checkbox').count()) > 0) return true; } catch { /* ignore */ }
   }
   return false;
 }

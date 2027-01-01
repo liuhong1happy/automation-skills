@@ -11,9 +11,9 @@
 //   - No CAPTCHA/checkpoint bypass, no bulk deletion.
 
 const ID = 'facebook.delete';
-const VERSION = '0.1.9';
+const VERSION = '0.1.10';
 const FB_HOSTS = new Set(['facebook.com', 'www.facebook.com']);
-const POST_PATH = /^\/(?:permalink|story)\.php$|^\/(?:[^/]+|groups\/[^/]+)\/posts\/|^\/posts\/|^\/share\/p\//i;
+const POST_PATH = /^\/(?:permalink|story)\.php$|^\/(?:[^/]+|groups\/[^/]+)\/posts\/|^\/posts\/|^\/share\/p\/|^\/reel\/\d+\/?$/i;
 const AUTH_PATH = /^\/(?:login|checkpoint|recover|two_step_verification)(?:[/?#]|$)/i;
 const TIMEOUT_MIN = 30000;
 const TIMEOUT_MAX = 600000;
@@ -140,7 +140,8 @@ async function findArticle(page, storyId) {
 
 function storyIdFromUrl(postUrl) {
   const match = /[?&]story_fbid=([^&]+)/.exec(String(postUrl ?? ''))
-    || /\/posts\/([^/?#]+)/.exec(String(postUrl ?? ''));
+    || /\/posts\/([^/?#]+)/.exec(String(postUrl ?? ''))
+    || /\/reel\/(\d+)/.exec(String(postUrl ?? ''));
   return match ? decodeURIComponent(match[1]) : null;
 }
 
@@ -363,6 +364,9 @@ async function verifyGone(page, ctx, deadline, beforeText) {
 }
 
 async function deleteFlow(page, ctx, opts, deadline) {
+  if (/^\/reel\/\d+\/?$/i.test(new URL(opts.postUrl).pathname)) {
+    return deleteReelFlow(page, ctx, opts, deadline);
+  }
   await gotoPost(page, ctx, opts.postUrl, deadline);
   // The post modal can take a while after domcontentloaded. Anchor on its
   // visible "actions for this post" menu instead of guessing from feed text.

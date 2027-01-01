@@ -11,7 +11,7 @@
 //   - No CAPTCHA/checkpoint bypass, no bulk deletion.
 
 const ID = 'facebook.delete';
-const VERSION = '0.1.11';
+const VERSION = '0.1.12';
 const FB_HOSTS = new Set(['facebook.com', 'www.facebook.com']);
 const POST_PATH = /^\/(?:permalink|story)\.php$|^\/(?:[^/]+|groups\/[^/]+)\/posts\/|^\/posts\/|^\/share\/p\/|^\/reel\/\d+\/?$/i;
 const AUTH_PATH = /^\/(?:login|checkpoint|recover|two_step_verification)(?:[/?#]|$)/i;
@@ -370,64 +370,60 @@ async function deleteReelFlow(page, ctx, opts, deadline) {
   if (UNAVAILABLE.test(text)) {
     return { status: 'already_gone', deleted: true, verified: true, targetType: 'reel' };
   }
-  const selectors = [
-    '[aria-haspopup="menu"][aria-label*="Reel" i]',
-    '[aria-haspopup="menu"][aria-label*="短视频"]',
-    'div[role="button"][aria-label="更多选项"]',
-    'div[role="button"][aria-label="More options"]',
-    '[aria-haspopup="menu"][aria-label*="更多"]',
-    '[aria-haspopup="menu"][aria-label*="More" i]',
-  ];
-  let button = null;
-  for (let i = 0; i < 20 && !button; i += 1) {
-    for (const sel of selectors) {
-      const loc = page.locator(sel).last();
-      if (await loc.count().catch(() => 0) > 0 && await loc.isVisible().catch(() => false)) { button = loc; break; }
+  const collectMenuItems = async () => {
+    for (let i = 0; i < 6; i += 1) {
+      const menu = await ctx.sdk.abortable(page.evaluate(() => [...document.querySelectorAll('div[role="menu"], [role="menuitem"]')]
+        .map((m) => (m.innerText || '').trim()).filter(Boolean).join('\n')), ctx.signal).catch(() => '');
+      const items = menu.split('\n').map((x) => x.trim()).filter(Boolean);
+      if (items.length) return items;
+      await sleepAbortable(ctx, 400);
     }
-    if (!button) await sleepAbortable(ctx, 700);
-  }
-  if (!button) {
-    const diag = await page.evaluate(() => [...document.querySelectorAll('[aria-haspopup="menu"]')]
-      .map((el) => el.getAttribute('aria-label') || el.innerText || '').filter(Boolean).slice(0, 30)).catch(() => []);
-    return { status: 'failed', errorCode: 'delete_entry_not_found', targetType: 'reel', message: `Reel 页面没有找到操作菜单；候选=${JSON.stringify(diag)}` };
-  }
-  await ctx.sdk.abortable(button.click({ timeout: 15000 }), ctx.signal);
-  await sleepAbortable(ctx, 1600);
-  let items = [];
-  for (let i = 0; i < 10; i += 1) {
-    const menu = await ctx.sdk.abortable(page.evaluate(() => [...document.querySelectorAll('div[role="menu"], [role="menuitem"]')]
-      .map((m) => (m.innerText || '').trim()).filter(Boolean).join('\n')), ctx.signal).catch(() => '');
-    items = menu.split('\n').map((x) => x.trim()).filter(Boolean);
-    if (items.length) break;
-    await sleepAbortable(ctx, 500);
-  }
-  if (opts.dryRun) {
-    await page.keyboard.press('Escape').catch(() => {});
-    return { status: 'dry_run', deleted: false, verified: false, targetType: 'reel', message: `Reel 菜单项: ${JSON.stringify(items.slice(0, 20))}` };
-  }
-  const action = items.find((x) => /^(删除|删除短视频|删除 Reel|移到回收站|Delete|Delete reel|Move to trash)$/i.test(x))
-    || items.find((x) => /删除|Delete|Move to trash/i.test(x));
-  if (!action) {
-    await page.keyboard.press('Escape').catch(() => {});
-    return { status: 'failed', errorCode: 'delete_entry_not_found', targetType: 'reel', message: `Reel 菜单里没有删除项: ${JSON.stringify(items.slice(0, 20))}` };
-  }
-  await page.getByRole('menuitem', { name: new RegExp(`^${action.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) }).first().click({ timeout: 15000 }).catch(async () => {
-    await page.getByText(action, { exact: true }).last().click({ timeout: 15000 });
-  });
-  await sleepAbortable(ctx, 2000);
-  for (const label of [/^(删除|删除短视频|Delete|Delete reel)$/i, /^(删除|Delete)$/i]) {
-    const confirm = page.locator('div[role="dialog"] button, div[role="dialog"] div[role="button"]').filter({ hasText: label }).first();
-    if (await confirm.count().catch(() => 0)) {
-      await confirm.click({ timeout: 10000 }).catch(() => {});
-      await sleepAbortable(ctx, 4000);
-      break;
+    return [];
+  };
+  const labels = await page.evaluate(() => {
+    const clean = (v) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+    return [...document.querySelectorAll('[aria-haspopup="menu"]')].map((el, i) => {
+      const r = el.getBoundingClientRect();
+      return { i, label: clean(el.getAttribute('aria-label') || el.innerText), visible: r.width > 0 && r.height > 0 };
+    }).filter((x) => x.visible);
+  }).catch(() => []);
+  const tried = [];
+  for (const meta of labels) {
+    const btn = page.locator('[aria-haspopup="menu"]').nth(meta.i);
+    if (!(await btn.isVisible().catch(() => false))) continue;
+    await btn.click({ timeout: 10000 }).catch(() => {});
+    await sleepAbortable(ctx, 1200);
+    const items = await collectMenuItems();
+    tried.push({ label: meta.label, items: items.slice(0, 12) });
+    const action = items.find((x) => /^(删除|删除短视频|删除 Reel|移到回收站|Delete|Delete reel|Move to trash)$/i.test(x))
+      || items.find((x) => /^删除|Delete reel|Move to trash/i.test(x));
+    if (action) {
+      if (opts.dryRun) {
+        await page.keyboard.press('Escape').catch(() => {});
+        return { status: 'dry_run', deleted: false, verified: false, targetType: 'reel', message: `找到删除入口: ${action}; 按钮=${meta.label}` };
+      }
+      await page.getByRole('menuitem', { name: new RegExp(`^${action.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) }).first().click({ timeout: 15000 }).catch(async () => {
+        await page.getByText(action, { exact: true }).last().click({ timeout: 15000 });
+      });
+      await sleepAbortable(ctx, 2000);
+      for (const label of [/^(删除|删除短视频|Delete|Delete reel)$/i, /^(删除|Delete)$/i]) {
+        const confirm = page.locator('div[role="dialog"] button, div[role="dialog"] div[role="button"]').filter({ hasText: label }).first();
+        if (await confirm.count().catch(() => 0)) {
+          await confirm.click({ timeout: 10000 }).catch(() => {});
+          await sleepAbortable(ctx, 4000);
+          break;
+        }
+      }
+      await gotoPost(page, ctx, opts.postUrl, deadline).catch(() => {});
+      await sleepAbortable(ctx, 2500);
+      text = await bodyText(page, ctx);
+      const gone = UNAVAILABLE.test(text) || /reels?\/create|profile\.php/i.test(page.url());
+      return { status: gone ? 'deleted' : 'need_human', deleted: gone, verified: gone, targetType: 'reel', message: gone ? 'Reel 已删除' : `删除后页面状态未能确认（${page.url()}）` };
     }
+    await page.keyboard.press('Escape').catch(() => {});
+    await sleepAbortable(ctx, 600);
   }
-  await gotoPost(page, ctx, opts.postUrl, deadline).catch(() => {});
-  await sleepAbortable(ctx, 2500);
-  text = await bodyText(page, ctx);
-  const gone = UNAVAILABLE.test(text) || /reels?\/create|profile\.php/i.test(page.url());
-  return { status: gone ? 'deleted' : 'need_human', deleted: gone, verified: gone, targetType: 'reel', message: gone ? 'Reel 已删除' : `删除后页面状态未能确认（${page.url()}）` };
+  return { status: 'failed', errorCode: 'delete_entry_not_found', targetType: 'reel', message: `Reel 页面没有删除入口；菜单=${JSON.stringify(tried).slice(0, 1200)}` };
 }
 
 async function deleteFlow(page, ctx, opts, deadline) {

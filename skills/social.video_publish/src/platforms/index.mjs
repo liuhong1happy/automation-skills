@@ -4,7 +4,12 @@
 //   2. 在这里挂进 PLATFORMS；
 //   3. 同步 manifest 的 platform 枚举与 description 里的 accountRef 说明。
 
-import { config as facebookReels, prepare as fbPrepare, confirmPublish as fbConfirm } from './facebook_reels.mjs';
+import {
+  config as facebookReels,
+  prepare as fbPrepare,
+  confirmPublish as fbConfirm,
+  afterCaption as fbAfterCaption,
+} from './facebook_reels.mjs';
 import {
   config as tiktok,
   prepare as ttPrepare,
@@ -28,7 +33,12 @@ import {
 } from './youtube.mjs';
 
 export const PLATFORMS = Object.freeze({
-  facebook_reels: Object.freeze({ ...facebookReels, prepare: fbPrepare, confirmPublish: fbConfirm }),
+  facebook_reels: Object.freeze({
+    ...facebookReels,
+    prepare: fbPrepare,
+    confirmPublish: fbConfirm,
+    afterCaption: fbAfterCaption,
+  }),
   tiktok: Object.freeze({
     ...tiktok, prepare: ttPrepare, confirmPublish: ttConfirm, ensurePublicVisibility: ttEnsurePublic,
   }),

@@ -32,7 +32,7 @@ import {
 } from './lib.mjs';
 
 export const id = 'auto24rw.listing_publish';
-export const version = '0.1.6';
+export const version = '0.1.7';
 
 function isAbort(error, sdk) {
   return (typeof sdk?.AbortError === 'function' && error instanceof sdk.AbortError)
@@ -93,41 +93,111 @@ async function clickOption(page, ctx, optionText) {
   await sleep(ctx, 450);
 }
 
-async function pickDialogItem(page, ctx, wanted, triggerRegex, kind) {
-  await clickDomButton(page, ctx, triggerRegex, { trigger: true });
-  try {
-    await ctx.sdk.abortable(
-      page.waitForSelector('[role="dialog"]', { timeout: 8000 }),
-      ctx.signal,
-    );
-  } catch (error) {
-    if (isAbort(error, ctx.sdk)) throw error;
-    throw new ctx.sdk.SkillError('option_not_found', `${kind}选择框没有打开`);
+async function selectOption(page, ctx, triggerRe, optionText) {
+  let available = [];
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    available = [];
+    await clickDomButton(page, ctx, triggerRe, { trigger: true });
+    const waitEnd = Date.now() + 2500;
+    while (Date.now() < waitEnd) {
+      if (ctx.signal?.aborted) throw new ctx.sdk.AbortError();
+      const state = await ctx.sdk.abortable(page.evaluate((text) => {
+        const opts = [...document.querySelectorAll('[role="option"]')];
+        const el = opts.find((o) => (o.innerText || '').trim().toLowerCase() === text.toLowerCase());
+        if (!el) return { ok: false, count: opts.length };
+        el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+        return { ok: true, count: opts.length };
+      }, optionText), ctx.signal);
+      if (state.ok) {
+        await sleep(ctx, 450);
+        return;
+      }
+      if (state.count > 0) {
+        available = await page.locator('[role="option"]').allInnerTexts().catch(() => []);
+        break;
+      }
+      await sleep(ctx, 250);
+    }
+    if (available.length > 0) break;
+    await sleep(ctx, 400);
   }
+  if (!available.length) {
+    available = await page.locator('[role="option"]').allInnerTexts().catch(() => []);
+  }
+  throw new ctx.sdk.SkillError(
+    'option_not_found',
+    `下拉选项不存在：${optionText}${available.length ? `（可选：${available.slice(0, 20).join(' / ')}）` : ''}`,
+  );
+}
+
+async function dismissIntroPopup(page, ctx) {
+  for (let i = 0; i < 3; i += 1) {
+    const clicked = await ctx.sdk.abortable(page.evaluate(() => {
+      const b = [...document.querySelectorAll('button')]
+        .find((x) => x.offsetParent !== null && /^(SKIP|Skip)$/.test((x.innerText || '').trim()));
+      if (!b) return false;
+      b.click();
+      return true;
+    }), ctx.signal).catch(() => false);
+    if (!clicked) return;
+    await sleep(ctx, 400);
+  }
+}
+
+async function pickDialogItem(page, ctx, wanted, triggerRegex, kind) {
   // 站点品牌/车型用大写展示（如 VW、MERCEDES BENZ），与 transform 输出的
   // Volkswagen / Mercedes-Benz 可能不同；按字母数字归一后比较，并兼容 VW 别名。
   const wantedForSite = kind === '车型' ? resolveModelAlias(wanted) : wanted;
   const aliases = kind === '品牌' && /volkswagen/i.test(wanted) ? ['VW'] : [];
-  const result = await ctx.sdk.abortable(page.evaluate(({ want, aliases: aliasList }) => {
-    const norm = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
-    const dialog = document.querySelector('[role="dialog"]');
-    if (!dialog) return { ok: false, options: [] };
-    const items = [...dialog.querySelectorAll('div.cursor-pointer')];
-    const options = items.map((x) => (x.innerText || '').trim()).filter(Boolean);
-    const targets = [norm(want), ...aliasList.map(norm)].filter(Boolean);
-    const hit = items.find((x) => targets.includes(norm(x.innerText || '')));
-    if (!hit) return { ok: false, options };
-    hit.scrollIntoView({ block: 'center' });
-    hit.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
-    return { ok: true, options };
-  }, { want: wantedForSite, aliases }), ctx.signal);
-  if (!result.ok) {
+  let lastOptions = [];
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    lastOptions = [];
+    if (attempt > 0) {
+      await page.keyboard.press('Escape').catch(() => {});
+      await sleep(ctx, 350);
+    }
+    await clickDomButton(page, ctx, triggerRegex, { trigger: true });
+    let dialogSeen = false;
+    try {
+      await ctx.sdk.abortable(page.waitForSelector('[role="dialog"]', { timeout: 6000 }), ctx.signal);
+      dialogSeen = true;
+    } catch (error) {
+      if (isAbort(error, ctx.sdk)) throw error;
+    }
+    if (!dialogSeen) continue;
+    const end = Date.now() + 5000;
+    while (Date.now() < end) {
+      if (ctx.signal?.aborted) throw new ctx.sdk.AbortError();
+      const result = await ctx.sdk.abortable(page.evaluate(({ want, aliases: aliasList }) => {
+        const norm = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+        const dialog = document.querySelector('[role="dialog"]');
+        if (!dialog) return { ok: false, options: [] };
+        const items = [...dialog.querySelectorAll('div.cursor-pointer')];
+        const options = items.map((x) => (x.innerText || '').trim()).filter(Boolean);
+        const targets = [norm(want), ...aliasList.map(norm)].filter(Boolean);
+        const hit = items.find((x) => targets.includes(norm(x.innerText || '')));
+        if (!hit) return { ok: false, options };
+        hit.scrollIntoView({ block: 'center' });
+        hit.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+        return { ok: true, options };
+      }, { want: wantedForSite, aliases }), ctx.signal);
+      if (result.ok) {
+        await sleep(ctx, 600);
+        return;
+      }
+      lastOptions = result.options || [];
+      if (lastOptions.length > 0) break;
+      await sleep(ctx, 300);
+    }
+    if (lastOptions.length > 0) break;
+  }
+  if (lastOptions.length > 0) {
     throw new ctx.sdk.SkillError(
       'option_not_found',
-      `${kind}「${wanted}」不在站点列表（前 30 项：${result.options.slice(0, 30).join(' / ')}）`,
+      `${kind}「${wanted}」不在站点列表（前 30 项：${lastOptions.slice(0, 30).join(' / ')}）`,
     );
   }
-  await sleep(ctx, 600);
+  throw new ctx.sdk.SkillError('option_not_found', `${kind}选择框没有加载出选项（${wanted}）`);
 }
 
 async function saveShot(page, artifactDir, name, ctx) {
@@ -169,18 +239,11 @@ async function fillVehicleStep(page, ctx, options) {
     return b ? (b.innerText || '').trim() : '';
   });
   if (vtText !== options.vehicleTypeLabel) {
-    if (vtText) {
-      await clickDomButton(page, ctx, '^(Select Vehicle Type|Private Vehicle|Commercial Vehicle)$', { trigger: true });
-    } else {
-      await clickDomButton(page, ctx, 'Select Vehicle Type', { trigger: true });
-    }
-    await clickOption(page, ctx, options.vehicleTypeLabel);
+    await selectOption(page, ctx, '^(Select Vehicle Type|Private Vehicle|Commercial Vehicle)$', options.vehicleTypeLabel);
   }
 
   // 年份
-  const yearRegex = '^(Select Car Year|19\\d\\d|20\\d\\d)$';
-  await clickDomButton(page, ctx, yearRegex, { trigger: true });
-  await clickOption(page, ctx, String(options.year));
+  await selectOption(page, ctx, '^(Select Car Year|19\\d\\d|20\\d\\d)$', String(options.year));
 
   // 品牌/车型（Popover 列表）
   await pickDialogItem(page, ctx, options.make, 'Select Car Brand', '品牌');
@@ -191,8 +254,7 @@ async function fillVehicleStep(page, ctx, options) {
   await page.locator('input[name="mileage"]').first().fill(String(options.mileageKm));
 
   // 燃料
-  await clickDomButton(page, ctx, '^(Select Fuel Type|Diesel|Petrol|Petrol hybrid|Diesel hybrid|Fully electric)$', { trigger: true });
-  await clickOption(page, ctx, options.fuelLabel);
+  await selectOption(page, ctx, '^(Select Fuel Type|Diesel|Petrol|Petrol hybrid|Diesel hybrid|Fully electric)$', options.fuelLabel);
 
   // 下一步
   await clickDomButton(page, ctx, '^NEXT$');
@@ -205,8 +267,7 @@ async function fillVehicleStep(page, ctx, options) {
 }
 
 async function fillPersonalStep(page, ctx, options) {
-  await clickDomButton(page, ctx, '^(Select Title|Mr|Mrs)$', { trigger: true });
-  await clickOption(page, ctx, options.titleLabel);
+  await selectOption(page, ctx, '^(Select Title|Mr|Mrs)$', options.titleLabel);
   await page.locator('input[name="firstName"]').first().fill(options.firstName);
   await page.locator('input[name="lastName"]').first().fill(options.lastName);
   await page.locator('input[name="city"]').first().fill(options.city);
@@ -292,6 +353,8 @@ export async function execute({ params, ctx }) {
       throw new sdk.SkillError('form_not_ready', `AUTO24.rw 卖车表单未出现（${body || '空页面'}）`);
     }
 
+    await dismissIntroPopup(page, ctx);
+    await sleep(ctx, 800);
     progress(ctx, 35, '填写车辆信息');
     await fillVehicleStep(page, ctx, options);
     if (Date.now() > deadline) throw new sdk.SkillError('validation_failed', 'run timed out before submit; nothing was submitted');

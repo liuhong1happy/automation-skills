@@ -6,7 +6,7 @@
   "summary": "用终端持久 Chrome profile 打开 Instagram 或 TikTok，点击「用 Facebook 登录」，自动填写本机 Facebook 账号密码并完成授权；遇到 2FA/验证码保持窗口等待人工或返回 need_human。",
   "description": "支持 platform=instagram|tiktok。登录前会先检查 profile 是否已有平台登录态（Instagram sessionid / TikTok sessionid），已登录直接返回。未登录时打开平台登录页并点击 Facebook 登录入口，在弹出的 Facebook 登录页填入本机 ~/.ops/secrets/sites.json 的 facebook 账号（或用 email/password 参数覆盖），自动完成 OAuth 授权页的「Continue as …」。\n\n遇到 Facebook 两步验证/reCAPTCHA、检查点或验证码时不识别、不绕过：有头模式下保持 Chrome 窗口并等待 verifySeconds 让人工用 system.remote_ui 完成，超时返回 need_human；headless 或 verifySeconds=0 立即返回 need_human。\n\nInstagram 通过 Facebook 登录要求该 Facebook 账号已注册/关联 Instagram 账号；如果跳回 Instagram 找回密码页并提示「未找到账户」，返回 status=need_human、errorCode=no_linked_account。",
   "icon": "icon.svg",
-  "category": "social",
+  "category": "account",
   "tags": [
     "社媒",
     "登录",

@@ -26,10 +26,10 @@ import {
   normalizeParams,
   parseProfileUrl,
 } from './params.mjs';
-import { captchaVisible, solveRecaptcha } from './recaptcha.mjs';
+import { captchaVisible, solveRecaptcha } from '../deps/core.recaptcha/src/recaptcha.mjs';
 
 export const id = 'facebook.account_login';
-export const version = '0.1.10';
+export const version = '0.1.11';
 
 const FB_ME_URL = 'https://www.facebook.com/me';
 const FB_LOGIN_URL = 'https://www.facebook.com/login';

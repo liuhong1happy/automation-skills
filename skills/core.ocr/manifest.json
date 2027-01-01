@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "id": "core.ocr",
+  "version": "0.1.0",
+  "name": "核心 · 服务端 OCR 识图客户端",
+  "summary": "通用依赖库：调用服务端 /api/agent/v1/ocr 识图网关，提供 reCAPTCHA prompt、响应解析与请求封装。",
+  "description": "供其他市场 skill 通过 manifest.dependencies 依赖的通用库包。读取终端 ~/.ops/config.toml 的 server 与 ~/.ops/credentials 设备 token，把截图 base64 发给服务端 vision provider。安装后位于依赖方包内 deps/core.ocr/src/ocr.mjs。",
+  "icon": "icon.svg",
+  "category": "diagnostics",
+  "tags": [
+    "核心",
+    "OCR",
+    "依赖库"
+  ],
+  "author": "ops-platform",
+  "homepage": null,
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": false,
+  "accountRef": "",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": []
+  },
+  "timeout": {
+    "defaultMs": 60000,
+    "maxMs": 120000
+  },
+  "files": [
+    "icon.svg",
+    "src/ocr.mjs",
+    "src/skill.mjs"
+  ],
+  "params": []
+}

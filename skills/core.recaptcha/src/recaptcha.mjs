@@ -1,11 +1,6 @@
-// 复用 autosandcartalk.account_register 的服务端 OCR reCAPTCHA 方案：
-// 截取挑战 iframe → POST {server}/api/agent/v1/ocr（vision provider）→ 按 cells 点选 → 提交。
-// 只处理 Google reCAPTCHA；OCR 未配置/失败时抛 need_human，由调用方回退人工等待。
-import { readFile } from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
-
-import { buildOcrRequest, parseCaptchaReply, parseServerAddress } from './captcha.mjs';
+// core.recaptcha：Google reCAPTCHA 自动完成（复选框 + 图片网格 + 多轮）。
+// 依赖 core.ocr（deps/core.ocr/src/ocr.mjs）调用服务端 /api/agent/v1/ocr。
+import { parseCaptchaReply, requestOcr } from '../deps/core.ocr/src/ocr.mjs';
 
 function isAbort(sdk, error) {
   return Boolean(sdk?.AbortError && error instanceof sdk.AbortError) || error?.name === 'AbortError' || error?.code === 'aborted';
@@ -29,49 +24,6 @@ export async function captchaVisible(page) {
     try { if ((await frame.locator('[role="checkbox"], .recaptcha-checkbox').count()) > 0) return true; } catch { /* ignore */ }
   }
   return false;
-}
-
-async function loadOcrConfig() {
-  const opsHome = (process.env.OPS_HOME && process.env.OPS_HOME.trim()) || path.join(os.homedir(), '.ops');
-  let cfgText = '';
-  let token = '';
-  try { cfgText = await readFile(path.join(opsHome, 'config.toml'), 'utf8'); } catch { cfgText = ''; }
-  try { token = (await readFile(path.join(opsHome, 'credentials'), 'utf8')).trim(); } catch { token = ''; }
-  const server = parseServerAddress(cfgText);
-  if (!server || !token) return null;
-  return { url: `${server}/api/agent/v1/ocr`, token };
-}
-
-async function requestOcr(ctx, pngBuffer) {
-  const { sdk, signal } = ctx;
-  const cfg = await loadOcrConfig();
-  if (!cfg) throw new sdk.SkillError('need_human', 'OCR 识图接口未配置：终端缺少 ~/.ops/config.toml 的 server 或 ~/.ops/credentials 设备 token');
-  const body = buildOcrRequest(pngBuffer.toString('base64'), 'image/png');
-  const timeout = AbortSignal.timeout(30000);
-  const combined = signal && AbortSignal.any ? AbortSignal.any([signal, timeout]) : timeout;
-  let res;
-  try {
-    const request = fetch(cfg.url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Device ${cfg.token}` },
-      body: JSON.stringify(body),
-      signal: combined,
-    });
-    res = await (sdk.abortable ? sdk.abortable(request, signal) : request);
-  } catch (error) {
-    if (isAbort(sdk, error)) throw error;
-    throw new sdk.SkillError('need_human', `OCR 识图接口请求失败：${error?.message ?? error}`);
-  }
-  const raw = await res.text().catch(() => '');
-  let json = null;
-  try { json = raw ? JSON.parse(raw) : null; } catch { json = null; }
-  if (!res.ok) {
-    const message = json?.message || json?.details?.reason || `HTTP ${res.status}`;
-    throw new sdk.SkillError('need_human', `OCR 识图接口返回错误：${String(message).slice(0, 220)}`);
-  }
-  const text = json?.data?.text ?? json?.text ?? '';
-  if (typeof text !== 'string' || text.trim() === '') throw new sdk.SkillError('need_human', 'OCR 识图接口没有返回识别内容');
-  return text;
 }
 
 async function readCaptchaState(page) {

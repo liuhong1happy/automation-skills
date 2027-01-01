@@ -25,7 +25,7 @@ import {
 } from './params.mjs';
 
 export const id = 'social.fb_login';
-export const version = '0.1.0';
+export const version = '0.1.1';
 
 const NAV_TIMEOUT_MAX = 45000;
 const POLL_MS = 1800;
@@ -147,8 +147,8 @@ async function loggedInByCookie(page, platform, ctx) {
 async function clickFacebookLogin(page, platform, ctx) {
   const cfg = PLATFORMS[platform];
   const clicked = await ctx.sdk.abortable(
-    page.evaluate((reSrc, reFlags) => {
-      const re = new RegExp(reSrc, reFlags);
+    page.evaluate(({ src, flags }) => {
+      const re = new RegExp(src, flags);
       const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim();
       const els = [...document.querySelectorAll('button, a, [role="button"], div, span')]
         .filter((el) => {
@@ -163,7 +163,7 @@ async function clickFacebookLogin(page, platform, ctx) {
       const clickable = target.closest('button, a, [role="button"]') || target;
       clickable.click();
       return true;
-    }, cfg.facebookLoginText.source, cfg.facebookLoginText.flags),
+    }, { src: cfg.facebookLoginText.source, flags: cfg.facebookLoginText.flags }),
     ctx.signal,
   );
   if (!clicked) throw new ctx.sdk.SkillError('selector_timeout', `没有找到 ${platform} 的 Facebook 登录入口`);

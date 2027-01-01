@@ -57,9 +57,16 @@ export const config = {
     publish: [
       'div[role="button"]:has-text("发布")',
       'button:has-text("发布")',
+      'div[role="button"][aria-label="Publish"]',
+      'div[role="button"][aria-label*="Publish" i]',
+      'button[aria-label*="Publish" i]',
+      '[aria-label="发布"]',
       'div[role="button"]:has-text("Publish")',
       'div[role="button"]:has-text("Post")',
+      'div[role="button"]:has-text("Share")',
       'button:has-text("Publish")',
+      'button:has-text("Post")',
+      'button:has-text("Share")',
     ],
     publishConfirm: [],
     // Facebook 目前没有稳定的封面上传入口；coverPath 会被忽略并记日志。

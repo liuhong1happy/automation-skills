@@ -128,3 +128,72 @@ export async function afterCaption({ page, firstVisible, sleep, log }) {
 
 /** Facebook 点击发布后通常没有二次确认。 */
 export async function confirmPublish() {}
+
+const REEL_URL_RE = /https?:\/\/(?:www\.|m\.)?facebook\.com\/reel\/(\d+)/i;
+
+async function collectOwnReelUrls(page) {
+  const raw = await page.evaluate(() => [...document.querySelectorAll('a[href]')]
+    .map((a) => a.href)
+    .filter((h) => /\/reel\/\d+/i.test(h)));
+  const urls = [];
+  for (const href of raw) {
+    const m = REEL_URL_RE.exec(href);
+    if (!m) continue;
+    const clean = `https://www.facebook.com/reel/${m[1]}`;
+    if (!urls.includes(clean)) urls.push(clean);
+  }
+  return urls;
+}
+
+/** 发布前在独立标签页读取主页 Reels 列表作为基线，避免把旧 Reel 误判成刚发布的作品。 */
+export async function captureBaseline({ page, sleep, log }) {
+  let extra = null;
+  try {
+    const cookies = await page.context().cookies();
+    const profileId = cookies.find((c) => c.name === 'c_user')?.value;
+    if (!profileId) return null;
+    extra = await page.context().newPage();
+    await extra.goto(`https://www.facebook.com/profile.php?id=${encodeURIComponent(profileId)}&sk=reels_tab`, {
+      waitUntil: 'domcontentloaded', timeout: 45000,
+    });
+    await sleep(5000);
+    const baselineReelUrls = await collectOwnReelUrls(extra);
+    log('info', `facebook reels baseline: ${baselineReelUrls.length} reel(s)`);
+    return { fbProfileId: profileId, baselineReelUrls };
+  } catch (error) {
+    log('warn', `facebook reels baseline failed: ${error?.message ?? error}`);
+    return null;
+  } finally {
+    try { await extra?.close(); } catch { /* ignore */ }
+    try { await page.bringToFront(); } catch { /* ignore */ }
+  }
+}
+
+/** 点击发布后回查个人主页 Reels 标签页：出现基线里没有的新 Reel 即视为发布成功。 */
+export async function verifyPublished({ page, before, sleep, log }) {
+  if (!before?.fbProfileId) return null;
+  const baseline = new Set(before.baselineReelUrls || []);
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    await sleep(attempt === 0 ? 6000 : 6000);
+    let extra = null;
+    try {
+      extra = await page.context().newPage();
+      await extra.goto(`https://www.facebook.com/profile.php?id=${encodeURIComponent(before.fbProfileId)}&sk=reels_tab`, {
+        waitUntil: 'domcontentloaded', timeout: 45000,
+      });
+      await sleep(5000);
+      const urls = await collectOwnReelUrls(extra);
+      const fresh = urls.find((u) => !baseline.has(u));
+      if (fresh) {
+        log('info', `facebook reels publish verified via profile reels tab: ${fresh}`);
+        return { postUrl: fresh, verifiedBy: 'reels_tab' };
+      }
+    } catch (error) {
+      log('warn', `facebook reels verify attempt ${attempt + 1} failed: ${error?.message ?? error}`);
+    } finally {
+      try { await extra?.close(); } catch { /* ignore */ }
+    }
+  }
+  return null;
+}
+

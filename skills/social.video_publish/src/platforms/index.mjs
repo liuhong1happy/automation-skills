@@ -9,6 +9,8 @@ import {
   prepare as fbPrepare,
   confirmPublish as fbConfirm,
   afterCaption as fbAfterCaption,
+  captureBaseline as fbCaptureBaseline,
+  verifyPublished as fbVerifyPublished,
 } from './facebook_reels.mjs';
 import {
   config as tiktok,
@@ -38,6 +40,8 @@ export const PLATFORMS = Object.freeze({
     prepare: fbPrepare,
     confirmPublish: fbConfirm,
     afterCaption: fbAfterCaption,
+    captureBaseline: fbCaptureBaseline,
+    verifyPublished: fbVerifyPublished,
   }),
   tiktok: Object.freeze({
     ...tiktok, prepare: ttPrepare, confirmPublish: ttConfirm, ensurePublicVisibility: ttEnsurePublic,

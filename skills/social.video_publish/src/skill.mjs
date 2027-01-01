@@ -1,4 +1,4 @@
-// skill: social.video_publish@0.2.11
+// skill: social.video_publish@0.2.12
 //
 // 用 runner 注入的持久 Chrome profile，把本地视频上传到 Facebook Reels / TikTok /
 // Instagram Reels / YouTube 之一。
@@ -36,7 +36,7 @@ import {
 import { getPlatform } from './platforms/index.mjs';
 
 export const id = 'social.video_publish';
-export const version = '0.2.11';
+export const version = '0.2.12';
 
 const NAV_TIMEOUT_MAX = 45000;
 const PREVIEW_DIR_NAME = 'social-video-publish';
@@ -229,9 +229,45 @@ async function dismissModals(page, ctx) {
   }
 }
 
+/**
+ * 通过 CDP DOM.setFileInputFiles 直接把本地文件挂到 input[type=file]。
+ * Playwright 的 setInputFiles/setFiles 在连接 CDP 的浏览器上限制单文件 <= 50MB，
+ * 而 OSS 视频常常 50-80MB；CDP 命令由本机浏览器直接读本地路径，没有这个限制。
+ */
+async function attachViaCdp(page, videoPath, selectors, ctx, deadline) {
+  const cssSelectors = (selectors || []).filter((sel) => !/:has-text\(|:has\(|text=/.test(sel));
+  if (cssSelectors.length === 0) return false;
+  let client = null;
+  try {
+    client = await ctx.sdk.abortable(page.context().newCDPSession(page), ctx.signal);
+    const { root } = await ctx.sdk.abortable(client.send('DOM.getDocument', { depth: 0 }), ctx.signal);
+    for (const selector of cssSelectors) {
+      let nodeId = null;
+      try {
+        const found = await client.send('DOM.querySelector', { nodeId: root.nodeId, selector });
+        nodeId = found?.nodeId || null;
+      } catch { nodeId = null; }
+      if (!nodeId) continue;
+      await client.send('DOM.setFileInputFiles', { files: [videoPath], nodeId });
+      log(ctx, 'info', `video file attached via CDP (${selector})`);
+      return true;
+    }
+  } catch (error) {
+    if (isAbort(error, ctx.sdk)) throw error;
+    log(ctx, 'warn', `CDP file attach failed: ${error?.message ?? error}`);
+  } finally {
+    try { await client?.detach(); } catch { /* ignore */ }
+  }
+  return false;
+}
+
 async function setVideoFile(page, config, videoPath, ctx, deadline) {
   const attached = await firstAttached(page, config.selectors.fileInput);
   if (attached) {
+    // 先走 CDP，避免 >50MB 视频被 Playwright 拒绝
+    if (await attachViaCdp(page, videoPath, config.selectors.fileInput, ctx, deadline)) {
+      return;
+    }
     try {
       await ctx.sdk.abortable(
         attached.setInputFiles(videoPath, { timeout: timeoutFor(deadline, 60000) }),
@@ -254,8 +290,14 @@ async function setVideoFile(page, config, videoPath, ctx, deadline) {
       page.waitForEvent('filechooser', { timeout: timeoutFor(deadline, 15000) }),
       trigger.click({ timeout: timeoutFor(deadline, 10000) }),
     ]);
-    await chooser.setFiles(videoPath);
-    log(ctx, 'info', 'video file attached via file chooser');
+    // 弹窗触发后 DOM 里通常已出现新的 input[type=file]；优先用 CDP 挂载大文件
+    await sleepAbortable(ctx, 500);
+    if (await attachViaCdp(page, videoPath, config.selectors.fileInput, ctx, deadline)) {
+      log(ctx, 'info', 'video file attached via chooser-triggered input (CDP)');
+    } else {
+      await chooser.setFiles(videoPath);
+      log(ctx, 'info', 'video file attached via file chooser');
+    }
   } catch (error) {
     if (isAbort(error, ctx.sdk)) throw error;
     throw new ctx.sdk.SkillError(

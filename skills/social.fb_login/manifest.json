@@ -1,0 +1,95 @@
+{
+  "schemaVersion": 1,
+  "id": "social.fb_login",
+  "version": "0.1.0",
+  "name": "Instagram / TikTok 通过 Facebook 授权登录",
+  "summary": "用终端持久 Chrome profile 打开 Instagram 或 TikTok，点击「用 Facebook 登录」，自动填写本机 Facebook 账号密码并完成授权；遇到 2FA/验证码保持窗口等待人工或返回 need_human。",
+  "description": "支持 platform=instagram|tiktok。登录前会先检查 profile 是否已有平台登录态（Instagram sessionid / TikTok sessionid），已登录直接返回。未登录时打开平台登录页并点击 Facebook 登录入口，在弹出的 Facebook 登录页填入本机 ~/.ops/secrets/sites.json 的 facebook 账号（或用 email/password 参数覆盖），自动完成 OAuth 授权页的「Continue as …」。\n\n遇到 Facebook 两步验证/reCAPTCHA、检查点或验证码时不识别、不绕过：有头模式下保持 Chrome 窗口并等待 verifySeconds 让人工用 system.remote_ui 完成，超时返回 need_human；headless 或 verifySeconds=0 立即返回 need_human。\n\nInstagram 通过 Facebook 登录要求该 Facebook 账号已注册/关联 Instagram 账号；如果跳回 Instagram 找回密码页并提示「未找到账户」，返回 status=need_human、errorCode=no_linked_account。",
+  "icon": "icon.svg",
+  "category": "social",
+  "tags": [
+    "社媒",
+    "登录",
+    "Facebook",
+    "Instagram",
+    "TikTok"
+  ],
+  "author": "ops-platform",
+  "homepage": null,
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": true,
+  "accountRef": "instagram-main",
+  "requires": {
+    "runtimes": [
+      "node"
+    ],
+    "tools": [
+      "chrome",
+      "sidecar-deps"
+    ]
+  },
+  "timeout": {
+    "defaultMs": 300000,
+    "maxMs": 900000
+  },
+  "files": [
+    "icon.svg",
+    "src/params.mjs",
+    "src/skill.mjs"
+  ],
+  "params": [
+    {
+      "name": "platform",
+      "type": "enum(instagram,tiktok)",
+      "required": true,
+      "description": "目标平台：instagram 或 tiktok"
+    },
+    {
+      "name": "action",
+      "type": "enum(check,login)",
+      "required": false,
+      "default": "login",
+      "description": "check=只读检查登录态；login=未登录时走 Facebook 授权登录（已登录直接返回）"
+    },
+    {
+      "name": "accountRef",
+      "type": "string",
+      "required": false,
+      "description": "平台持久 Chrome profile 名；默认 instagram-main / tiktok-main"
+    },
+    {
+      "name": "email",
+      "type": "string",
+      "required": false,
+      "description": "可选 Facebook 登录邮箱；不传时从本机 ~/.ops/secrets/sites.json 的 facebook 条目读取"
+    },
+    {
+      "name": "password",
+      "type": "string",
+      "required": false,
+      "description": "可选 Facebook 登录密码；只在内存中使用，不写日志/不返回结果"
+    },
+    {
+      "name": "headless",
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "是否无头运行；遇到人工验证时需保持 false"
+    },
+    {
+      "name": "verifySeconds",
+      "type": "integer",
+      "required": false,
+      "default": 180,
+      "description": "有头模式遇到验证挑战时等待人工完成的最长秒数，0-600"
+    },
+    {
+      "name": "timeoutMs",
+      "type": "integer",
+      "required": false,
+      "default": 300000,
+      "description": "执行预算，默认 300000，范围 30000-900000"
+    }
+  ]
+}

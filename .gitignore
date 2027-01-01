@@ -1,1 +1,4 @@
 .DS_Store
+
+# 本地开发用依赖软链接（由 scripts/link-local-deps.mjs 生成，不提交）
+skills/*/deps/

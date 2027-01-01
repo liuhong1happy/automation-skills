@@ -114,10 +114,10 @@ export function chooseMileageOption(options, mileageKm) {
   const list = Array.isArray(options) ? options.map((item) => String(item || '').trim()).filter(Boolean) : [];
   const match = (re) => list.find((item) => re.test(item.replace(/[\u00a0\u202f]/g, ' ')));
   let found = null;
-  if (bucket === 'lt10k') found = match(/less than\s*10/i);
-  else if (bucket === 'between10k50k') found = match(/between\s*10.*and\s*50/i);
-  else if (bucket === 'between50k100k') found = match(/between\s*50.*and\s*100/i);
-  else found = match(/more than\s*100/i);
+  if (bucket === 'lt10k') found = match(/less than\s*10|moins de\s*10/i);
+  else if (bucket === 'between10k50k') found = match(/between\s*10.*and\s*50|entre\s*10.*et\s*50/i);
+  else if (bucket === 'between50k100k') found = match(/between\s*50.*and\s*100|entre\s*50.*et\s*100/i);
+  else found = match(/more than\s*100|plus de\s*100/i);
   if (!found) throw invalid(`mileage option not found for ${mileageKm} km (bucket ${bucket}); options: ${list.join(' | ')}`);
   return found;
 }
@@ -189,7 +189,7 @@ export function normalizeParams(raw, options = {}) {
   const accountRef = text(input.accountRef, 'accountRef', { max: 128 }) || config.accountRef;
   if (!/^[A-Za-z0-9_-]+$/.test(accountRef)) throw invalid('accountRef must match A-Za-z0-9_-');
   const artifactDir = text(input.artifactDir, 'artifactDir', { max: 500 });
-  const timeoutMs = intValue(input.timeoutMs, 'timeoutMs', { min: 15000, max: 600000, required: false }) || 180000;
+  const timeoutMs = intValue(input.timeoutMs, 'timeoutMs', { min: 15000, max: 600000, required: false }) || 300000;
   return {
     site: config.site,
     config,

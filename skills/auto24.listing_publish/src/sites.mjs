@@ -25,7 +25,7 @@ const SITE_LIST = [
     name: 'AUTO24.ma',
     domain: 'auto24.ma',
     origin: 'https://auto24.ma',
-    formPath: '/en/sell-car',
+    formPath: '/vendre-voiture',
     apiOrigin: 'https://api.auto24.ma',
     country: 'MA',
     phoneCountry: 'ma',

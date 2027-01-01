@@ -21,7 +21,7 @@ import {
 } from './lib.mjs';
 
 export const id = SKILL_ID;
-export const version = '0.1.4';
+export const version = '0.1.5';
 
 const FORM_WAIT_MS = 30000;
 const STEP2_WAIT_MS = 20000;
@@ -92,7 +92,7 @@ async function gotoForm(page, config, ctx, deadline) {
   progress(ctx, 15, '打开 AUTO24 Sell Car 表单');
   try {
     await ctx.sdk.abortable(
-      page.goto(config.formUrl, { waitUntil: 'domcontentloaded', timeout: Math.min(45000, Math.max(5000, deadline - Date.now())) }),
+      page.goto(config.formUrl, { waitUntil: 'domcontentloaded', timeout: Math.min(90000, Math.max(5000, deadline - Date.now())) }),
       ctx.signal,
     );
   } catch (error) {
@@ -261,10 +261,9 @@ async function selectField(page, ctx, { placeholderRe, label, choose, deadline, 
     try {
       const input = page.locator('[data-ops-target="1"] input').first();
       if ((await input.count()) > 0) {
-        await input.click({ timeout: 3000 }).catch(() => {});
-        await input.fill(String(search), { timeout: 5000 }).catch(async () => {
-          await input.pressSequentially(String(search), { delay: 35 });
-        });
+        // 不再真实点击输入框（部分站点会因点击把刚展开的下拉关掉），只做 focus + 键盘输入。
+        await input.focus({ timeout: 3000 }).catch(() => {});
+        await ctx.sdk.abortable(page.keyboard.type(String(search), { delay: 35 }), ctx.signal);
         typed = true;
       }
     } catch (error) {
@@ -322,27 +321,27 @@ function pickByNormalized(options, wanted) {
 async function fillStepOne(page, ctx, params, deadline) {
   progress(ctx, 30, '填写车辆信息');
   await selectField(page, ctx, {
-    placeholderRe: /select a brand/i,
+    placeholderRe: /(select a brand|s.lectionnez.*marque)/i,
     label: 'brand',
     choose: (options) => pickByNormalized(options, params.make),
     search: params.make,
     deadline,
   });
   await selectField(page, ctx, {
-    placeholderRe: /select a model/i,
+    placeholderRe: /(select a model|s.lectionnez.*mod.le)/i,
     label: 'model',
     choose: (options) => pickByNormalized(options, params.model),
     search: params.model,
     deadline,
   });
   await selectField(page, ctx, {
-    placeholderRe: /select year/i,
+    placeholderRe: /(select year|choisissez une ann.e)/i,
     label: 'year',
     choose: (options) => options.find((item) => String(item).trim() === String(params.year)) || null,
     deadline,
   });
   await selectField(page, ctx, {
-    placeholderRe: /mileage/i,
+    placeholderRe: /(mileage|kilom.trage)/i,
     label: 'mileage',
     choose: (options) => chooseMileageOption(options, params.mileageKm),
     deadline,
@@ -350,34 +349,36 @@ async function fillStepOne(page, ctx, params, deadline) {
   await selectField(page, ctx, {
     placeholderRe: /transmission/i,
     label: 'transmission',
-    choose: (options) => options.find((item) => new RegExp(params.transmission, 'i').test(item)) || null,
+    choose: (options) => options.find((item) => (params.transmission === 'manual'
+      ? /manual|manuel/i.test(item)
+      : /automatic|automat/i.test(item))) || null,
     deadline,
   });
   await selectField(page, ctx, {
-    placeholderRe: /fuel/i,
+    placeholderRe: /(fuel|carburant)/i,
     label: 'fuel',
     choose: (options) => {
       const map = {
-        petrol: /petrol/i,
+        petrol: /petrol|essence/i,
         diesel: /diesel/i,
-        hybrid: /hybrid/i,
+        hybrid: /hybrid|hybride/i,
         phev: /phev/i,
-        electric: /electric/i,
-        other: /other/i,
+        electric: /electric|électrique|electrique/i,
+        other: /other|autre/i,
       };
       return options.find((item) => (map[params.fuel] || map.other).test(item) && !/placeholder|carburant/i.test(item)) || null;
     },
     deadline,
   });
   await selectField(page, ctx, {
-    placeholderRe: /select a condition/i,
+    placeholderRe: /(select a condition|condition du v.hicule)/i,
     label: 'condition',
     choose: (options) => {
       const map = {
         excellent: /excellent/i,
-        good: /good/i,
-        average: /average/i,
-        damaged: /damaged/i,
+        good: /good|bon\.?\s*.?tat/i,
+        average: /average|moyen/i,
+        damaged: /damaged|accident/i,
       };
       return options.find((item) => map[params.condition].test(item)) || null;
     },

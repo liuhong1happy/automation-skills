@@ -77,7 +77,8 @@ export function normalizeParams(raw) {
   }
   const dryRun = typeof input.dryRun === 'boolean' ? input.dryRun : true;
   const headless = typeof input.headless === 'boolean' ? input.headless : false;
-  return { action, email, password, username, verifyUrl, accountRef, dryRun, headless, timeoutMs };
+  const autoCaptcha = typeof input.autoCaptcha === 'boolean' ? input.autoCaptcha : true;
+  return { action, email, password, username, verifyUrl, accountRef, dryRun, headless, autoCaptcha, timeoutMs };
 }
 
 /** 优先 autopartsforum-<localpart> 条目，否则按邮箱/用户名匹配。 */

@@ -7,7 +7,7 @@ import {
   extractJsonObject,
   parseCaptchaReply,
   parseServerAddress,
-} from '../src/captcha.mjs';
+} from '../deps/core.recaptcha/deps/core.ocr/src/ocr.mjs';
 
 test('parseServerAddress reads TOML server and strips trailing slash', () => {
   assert.equal(parseServerAddress('server = "https://automation.example.com/"\nagent_id = "ag_1"\n'), 'https://automation.example.com');

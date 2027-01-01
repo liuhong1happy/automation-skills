@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
   "id": "autopartsforum.account_register",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "name": "Auto Parts Forum 注册/验证/登录",
-  "summary": "在 autopartsforum.com（Invision Community）浏览器注册账号、点邮件链接验证并登录；遇 reCAPTCHA 人机验证返回 need_human，不自动绕过。",
-  "description": "Auto Parts Forum（www.autopartsforum.com，Invision Community）浏览器自动化：action=register → 打开 /register 填 username / email_address / password / password_confirm 并勾选条款 → 点 Create my Account（站点配置了 invisible reCAPTCHA，实测普通 Chrome 可以直接提交；若页面出现「Verify you are human / 进行人机身份验证」则抛 need_human，不做验证码识别/绕过）→ 出现 Please confirm your email 即返回 email_verification_sent；action=verify_email → 打开参数 verifyUrl（邮件里的 https://www.autopartsforum.com/...do=validate... 链接）并点击 Validate my account，确认验证成功返回 email_verified；action=login → 打开 /login 填 input[name=auth]（邮箱）+ password 并点 Sign In，页面出现 Sign Out 返回 login_ok。使用持久 Chrome profile（默认 autopartsforum-main，headless 默认 false）；口令（8–72 位）未传时从 ~/.ops/secrets/sites.json 的 autopartsforum-<localpart> 读取。dryRun 默认 true：register 只检查表单、verify_email 不消耗链接、login 只检查登录页；口令不写日志、不返回。实测 Sonia 注册 → 确认邮件到 Hotmail Inbox（发件人 Auto Parts Forum，主题 You must validate your account to continue）→ 验证成功。错误码：invalid_params、missing_credentials、browser_launch_failed、page_load_timeout、selector_timeout、need_human、register_failed、email_verify_failed、login_failed。",
+  "summary": "在 autopartsforum.com（Invision Community）浏览器注册账号、点邮件链接验证并登录；遇 reCAPTCHA 挑战时通过依赖 core.recaptcha（底层 core.ocr 服务端 OCR）自动完成，失败返回 need_human。",
+  "description": "Auto Parts Forum（www.autopartsforum.com，Invision Community）浏览器自动化：action=register → 打开 /register 填 username / email_address / password / password_confirm 并勾选条款 → 点 Create my Account（站点配置了 invisible reCAPTCHA；若弹出验证挑战且 autoCaptcha=true（默认），通过依赖 core.recaptcha 调用 core.ocr 服务端 OCR 截图识别并自动点选/提交，失败返回 need_human）→ 出现 Please confirm your email 即返回 email_verification_sent；action=verify_email → 打开参数 verifyUrl（邮件里的 https://www.autopartsforum.com/...do=validate... 链接）并点击 Validate my account，确认验证成功返回 email_verified；action=login → 打开 /login 填 input[name=auth]（邮箱）+ password 并点 Sign In（同样支持自动 reCAPTCHA），页面出现 Sign Out 返回 login_ok。使用持久 Chrome profile（默认 autopartsforum-main，headless 默认 false）；口令（8–72 位）未传时从 ~/.ops/secrets/sites.json 的 autopartsforum-<localpart> 读取；服务端 OCR 地址/设备 token 从 ~/.ops/config.toml 与 ~/.ops/credentials 读取，不写日志、不返回。dryRun 默认 true：register 只检查表单、verify_email 不消耗链接、login 只检查登录页；口令不写日志、不返回。错误码：invalid_params、missing_credentials、browser_launch_failed、page_load_timeout、selector_timeout、need_human、register_failed、email_verify_failed、login_failed。",
   "icon": "icon.svg",
   "category": "account",
   "tags": [
@@ -88,6 +88,13 @@
       "required": false,
       "default": false,
       "description": "是否无头运行，默认 false（invisible reCAPTCHA 推荐有头）"
+    },
+    {
+      "name": "autoCaptcha",
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "遇到 reCAPTCHA 挑战时是否通过 core.recaptcha（服务端 OCR）自动完成；默认 true，false 时直接 need_human"
     },
     {
       "name": "timeoutMs",
@@ -175,5 +182,8 @@
     "icon.svg",
     "src/lib.mjs",
     "src/skill.mjs"
-  ]
+  ],
+  "dependencies": {
+    "core.recaptcha": "^0.1.0"
+  }
 }

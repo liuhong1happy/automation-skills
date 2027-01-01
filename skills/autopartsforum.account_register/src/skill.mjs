@@ -1,9 +1,9 @@
-// skill: autopartsforum.account_register@0.1.0
+// skill: autopartsforum.account_register@0.1.1
 //
 // Auto Parts Forum（www.autopartsforum.com，Invision Community）注册/验证/登录（浏览器自动化）：
 //   action=register     打开 /register 填 username/email/password/password_confirm + 勾选条款 →
-//                       点 Create my Account（站点为 invisible reCAPTCHA；实测普通 Chrome 可自动通过；
-//                       若出现人机验证挑战则返回 need_human，不自动过验证码）
+//                       点 Create my Account（站点为 invisible reCAPTCHA；若弹出挑战，autoCaptcha=true（默认）时
+//                       通过依赖 core.recaptcha（底层 core.ocr 服务端 OCR）自动点选完成，失败返回 need_human）
 //   action=verify_email 打开邮件里的验证链接（/register?do=validate...），点 Validate my account；
 //                       通过后通常直接登录并跳回首页
 //   action=login        打开 /login 填 auth（邮箱或用户名）+ password，点 Sign In，检测页面出现 Sign Out
@@ -26,9 +26,10 @@ import {
   normalizeParams,
   pickSecret,
 } from './lib.mjs';
+import { challengePresent, solveRecaptcha } from '../deps/core.recaptcha/src/recaptcha.mjs';
 
 export const id = 'autopartsforum.account_register';
-export const version = '0.1.0';
+export const version = '0.1.1';
 
 function log(ctx, level, message) { try { ctx.log?.(level, message); } catch { /* ignore */ } }
 function isAbort(sdk, error) {
@@ -104,14 +105,42 @@ function isLoggedInText(text) {
   return /Sign Out|Sign out|Signing Out|My Account|Account Settings|Profile/i.test(text) && !/Create my Account|Register/i.test(text);
 }
 
-async function clickRecaptchaIfBlocked(ctx, page) {
-  // 只检测是否出现可见的人机验证框；不自动点击/破解
-  const frames = page.frames().filter((f) => /recaptcha/i.test(f.url()));
-  for (const frame of frames) {
-    const txt = await frame.locator('body').innerText().catch(() => '');
-    if (/Verify you are human|进行人机身份验证|I'm not a robot/i.test(txt)) return true;
+async function solveCaptchaIfPresent(ctx, page, options, tag) {
+  const { sdk } = ctx;
+  // invisible reCAPTCHA 可能预先注入隐藏 iframe，只有挑战真正弹出时才处理
+  await sleepAbort(ctx, 1500);
+  if (!(await challengePresent(page))) return false;
+  if (options.autoCaptcha === false) {
+    await saveScreenshot(page, options.artifactDir, `autopartsforum-${tag}-captcha.png`);
+    throw new sdk.SkillError('need_human', 'Auto Parts Forum 出现 reCAPTCHA 人机验证（autoCaptcha=false 时需人工在有头 Chrome 完成）');
   }
-  return false;
+  let solved;
+  try {
+    solved = await solveRecaptcha(ctx, page, options, options.artifactDir);
+  } catch (error) {
+    if (isAbort(sdk, error)) throw error;
+    await saveScreenshot(page, options.artifactDir, `autopartsforum-${tag}-captcha-failed.png`);
+    throw error;
+  }
+  if (!solved.solved) {
+    await saveScreenshot(page, options.artifactDir, `autopartsforum-${tag}-captcha-failed.png`);
+    throw new sdk.SkillError('need_human', `Auto Parts Forum reCAPTCHA 自动识别未通过：${solved.reason || 'OCR 未选中正确格子'}`);
+  }
+  log(ctx, 'info', `reCAPTCHA solved via core.recaptcha rounds=${solved.rounds}`);
+  return true;
+}
+
+async function waitSubmitOutcome(ctx, page, deadlineMs) {
+  let outcome = 'timeout';
+  const end = Math.min(Date.now() + deadlineMs, Date.now() + 30000);
+  await waitUntil(ctx, page, async (p) => {
+    const text = await bodyText(p);
+    if (/confirm your email|We sent an email|contains a link you need to click|confirm your account/i.test(text)) { outcome = 'sent'; return true; }
+    if (/already (?:in use|taken|exists)|is not available|error|invalid|captcha|verify you are human|进行人机身份验证/i.test(text) && !/Create my Account/i.test(text)) { outcome = 'error'; return true; }
+    if (/Sign Out/i.test(text) && !/Please confirm your email/i.test(text)) { outcome = 'registered'; return true; }
+    return false;
+  }, end);
+  return outcome;
 }
 
 export async function execute({ params, ctx }) {
@@ -165,15 +194,17 @@ export async function execute({ params, ctx }) {
       if (!(await btn.count())) throw new sdk.SkillError('selector_timeout', '未找到 Create my Account 按钮');
       await btn.click({ timeout: 10000 });
 
-      const end = Math.min(deadline, Date.now() + 30000);
-      let outcome = 'timeout';
-      await waitUntil(ctx, page, async (p) => {
-        const text = await bodyText(p);
-        if (/confirm your email|We sent an email|contains a link you need to click|confirm your account/i.test(text)) { outcome = 'sent'; return true; }
-        if (/already (?:in use|taken|exists)|is not available|error|invalid|captcha|verify you are human|进行人机身份验证/i.test(text) && !/Create my Account/i.test(text)) { outcome = 'error'; return true; }
-        if (/Sign Out/i.test(text) && !/Please confirm your email/i.test(text)) { outcome = 'registered'; return true; }
-        return false;
-      }, end);
+      let outcome = await waitSubmitOutcome(ctx, page, Math.min(deadline, Date.now() + 30000) - Date.now());
+      if (outcome !== 'sent' && outcome !== 'registered') {
+        if (await solveCaptchaIfPresent(ctx, page, options, 'register')) {
+          // 验证完成后若表单还在，重新提交（invisible reCAPTCHA 有时会自动提交）
+          const retryBtn = page.locator('button:has-text("Create my Account"), button:has-text("Create Account")').first();
+          if (await retryBtn.count().catch(() => 0) && await retryBtn.isVisible().catch(() => false)) {
+            await retryBtn.click({ timeout: 10000 }).catch(() => {});
+          }
+          outcome = await waitSubmitOutcome(ctx, page, Math.min(deadline, Date.now() + 30000) - Date.now());
+        }
+      }
       if (outcome === 'sent' || outcome === 'registered') {
         const shot = await saveScreenshot(page, options.artifactDir, 'autopartsforum-register-result.png');
         const sent = outcome === 'sent';
@@ -186,10 +217,6 @@ export async function execute({ params, ctx }) {
           }),
           screenshot: shot,
         };
-      }
-      if (await clickRecaptchaIfBlocked(ctx, page)) {
-        await saveScreenshot(page, options.artifactDir, 'autopartsforum-register-captcha.png');
-        throw new sdk.SkillError('need_human', 'Auto Parts Forum 注册出现 reCAPTCHA 人机验证，请人工在有头 Chrome 中完成后再试');
       }
       await saveScreenshot(page, options.artifactDir, 'autopartsforum-register-unconfirmed.png');
       throw new sdk.SkillError('register_failed', `Auto Parts Forum 注册提交后未见成功/待验证提示：${(await bodyText(page)).slice(0, 200)}`);
@@ -241,14 +268,29 @@ export async function execute({ params, ctx }) {
     await pwInput.fill(password);
     const signIn = page.getByRole('button', { name: /^Sign In$/i }).first();
     if (await signIn.count()) await signIn.click(); else await pwInput.press('Enter');
-    const end = Math.min(deadline, Date.now() + 30000);
     let result = 'timeout';
-    await waitUntil(ctx, page, async (p) => {
-      const text = await bodyText(p);
-      if ((await p.locator('a[href*="logout"]').count()) > 0 || /Sign Out/i.test(text)) { result = 'ok'; return true; }
-      if (!/Sign In/i.test(text) && /password.*incorrect|invalid|not validated|must validate|trouble|error/i.test(text)) { result = 'error'; return true; }
-      return false;
-    }, end);
+    const waitLogin = async () => {
+      result = 'timeout';
+      const end = Math.min(deadline, Date.now() + 30000);
+      await waitUntil(ctx, page, async (p) => {
+        const text = await bodyText(p);
+        if ((await p.locator('a[href*="logout"]').count()) > 0 || /Sign Out/i.test(text)) { result = 'ok'; return true; }
+        if (!/Sign In/i.test(text) && /password.*incorrect|invalid|not validated|must validate|trouble|error/i.test(text)) { result = 'error'; return true; }
+        return false;
+      }, end);
+    };
+    await waitLogin();
+    if (result !== 'ok') {
+      if (await solveCaptchaIfPresent(ctx, page, options, 'login')) {
+        const retrySignIn = page.getByRole('button', { name: /^Sign In$/i }).first();
+        if (await retrySignIn.count().catch(() => 0) && await retrySignIn.isVisible().catch(() => false)) {
+          await retrySignIn.click().catch(() => {});
+        } else if (await pwInput.count().catch(() => 0)) {
+          await pwInput.press('Enter').catch(() => {});
+        }
+        await waitLogin();
+      }
+    }
     if (result === 'ok') {
       return buildResult({ email: options.email, username: options.username, action: 'login', status: 'login_ok', emailVerified: true, loggedIn: true });
     }

@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
   "id": "core.recaptcha",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "name": "核心 · Google reCAPTCHA 自动完成",
   "summary": "通用依赖库：检测 Google reCAPTCHA 复选框/图片网格，调 core.ocr 识别并自动点选提交，支持多轮挑战。",
-  "description": "依赖 core.ocr（manifest.dependencies）。供登录/注册类 skill 复用：captchaVisible(page) 判断是否有挑战；solveRecaptcha(ctx, page, options) 自动勾选复选框、截取挑战框、REQUEST OCR、按返回的 cells 点选并验证。OCR 未配置或失败时抛 need_human。",
+  "description": "依赖 core.ocr（manifest.dependencies）。供登录/注册类 skill 复用：captchaVisible(page) 判断是否有验证框；challengePresent(page) 严格判断挑战是否已弹出（适合 invisible reCAPTCHA）；solveRecaptcha(ctx, page, options) 自动勾选复选框、截取挑战框、REQUEST OCR、按返回的 cells 点选并验证。OCR 未配置或失败时抛 need_human。",
   "icon": "icon.svg",
   "category": "diagnostics",
   "tags": [

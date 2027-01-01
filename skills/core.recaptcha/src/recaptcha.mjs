@@ -26,6 +26,24 @@ export async function captchaVisible(page) {
   return false;
 }
 
+/**
+ * 更严格的“挑战已弹出”判断：只在复选框/图片网格可见，或出现验证文案时返回 true。
+ * 适合 invisible reCAPTCHA 站点（页面可能预先注入隐藏 iframe，不能只看 iframe 是否存在）。
+ */
+export async function challengePresent(page) {
+  for (const frame of page.frames()) {
+    if (!/recaptcha|fbsbx\.com\/captcha/i.test(frame.url())) continue;
+    try {
+      if ((await frame.locator('td.rc-imageselect-tile').count().catch(() => 0)) > 0) return true;
+      const anchor = frame.locator('#recaptcha-anchor');
+      if ((await anchor.count().catch(() => 0)) > 0 && await anchor.first().isVisible().catch(() => false)) return true;
+      const text = await frame.locator('body').innerText().catch(() => '');
+      if (/Verify you are human|进行人机身份验证|I'm not a robot/i.test(text)) return true;
+    } catch { /* ignore cross-origin frame race */ }
+  }
+  return false;
+}
+
 async function readCaptchaState(page) {
   let anchorFrame = null;
   let gridFrame = null;

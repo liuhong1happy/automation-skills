@@ -27,7 +27,7 @@ const base = {
 
 test('identity and supported sites', () => {
   assert.equal(id, 'auto24.listing_publish');
-  assert.equal(version, '0.1.0');
+  assert.equal(version, '0.1.1');
   assert.deepEqual(SITE_IDS, ['auto24ci', 'auto24ma', 'auto24sn', 'auto24za']);
   assert.equal(resolveSiteConfig('auto24ci').formUrl, 'https://auto24.ci/en/sell-car');
   assert.equal(resolveSiteConfig('auto24za').formUrl, 'https://auto24.co.za/sell-car');

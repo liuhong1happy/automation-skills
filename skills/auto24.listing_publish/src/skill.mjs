@@ -21,7 +21,7 @@ import {
 } from './lib.mjs';
 
 export const id = SKILL_ID;
-export const version = '0.1.0';
+export const version = '0.1.1';
 
 const FORM_WAIT_MS = 30000;
 const STEP2_WAIT_MS = 20000;
@@ -120,7 +120,7 @@ async function readSelects(page, ctx) {
 }
 
 async function openSelect(page, ctx, placeholderRe, deadline) {
-  const end = Math.min(deadline, Date.now() + 15000);
+  const end = Math.min(deadline, Date.now() + 20000);
   for (;;) {
     checkDeadline(deadline, ctx.sdk);
     const list = await readSelects(page, ctx);
@@ -132,8 +132,9 @@ async function openSelect(page, ctx, placeholderRe, deadline) {
         continue;
       }
       let opened = false;
-      for (let attempt = 0; attempt < 5 && !opened; attempt += 1) {
-        opened = await ctx.sdk.abortable(
+      for (let attempt = 0; attempt < 6 && !opened; attempt += 1) {
+        if (attempt > 0) await sleep(ctx, 400);
+        await ctx.sdk.abortable(
           page.evaluate((source) => {
             const re = new RegExp(source, 'i');
             const el = [...document.querySelectorAll('.ant-select')]
@@ -141,23 +142,38 @@ async function openSelect(page, ctx, placeholderRe, deadline) {
             if (!el) return false;
             el.scrollIntoView({ block: 'center' });
             const target = el.querySelector('.ant-select-selector') || el;
-            for (const type of ['mousedown', 'mouseup', 'click']) {
-              target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window }));
-            }
+            target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
+            target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
+            target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+            const input = el.querySelector('input');
+            if (input) { try { input.focus(); } catch { /* ignore */ } }
             return true;
           }, placeholderRe.source),
           ctx.signal,
         );
-        if (!opened) throw new ctx.sdk.SkillError('option_not_found', `找不到下拉 ${placeholderRe}`);
-        for (let wait = 0; wait < 10; wait += 1) {
+        for (let wait = 0; wait < 8; wait += 1) {
           await sleep(ctx, 300);
           const ddOpen = await ctx.sdk.abortable(
             page.evaluate(() => Boolean(document.querySelector('.ant-select-dropdown:not(.ant-select-dropdown-hidden)'))),
             ctx.signal,
           );
-          if (ddOpen) break;
-          if (wait === 9) {
-            opened = false;
+          if (ddOpen) { opened = true; break; }
+        }
+        // 合成事件偶发被 React 忽略：再用真实鼠标点击 selector 兜底。
+        if (!opened) {
+          try {
+            const box = page.locator('.ant-select').filter({ hasText: placeholderRe }).first();
+            await ctx.sdk.abortable(box.locator('.ant-select-selector').click({ timeout: 3000 }), ctx.signal);
+          } catch (error) {
+            if (isAbort(error, ctx.sdk)) throw error;
+          }
+          for (let wait = 0; wait < 8; wait += 1) {
+            await sleep(ctx, 300);
+            const ddOpen = await ctx.sdk.abortable(
+              page.evaluate(() => Boolean(document.querySelector('.ant-select-dropdown:not(.ant-select-dropdown-hidden)'))),
+              ctx.signal,
+            );
+            if (ddOpen) { opened = true; break; }
           }
         }
       }
@@ -214,7 +230,18 @@ async function pickOption(page, ctx, optionText) {
     );
     if (!clicked) throw new ctx.sdk.SkillError('option_not_found', `无法选中选项: ${target}`);
   }
-  await sleep(ctx, 900);
+  await sleep(ctx, 1200);
+  // 等下拉完全收起，避免下一次打开选择框时被旧浮层拦截/吞掉事件。
+  const closeEnd = Date.now() + 3000;
+  while (Date.now() < closeEnd) {
+    const stillOpen = await ctx.sdk.abortable(
+      page.evaluate(() => Boolean(document.querySelector('.ant-select-dropdown:not(.ant-select-dropdown-hidden)'))),
+      ctx.signal,
+    ).catch(() => false);
+    if (!stillOpen) break;
+    await sleep(ctx, 250);
+  }
+  await sleep(ctx, 300);
 }
 
 async function selectField(page, ctx, { placeholderRe, label, choose, deadline, search }) {

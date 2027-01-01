@@ -17,7 +17,7 @@ export const config = {
     uploadWaitMs: 20000,
     captionWaitMs: 20000,
     publishReadyMs: 15000,
-    confirmMs: 30000,
+    confirmMs: 90000,
   },
   loginPathPatterns: [
     /^\/(?:login|checkpoint|recover|two_step_verification)(?:[/?#]|$)/i,
@@ -80,6 +80,7 @@ export const config = {
   },
   successUrlPatterns: [
     /^\/reel\/[^/]+/,
+    /^\/reels\/(?!create(?:\/|$))[^/]+/,
     /^\/videos\/[^/]+/,
     // 主页 Reels 可能是 /<page>/reels/<id> 或 /<page>/videos/<id>。
     /^\/[^/]+\/reels?\/[^/]+/,
@@ -87,7 +88,9 @@ export const config = {
     /^\/share\/r\/[^/]+/,
   ],
   successTextPatterns: [
-    /reel (?:has been |was )?(?:published|shared)/i,
+    /reel (?:has been |was )?(?:published|posted|shared)/i,
+    /your reel is being published/i,
+    /publishing your reel/i,
     /已发布/,
     /Reel 已发布/,
   ],

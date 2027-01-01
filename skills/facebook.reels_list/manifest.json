@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "id": "facebook.reels_list",
+  "version": "0.1.0",
+  "name": "Facebook 个人主页 Reels 列表检查",
+  "summary": "用已登录的持久 Chrome profile 打开当前账号个人主页 Reels 标签页，返回近期 Reel 链接与页面文本，用于核对视频发布结果。",
+  "description": "只读诊断 skill：启动持久 Chrome profile（默认 facebook-main），先读取 c_user cookie（未登录返回 need_human），再打开 https://www.facebook.com/profile.php?id=<c_user>&sk=reels_tab，滚动后返回 reels[]（href、label）与页面文本片段。不发布、不点赞、不删除。",
+  "icon": "icon.svg",
+  "category": "collect",
+  "tags": ["facebook", "reels", "检查", "只读"],
+  "author": "ops-platform",
+  "homepage": null,
+  "executor": "sidecar",
+  "entry": "src/skill.mjs",
+  "sideEffects": false,
+  "accountRef": "facebook-main",
+  "requires": { "runtimes": ["node"], "tools": ["chrome", "sidecar-deps"] },
+  "timeout": { "defaultMs": 120000, "maxMs": 300000 },
+  "files": ["icon.svg", "src/skill.mjs"],
+  "params": [
+    { "name": "accountRef", "type": "string", "required": false, "default": "facebook-main", "description": "Facebook 持久 profile 名" },
+    { "name": "profileId", "type": "string", "required": false, "description": "可选 Facebook 个人主页 id，缺省取 c_user cookie" },
+    { "name": "limit", "type": "integer", "required": false, "default": 20, "description": "最多返回多少条 Reel 链接" },
+    { "name": "scrolls", "type": "integer", "required": false, "default": 3, "description": "向下滚动次数" }
+  ]
+}

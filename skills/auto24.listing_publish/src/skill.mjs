@@ -21,7 +21,7 @@ import {
 } from './lib.mjs';
 
 export const id = SKILL_ID;
-export const version = '0.1.3';
+export const version = '0.1.4';
 
 const FORM_WAIT_MS = 30000;
 const STEP2_WAIT_MS = 20000;
@@ -131,6 +131,16 @@ async function openSelect(page, ctx, placeholderRe, deadline) {
         await sleep(ctx, 400);
         continue;
       }
+      await ctx.sdk.abortable(
+        page.evaluate((source) => {
+          document.querySelectorAll('[data-ops-target]').forEach((node) => node.removeAttribute('data-ops-target'));
+          const re = new RegExp(source, 'i');
+          const el = [...document.querySelectorAll('.ant-select')]
+            .find((node) => node.offsetParent !== null && re.test((node.innerText || '').replace(/\s+/g, ' ')));
+          if (el) el.setAttribute('data-ops-target', '1');
+        }, placeholderRe.source),
+        ctx.signal,
+      );
       let opened = false;
       for (let attempt = 0; attempt < 6 && !opened; attempt += 1) {
         if (attempt > 0) await sleep(ctx, 400);
@@ -249,8 +259,7 @@ async function selectField(page, ctx, { placeholderRe, label, choose, deadline, 
   if (search) {
     let typed = false;
     try {
-      const select = page.locator('.ant-select').filter({ hasText: placeholderRe }).first();
-      const input = select.locator('input').first();
+      const input = page.locator('[data-ops-target="1"] input').first();
       if ((await input.count()) > 0) {
         await input.click({ timeout: 3000 }).catch(() => {});
         await input.fill(String(search), { timeout: 5000 }).catch(async () => {
@@ -270,8 +279,7 @@ async function selectField(page, ctx, { placeholderRe, label, choose, deadline, 
   if (search && options.length === 0) {
     // 输入搜索词后无匹配（如站点写 "RAV 4"、车源带 "Rav4"）：清空搜索读取全量列表再本地归一匹配。
     try {
-      const select = page.locator('.ant-select').filter({ hasText: placeholderRe }).first();
-      const input = select.locator('input').first();
+      const input = page.locator('[data-ops-target="1"] input').first();
       if ((await input.count()) > 0) {
         await input.fill('', { timeout: 3000 }).catch(() => {});
         await sleep(ctx, 900);

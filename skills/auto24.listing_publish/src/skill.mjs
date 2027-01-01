@@ -21,7 +21,7 @@ import {
 } from './lib.mjs';
 
 export const id = SKILL_ID;
-export const version = '0.1.1';
+export const version = '0.1.2';
 
 const FORM_WAIT_MS = 30000;
 const STEP2_WAIT_MS = 20000;
@@ -247,8 +247,24 @@ async function pickOption(page, ctx, optionText) {
 async function selectField(page, ctx, { placeholderRe, label, choose, deadline, search }) {
   await openSelect(page, ctx, placeholderRe, deadline);
   if (search) {
-    await ctx.sdk.abortable(page.keyboard.type(String(search), { delay: 35 }), ctx.signal);
-    await sleep(ctx, 900);
+    let typed = false;
+    try {
+      const select = page.locator('.ant-select').filter({ hasText: placeholderRe }).first();
+      const input = select.locator('input').first();
+      if ((await input.count()) > 0) {
+        await input.click({ timeout: 3000 }).catch(() => {});
+        await input.fill(String(search), { timeout: 5000 }).catch(async () => {
+          await input.pressSequentially(String(search), { delay: 35 });
+        });
+        typed = true;
+      }
+    } catch (error) {
+      if (isAbort(error, ctx.sdk)) throw error;
+    }
+    if (!typed) {
+      await ctx.sdk.abortable(page.keyboard.type(String(search), { delay: 35 }), ctx.signal);
+    }
+    await sleep(ctx, 1200);
   }
   const options = await readOptions(page, ctx);
   if (options.length === 0) {

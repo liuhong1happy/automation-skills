@@ -1,4 +1,4 @@
-// skill: social.video_publish@0.2.14
+// skill: social.video_publish@0.2.15
 //
 // 用 runner 注入的持久 Chrome profile，把本地视频上传到 Facebook Reels / TikTok /
 // Instagram Reels / YouTube 之一。
@@ -36,7 +36,7 @@ import {
 import { getPlatform } from './platforms/index.mjs';
 
 export const id = 'social.video_publish';
-export const version = '0.2.14';
+export const version = '0.2.15';
 
 const NAV_TIMEOUT_MAX = 45000;
 const PREVIEW_DIR_NAME = 'social-video-publish';
@@ -446,7 +446,7 @@ async function waitPublishReady(page, config, ctx, deadline) {
     try {
       const diag = await ctx.sdk.abortable(page.evaluate(() => {
         const clean = (v) => String(v || '').replace(/\s+/g, ' ').trim();
-        return [...document.querySelectorAll('button, [role="button"], a[role="button"]')]
+        const buttons = [...document.querySelectorAll('button, [role="button"], a[role="button"]')]
           .filter((el) => {
             const r = el.getBoundingClientRect();
             return r.width > 0 && r.height > 0;
@@ -454,13 +454,16 @@ async function waitPublishReady(page, config, ctx, deadline) {
           .map((el) => ({
             tag: el.tagName.toLowerCase(),
             role: el.getAttribute('role'),
-            aria: clean(el.getAttribute('aria-label')).slice(0, 30),
-            text: clean(el.innerText).slice(0, 30),
+            aria: clean(el.getAttribute('aria-label')).slice(0, 40),
+            text: clean(el.innerText).slice(0, 40),
           }))
           .filter((x) => x.aria || x.text)
-          .slice(0, 40);
+          .slice(0, 80);
+        const dialogs = [...document.querySelectorAll('[role="dialog"]')]
+          .map((el) => clean(el.innerText).slice(0, 400));
+        return { url: location.href, buttons, dialogs };
       }), ctx.signal);
-      candidates = JSON.stringify(diag).slice(0, 1400);
+      candidates = JSON.stringify(diag).slice(0, 6000);
     } catch { /* ignore diagnostics */ }
     throw new ctx.sdk.SkillError('post_failed', `publish button not found; candidates=${candidates}`);
   }

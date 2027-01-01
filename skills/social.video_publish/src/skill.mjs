@@ -1,4 +1,4 @@
-// skill: social.video_publish@0.2.20
+// skill: social.video_publish@0.2.21
 //
 // 用 runner 注入的持久 Chrome profile，把本地视频上传到 Facebook Reels / TikTok /
 // Instagram Reels / YouTube 之一。
@@ -34,9 +34,10 @@ import {
   shouldPublish,
 } from './params.mjs';
 import { getPlatform } from './platforms/index.mjs';
+import { detectChineseSubtitle } from './video_language.mjs';
 
 export const id = 'social.video_publish';
-export const version = '0.2.20';
+export const version = '0.2.21';
 
 const NAV_TIMEOUT_MAX = 45000;
 const PREVIEW_DIR_NAME = 'social-video-publish';
@@ -603,6 +604,16 @@ export async function execute({ params, ctx }) {
   assertReadableFile(options.videoPath, 'videoPath', VIDEO_MAX_BYTES, sdk);
   if (options.coverPath) {
     assertReadableFile(options.coverPath, 'coverPath', COVER_MAX_BYTES, sdk);
+  }
+  if (options.blockChineseVideo) {
+    const lang = await detectChineseSubtitle(options.videoPath, ctx, log);
+    if (lang.chinese) {
+      throw new sdk.SkillError(
+        'chinese_video_blocked',
+        `检测到中文口播/中文字幕/画面中文（"${lang.subtitle || 'zh'}"），已阻止发布；如确需发布请传 blockChineseVideo=false`,
+      );
+    }
+    if (lang.checked) log(ctx, 'info', `video language precheck passed (${lang.language || 'unknown'})`);
   }
 
   const deadline = Date.now() + options.timeoutMs;

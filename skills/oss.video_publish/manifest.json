@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "oss.video_publish",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "name": "OSS 每日视频拉取并发布四平台",
   "summary": "从 OSS（oss://yangboxi-static/sinoautocars/）按日期拉取视频与同名文案，调用 social.video_publish 发布到 Facebook/TikTok/Instagram/YouTube；按视频+平台去重，默认仅预览。",
   "description": "定时视频分发入口：1) 用阿里云 OSS REST 签名（无第三方 SDK）列出 oss://yangboxi-static/sinoautocars/ 下指定日期（默认 yesterday，北京时间）的 .mp4/.mov/.m4v/.webm 视频与 .txt/.md/.json 文案，下载到 downloadRoot/<YYYY-MM-DD>/（key 含日期优先，否则用 LastModified 转上海时区日期；跳过 zip 等无关文件，按 key+etag+size 去重）；2) 同一日期目录下的视频按同名文案文件（foo.txt / foo.caption.txt / captions.json / caption.txt / 文件名兜底）读取文案，逐个平台调用已安装的市场 skill social.video_publish（platform=facebook_reels/tiktok/instagram_reels/youtube，accountRef 分别取配置里的 facebook-main/tiktok-main/instagram-main/youtube-main，deleteVideoAfterPublish=false）；3) 发布状态写入 $OPS_HOME/state/oss-video-publish/published.json，已发布或 post_unknown 的 (视频, 平台) 跳过，上次 failed_retryable 的会重试；4) 任一平台返回 post_unknown 或 need_human 立即停止整个任务，不自动重试。默认 dryRun=true，只有显式传 dryRun=false 才真正发布（定时任务 input 里传 dryRun:false）。配置（OSS AccessKey/端点/下载目录/账号映射/代理）在 $OPS_HOME/secrets/oss-sinoautocars.json，600 权限，不进代码与日志。",

@@ -257,6 +257,7 @@ export function normalizeParams(raw) {
     visibility: normalizeVisibility(input.visibility, platform),
     sourceUrl: normalizeSourceUrl(input.sourceUrl),
     deleteVideoAfterPublish: asBoolean(input.deleteVideoAfterPublish, true, 'deleteVideoAfterPublish'),
+    blockChineseVideo: asBoolean(input.blockChineseVideo, true, 'blockChineseVideo'),
     timeoutMs,
     profileDir: asOptionalAbsolutePath(input.profileDir, 'profileDir'),
     artifactDir: asOptionalAbsolutePath(input.artifactDir, 'artifactDir'),

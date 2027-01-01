@@ -1,4 +1,4 @@
-// skill: oss.video_publish@0.1.0
+// skill: oss.video_publish@0.1.1
 //
 // 每天从 OSS（oss://yangboxi-static/sinoautocars/）按日期拉取视频和同名文案，
 // 再调用已安装的 social.video_publish skill 发布到 Facebook Reels / TikTok /
@@ -32,7 +32,7 @@ import {
 } from './oss.mjs';
 
 export const id = 'oss.video_publish';
-export const version = '0.1.0';
+export const version = '0.1.1';
 
 const PLATFORM_MAP = {
   facebook: 'facebook_reels',
@@ -215,7 +215,7 @@ export async function execute({ params, ctx }) {
       for (const platform of options.platforms) {
         if (signal?.aborted) throw new sdk.AbortError();
         const prev = rec[platform];
-        if (!options.force && prev && ['published', 'post_unknown'].includes(prev.status)) {
+        if (!options.force && prev && ['published', 'post_unknown', 'skipped_language'].includes(prev.status)) {
           result.results.push({ video: rel, platform, status: 'skipped', reason: prev.status });
           continue;
         }
@@ -257,6 +257,13 @@ export async function execute({ params, ctx }) {
           if (e?.name === 'AbortError') throw e;
           const code = e?.code || 'post_failed';
           const now = new Date().toISOString();
+          if (code === 'chinese_video_blocked') {
+            rec[platform] = { status: 'skipped_language', code, message: e.message || String(e), at: now };
+            writeJson(publishedPath, published);
+            result.results.push({ video: rel, platform, status: 'skipped_language', code, message: e.message || String(e) });
+            log(ctx, 'warn', `skipped (${code}): ${rel} ${e.message || e}`);
+            continue;
+          }
           if (code === 'need_human' || code === 'post_unknown') {
             rec[platform] = { status: code, message: e.message || String(e), at: now };
             writeJson(publishedPath, published);

@@ -123,6 +123,9 @@ export async function solveRecaptcha(ctx, page, options, artifactDir) {
   for (let round = 1; round <= maxRounds; round += 1) {
     if (!state.gridFrame) {
       if (state.checked || state.token) return { solved: true, rounds: round - 1 };
+      // 挑战框整体消失（通常页面已提交/跳转）：交给调用方复核页面结果
+      const recaptchaFrameAlive = page.frames().some((f) => /recaptcha|fbsbx\.com\/captcha/i.test(f.url()));
+      if (!state.anchorFrame && !recaptchaFrameAlive) return { solved: true, rounds: round - 1, navigated: true };
       if (state.anchorFrame) {
         await clickCaptchaAnchor(ctx, page, state.anchorFrame).catch(() => {});
         state = await waitCaptchaEntry(ctx, page, 8000);

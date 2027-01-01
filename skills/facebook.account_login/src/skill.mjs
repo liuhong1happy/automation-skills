@@ -29,7 +29,7 @@ import {
 import { captchaVisible, solveRecaptcha } from '../deps/core.recaptcha/src/recaptcha.mjs';
 
 export const id = 'facebook.account_login';
-export const version = '0.1.11';
+export const version = '0.1.12';
 
 const FB_ME_URL = 'https://www.facebook.com/me';
 const FB_LOGIN_URL = 'https://www.facebook.com/login';
@@ -363,7 +363,7 @@ async function loginFlow(page, ctx, options, deadline, result) {
     throw new ctx.sdk.SkillError('login_failed', `填写登录表单失败：${error?.message ?? error}`);
   }
 
-  const end = Math.min(deadline, Date.now() + SUBMIT_WAIT_MS);
+  let end = Math.min(deadline, Date.now() + SUBMIT_WAIT_MS);
   const challengeHold = {};
   let last = null;
   while (Date.now() < end) {
@@ -374,7 +374,10 @@ async function loginFlow(page, ctx, options, deadline, result) {
 
     const hasCaptcha = state.captchaDom || matchChallenge(text) || await captchaVisible(page).catch(() => false);
     if (hasCaptcha) {
-      if (await autoSolveCaptcha(ctx, page, options)) continue;
+      if (await autoSolveCaptcha(ctx, page, options)) {
+        end = Math.max(end, Date.now() + 20000);
+        continue;
+      }
       const held = await holdChallenge(page, ctx, options, challengeHold);
       if (!held.cleared) {
         result.status = 'need_human';
@@ -410,6 +413,7 @@ async function loginFlow(page, ctx, options, deadline, result) {
         result.screenshotPath = await screenshot(page, options.artifactDir, 'two-step.png', ctx);
         return result;
       }
+      end = Math.max(end, Date.now() + 20000);
       continue;
     }
     if (matchLoginError(text)) {
@@ -455,6 +459,23 @@ async function loginFlow(page, ctx, options, deadline, result) {
     }
   }
 
+  // 兜底：即使挑战处理耗时超过提交等待窗口，也再复核一次是否其实已登录成功
+  try {
+    const finalCheckDeadline = Math.max(deadline, Date.now() + 15000);
+    const finalChecked = await checkSession(page, ctx, finalCheckDeadline);
+    if (finalChecked.loggedIn) {
+      result.status = 'logged_in';
+      result.loggedIn = true;
+      result.profile = finalChecked.profile;
+      result.url = finalChecked.state?.url || page.url();
+      result.message = '登录成功并已通过 /me 复核';
+      result.screenshotPath = await screenshot(page, options.artifactDir, 'logged-in.png', ctx);
+      return result;
+    }
+  } catch (error) {
+    if (isAbort(error, ctx.sdk)) throw error;
+    log(ctx, 'warn', `final login recheck failed: ${error?.message ?? error}`);
+  }
   result.status = 'login_failed';
   result.errorCode = 'login_failed';
   result.message = `登录提交后 ${Math.round(SUBMIT_WAIT_MS / 1000)} 秒内未确认登录成功（当前 ${last?.url || page.url()}）`;

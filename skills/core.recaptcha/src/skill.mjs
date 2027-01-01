@@ -2,7 +2,7 @@
 import { captchaVisible, challengePresent, solveRecaptcha } from './recaptcha.mjs';
 
 export const id = 'core.recaptcha';
-export const version = '0.1.1';
+export const version = '0.1.2';
 export { captchaVisible, challengePresent, solveRecaptcha };
 
 export async function execute() {

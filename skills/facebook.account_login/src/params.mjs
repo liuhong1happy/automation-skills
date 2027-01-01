@@ -93,6 +93,7 @@ export function normalizeParams(raw) {
   const headless = asBoolean(input.headless, false, 'headless');
   const force = asBoolean(input.force, false, 'force');
   const leaveOpen = asBoolean(input.leaveOpen, false, 'leaveOpen');
+  const autoCaptcha = asBoolean(input.autoCaptcha, true, 'autoCaptcha');
 
   let commands = [];
   if (input.commands !== undefined && input.commands !== null) {
@@ -127,6 +128,7 @@ export function normalizeParams(raw) {
     headless,
     force,
     leaveOpen,
+    autoCaptcha,
     commands,
     verifySeconds,
     timeoutMs,

@@ -26,9 +26,10 @@ import {
   normalizeParams,
   parseProfileUrl,
 } from './params.mjs';
+import { captchaVisible, solveRecaptcha } from './recaptcha.mjs';
 
 export const id = 'facebook.account_login';
-export const version = '0.1.8';
+export const version = '0.1.9';
 
 const FB_ME_URL = 'https://www.facebook.com/me';
 const FB_LOGIN_URL = 'https://www.facebook.com/login';
@@ -296,6 +297,25 @@ async function persistFacebookCookies(page, ctx) {
   return true;
 }
 
+async function autoSolveCaptcha(ctx, page, options) {
+  if (options.autoCaptcha === false) return false;
+  try {
+    if (!(await captchaVisible(page))) return false;
+    const solved = await solveRecaptcha(ctx, page, options, options.artifactDir);
+    if (solved.solved) {
+      log(ctx, 'info', `reCAPTCHA solved by OCR in ${solved.rounds} round(s)`);
+      progress(ctx, 55, 'reCAPTCHA 已自动通过');
+      await waitMs(ctx, 1200);
+      return true;
+    }
+    log(ctx, 'warn', `reCAPTCHA not solved: ${solved.reason || 'unknown'}`);
+  } catch (error) {
+    if (isAbort(error, ctx.sdk)) throw error;
+    log(ctx, 'warn', `reCAPTCHA auto solve failed: ${error?.message ?? error}`);
+  }
+  return false;
+}
+
 async function loginFlow(page, ctx, options, deadline, result) {
   let creds = null;
   if (options.email && options.password) {
@@ -319,6 +339,9 @@ async function loginFlow(page, ctx, options, deadline, result) {
   await waitMs(ctx, 1500);
   let state = await readPage(page, ctx);
   if (state.captchaDom || matchChallenge(`${state.alertText}\n${state.bodyText}`)) {
+    if (await autoSolveCaptcha(ctx, page, options)) {
+      // 通过后继续正常登录流程
+    } else {
     const holdState = {};
     const held = await holdChallenge(page, ctx, options, holdState);
     if (!held.cleared) {
@@ -327,6 +350,7 @@ async function loginFlow(page, ctx, options, deadline, result) {
       result.message = '登录页出现验证挑战且等待人工超时';
       result.screenshotPath = await screenshot(page, options.artifactDir, 'login-challenge.png', ctx);
       return result;
+    }
     }
   }
 
@@ -349,6 +373,7 @@ async function loginFlow(page, ctx, options, deadline, result) {
     const text = `${state.alertText}\n${state.bodyText}`;
 
     if (state.captchaDom || matchChallenge(text)) {
+      if (await autoSolveCaptcha(ctx, page, options)) continue;
       const held = await holdChallenge(page, ctx, options, challengeHold);
       if (!held.cleared) {
         result.status = 'need_human';

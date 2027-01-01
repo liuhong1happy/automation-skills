@@ -27,12 +27,14 @@ import {
 } from './lib.mjs';
 
 export const id = 'jiji.listing_collect';
-export const version = '0.2.0';
+export const version = '0.2.1';
 
 const NAV_TIMEOUT_MAX = 45000;
 const MAX_ROUNDS = 25;
 const SCROLL_WAIT_MS = 1200;
 const REPLY_SETTLE_MS = 600;
+const CHALLENGE_WAIT_MS = 30000;
+const CHALLENGE_POLL_MS = 1500;
 
 const BLOCKED_RE = /captcha|verify you are human|are you a robot|access denied|just a moment|attention required|cf-challenge|请稍候|正在进行安全验证|正在验证您/i;
 
@@ -86,6 +88,26 @@ async function gotoPage(page, url, sdk, signal, deadline) {
       throw new sdk.SkillError('page_load_timeout', `page returned HTTP ${status}: ${url}`);
     }
   }
+}
+
+/**
+ * Cloudflare 的托管挑战页（「请稍候… / 正在进行安全验证」）通常在 JS 校验完成后
+ * 自动跳转；刚 domcontentloaded 就判 need_human 会误杀。这里在预算内轮询等待
+ * 挑战消失，超时仍被拦才由调用方抛 need_human（不点击/不绕过验证码）。
+ */
+async function waitForChallengeClear(page, sdk, signal, deadline) {
+  let snapshot = await snapshotPage(page, sdk, signal);
+  if (!snapshot.blocked) return snapshot;
+  const waitUntil = Math.min(Date.now() + CHALLENGE_WAIT_MS, deadline - 2000);
+  while (snapshot.blocked && Date.now() < waitUntil) {
+    try {
+      await sdk.abortable(sdk.sleep(CHALLENGE_POLL_MS), signal);
+    } catch (error) {
+      if (isAbortError(sdk, error)) throw error;
+    }
+    snapshot = await snapshotPage(page, sdk, signal);
+  }
+  return snapshot;
 }
 
 async function snapshotPage(page, sdk, signal) {
@@ -308,9 +330,9 @@ export async function execute({ params, ctx }) {
       for (let round = 0; round < MAX_ROUNDS && listings.length < maxItems; round += 1) {
         if (signal?.aborted) throw new sdk.AbortError();
 
-        const snapshot = await snapshotPage(page, sdk, signal);
+        const snapshot = await waitForChallengeClear(page, sdk, signal, deadline);
         if (snapshot.blocked) {
-          throw new sdk.SkillError('need_human', 'Jiji 返回人机验证/访问受限页面，请人工处理后重试');
+          throw new sdk.SkillError('need_human', 'Jiji 返回人机验证/访问受限页面（已等待自动校验），请人工处理后重试');
         }
 
         const beforeRound = listings.length;
@@ -335,9 +357,9 @@ export async function execute({ params, ctx }) {
           if (isAbortError(sdk, error)) throw error;
         }
 
-        const afterScroll = await snapshotPage(page, sdk, signal);
+        const afterScroll = await waitForChallengeClear(page, sdk, signal, deadline);
         if (afterScroll.blocked) {
-          throw new sdk.SkillError('need_human', 'Jiji 返回人机验证/访问受限页面，请人工处理后重试');
+          throw new sdk.SkillError('need_human', 'Jiji 返回人机验证/访问受限页面（已等待自动校验），请人工处理后重试');
         }
         const before = listings.length;
         addListings(listings, seen, afterScroll.items, maxItems);

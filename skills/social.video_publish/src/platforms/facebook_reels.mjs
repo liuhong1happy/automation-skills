@@ -96,5 +96,25 @@ export const config = {
 /** Facebook 不需要额外的前置点击。 */
 export async function prepare() {}
 
+/**
+ * 新版 Reels 编辑器在填完文案后还有一步或两步向导（Next），
+ * 发布按钮在最后一页；这里循环点 Next 直到出现 Publish/Post，或没有 Next。
+ */
+export async function afterCaption({ page, firstVisible, sleep, log }) {
+  for (let step = 0; step < 4; step += 1) {
+    const publish = await firstVisible(page, config.selectors.publish, 800);
+    if (publish) return;
+    const next = await firstVisible(page, config.selectors.advance, 2500);
+    if (!next) return;
+    try {
+      await next.click({ timeout: 6000 });
+    } catch {
+      await next.evaluate((el) => el.click()).catch(() => {});
+    }
+    log('info', `facebook reels: clicked Next (step ${step + 1})`);
+    await sleep(3000);
+  }
+}
+
 /** Facebook 点击发布后通常没有二次确认。 */
 export async function confirmPublish() {}

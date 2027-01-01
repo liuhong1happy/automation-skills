@@ -59,8 +59,11 @@ export const config = {
       // 必须先按 aria-label / 精确文本匹配真正的发布按钮，不能用宽泛 :has-text("Post")。
       'div[role="button"][aria-label="Post"]',
       'div[role="button"][aria-label="Publish"]',
+      'div[role="button"][aria-label="发布"]',
+      'div[role="button"][aria-label="發佈"]',
       'button[aria-label="Post"]',
       'button[aria-label="Publish"]',
+      'button[aria-label="发布"]',
       'div[role="button"]:text-is("Post")',
       'button:text-is("Post")',
       'div[role="button"]:text-is("Publish")',

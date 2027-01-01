@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "auto24.listing_publish",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "name": "AUTO24 卖车回电线索",
   "summary": "在 AUTO24（ci/ma/sn/za）填写 Sell Your Car 回电表单，默认仅预览；这是卖车回电线索，不是公开车源广告。",
   "description": "AUTO24.ci / AUTO24.ma / AUTO24.sn / AUTO24.co.za 使用同一套 React SPA（ant-select 两步表单）：第 1 步选择品牌、车型、年份、里程区间、变速箱、燃料、车况；第 2 步填写联系人姓名、国际电话国家码 + 号码，点击 GET A CALLBACK 提交回电线索（POST <api>/api/selling-cars）。重要：这不是公开车源广告，站点会电话联系；auto24.rw 是另一套 Next.js 表单且明确拒绝首次登记在海外的车辆，因此不在支持范围。dryRun 默认 true：填完两步并截图到 artifactDir（step1.png / step1-filled.png / step2-filled.png / preview.png），绝不提交；显式 dryRun=false 才点击 GET A CALLBACK，2xx 算成功，4xx 抛 submit_failed，其余/超时抛 post_unknown。不要求登录；使用 accountRef 对应的持久 Chrome profile（默认 auto24<site>-main）。电话必须带国际区号（如 +8613648091632），skill 会自动切换 intl-tel-input 国家码并校验。错误码：invalid_params / browser_launch_failed / page_load_timeout / form_not_ready / option_not_found / phone_invalid / submit_failed / post_unknown。",

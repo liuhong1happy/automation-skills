@@ -21,7 +21,7 @@ import {
 } from './lib.mjs';
 
 export const id = SKILL_ID;
-export const version = '0.1.2';
+export const version = '0.1.3';
 
 const FORM_WAIT_MS = 30000;
 const STEP2_WAIT_MS = 20000;
@@ -266,7 +266,21 @@ async function selectField(page, ctx, { placeholderRe, label, choose, deadline, 
     }
     await sleep(ctx, 1200);
   }
-  const options = await readOptions(page, ctx);
+  let options = await readOptions(page, ctx);
+  if (search && options.length === 0) {
+    // 输入搜索词后无匹配（如站点写 "RAV 4"、车源带 "Rav4"）：清空搜索读取全量列表再本地归一匹配。
+    try {
+      const select = page.locator('.ant-select').filter({ hasText: placeholderRe }).first();
+      const input = select.locator('input').first();
+      if ((await input.count()) > 0) {
+        await input.fill('', { timeout: 3000 }).catch(() => {});
+        await sleep(ctx, 900);
+        options = await readOptions(page, ctx);
+      }
+    } catch (error) {
+      if (isAbort(error, ctx.sdk)) throw error;
+    }
+  }
   if (options.length === 0) {
     throw new ctx.sdk.SkillError('option_not_found', `${label} 下拉没有选项`);
   }
@@ -283,11 +297,17 @@ async function selectField(page, ctx, { placeholderRe, label, choose, deadline, 
 }
 
 function pickByNormalized(options, wanted) {
+  const compact = (v) => normalized(v).replace(/\s+/g, '');
   const target = normalized(wanted);
+  const targetCompact = compact(wanted);
   if (!target) return options[0];
-  const exact = options.find((item) => normalized(item) === target);
+  const exact = options.find((item) => normalized(item) === target || compact(item) === targetCompact);
   if (exact) return exact;
-  const contains = options.find((item) => normalized(item).includes(target) || target.includes(normalized(item)));
+  const contains = options.find((item) => {
+    const n = normalized(item);
+    const c = compact(item);
+    return n.includes(target) || target.includes(n) || c.includes(targetCompact) || targetCompact.includes(c);
+  });
   return contains || null;
 }
 

@@ -25,12 +25,12 @@ import {
 } from './params.mjs';
 
 export const id = 'social.fb_login';
-export const version = '0.1.1';
+export const version = '0.1.2';
 
 const NAV_TIMEOUT_MAX = 45000;
 const POLL_MS = 1800;
 const CHALLENGE_POLL_MS = 1500;
-const LOGIN_POPUP_WAIT_MS = 15000;
+const LOGIN_POPUP_WAIT_MS = 45000;
 
 function isAbort(error, sdk) {
   return error instanceof sdk.AbortError || error?.name === 'AbortError';
@@ -143,29 +143,44 @@ async function loggedInByCookie(page, platform, ctx) {
   return hasPlatformSessionCookie(platform, cookies);
 }
 
-/** 在平台页面点击 Facebook 登录入口（不依赖固定 DOM 层级）。 */
+/** 在平台页面点击 Facebook 登录入口（优先真实鼠标点击，失败再 DOM click 兜底）。 */
 async function clickFacebookLogin(page, platform, ctx) {
   const cfg = PLATFORMS[platform];
-  const clicked = await ctx.sdk.abortable(
-    page.evaluate(({ src, flags }) => {
-      const re = new RegExp(src, flags);
-      const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim();
-      const els = [...document.querySelectorAll('button, a, [role="button"], div, span')]
-        .filter((el) => {
-          const r = el.getBoundingClientRect();
-          if (r.width <= 0 || r.height <= 0) return false;
-          const t = clean(el.innerText);
-          return t.length > 0 && t.length <= 60 && re.test(t);
-        })
-        .sort((a, b) => clean(a.innerText).length - clean(b.innerText).length);
-      const target = els[0];
-      if (!target) return false;
-      const clickable = target.closest('button, a, [role="button"]') || target;
-      clickable.click();
-      return true;
-    }, { src: cfg.facebookLoginText.source, flags: cfg.facebookLoginText.flags }),
-    ctx.signal,
-  );
+  let clicked = false;
+  try {
+    await ctx.sdk.abortable(
+      page.getByText(cfg.facebookLoginText).last().click({ force: true, timeout: 8000, noWaitAfter: true }),
+      ctx.signal,
+    );
+    clicked = true;
+  } catch (error) {
+    if (isAbort(error, ctx.sdk)) throw error;
+    const msg = String(error?.message ?? error);
+    if (/Execution context was destroyed|navigat|Target closed|Popup/i.test(msg)) clicked = true;
+    log(ctx, 'warn', `Playwright click Facebook login failed: ${msg.slice(0, 160)}`);
+  }
+  if (!clicked) {
+    clicked = await ctx.sdk.abortable(
+      page.evaluate(({ src, flags }) => {
+        const re = new RegExp(src, flags);
+        const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+        const els = [...document.querySelectorAll('button, a, [role="button"], div, span')]
+          .filter((el) => {
+            const r = el.getBoundingClientRect();
+            if (r.width <= 0 || r.height <= 0) return false;
+            const t = clean(el.innerText);
+            return t.length > 0 && t.length <= 60 && re.test(t);
+          })
+          .sort((a, b) => clean(a.innerText).length - clean(b.innerText).length);
+        const target = els[0];
+        if (!target) return false;
+        const clickable = target.closest('button, a, [role="button"]') || target;
+        clickable.click();
+        return true;
+      }, { src: cfg.facebookLoginText.source, flags: cfg.facebookLoginText.flags }),
+      ctx.signal,
+    );
+  }
   if (!clicked) throw new ctx.sdk.SkillError('selector_timeout', `没有找到 ${platform} 的 Facebook 登录入口`);
 }
 

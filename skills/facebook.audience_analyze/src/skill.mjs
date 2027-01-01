@@ -38,7 +38,7 @@ import { inferCountry } from './country.mjs';
 import { extractContact, inferLanguage } from './contact.mjs';
 
 export const id = 'facebook.audience_analyze';
-export const version = '0.2.10';
+export const version = '0.2.11';
 
 const NAV_TIMEOUT_MAX = 45000;
 const WAIT_FIRST_ARTICLE_MS = 15000;
@@ -393,7 +393,7 @@ async function readSessionState(page, ctx) {
         loginText: /log in to facebook|you must log in|登录 facebook|登录以继续|iniciar sesión|войти в facebook|connectez-vous à facebook/.test(body),
         unavailable: /this content isn't available|content not available|该内容暂时无法显示|内容暂时无法显示|you don't have permission|无权查看/.test(body),
         blocked: /temporarily blocked|we limit how often|unusual activity|account has been (?:locked|disabled|suspended)|temporarily restricted|操作过于频繁|账号已被限制|账号已被锁定|确认你是真人|安全检查/.test(body),
-        emptyList: /not following anyone|aren't following anyone|no friends to show|no one to show|还没有关注|未关注任何人|还没有好友|暂无好友/.test(body),
+        emptyList: /not following anyone|aren't following anyone|no friends to show|no one to show|when you have friend requests or suggestions|suggestions, you'll see them here|还没有关注|未关注任何人|还没有好友|暂无好友/.test(body),
       };
     }),
     ctx.signal,
@@ -1085,13 +1085,18 @@ export async function execute({ params, ctx }) {
               + 'check the login state and suggestions visibility in the persistent profile',
           );
         }
-        throw new sdk.SkillError(
-          'no_data_found',
-          `no suggested people could be read for account ${accountRef}; `
-            + (listState?.emptyList
-              ? 'the account has no suggestions right now'
-              : 'the page layout may have changed'),
-        );
+        if (listState?.emptyList) {
+          // 账号当前没有推荐好友（页面明确提示为空）是正常结果，不算失败；
+          // 下游按 0 候选 skip，避免整条拓关系调度被标 failed。
+          log(ctx, 'info', `account ${accountRef} has no friend suggestions right now`);
+          skipped.push({ stage: 'person', target: 'suggested', reason: 'no_suggestions' });
+        } else {
+          throw new sdk.SkillError(
+            'no_data_found',
+            `no suggested people could be read for account ${accountRef}; `
+              + 'the page layout may have changed',
+          );
+        }
       }
     } else {
       const kinds = source === 'both' ? ['following', 'friends'] : [source];
@@ -1162,13 +1167,17 @@ export async function execute({ params, ctx }) {
         if (Date.now() >= deadline) {
           throw new sdk.SkillError('page_load_timeout', 'run timed out while reading the audience list');
         }
-        throw new sdk.SkillError(
-          'no_data_found',
-          `no people could be read from the ${source} list of account ${accountRef}; `
-            + (listState?.emptyList
-              ? 'the account has no following/friends yet'
-              : 'the page layout may have changed'),
-        );
+        if (listState?.emptyList) {
+          // 账号没有关注/好友列表是正常空结果，由下游按 0 候选 skip。
+          log(ctx, 'info', `account ${accountRef} has an empty ${source} list`);
+          skipped.push({ stage: 'list', target: source, reason: 'empty_list' });
+        } else {
+          throw new sdk.SkillError(
+            'no_data_found',
+            `no people could be read from the ${source} list of account ${accountRef}; `
+              + 'the page layout may have changed',
+          );
+        }
       }
     }
 

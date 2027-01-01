@@ -1,6 +1,6 @@
-// facebook.reels_list@0.1.0：只读检查当前账号个人主页 Reels 列表。
+// facebook.reels_list@0.1.1：只读检查当前账号个人主页 Reels 列表。
 export const id = 'facebook.reels_list';
-export const version = '0.1.0';
+export const version = '0.1.1';
 
 const sleep = (ctx, ms) => ctx.sdk.abortable(ctx.sdk.sleep(ms), ctx.signal);
 
@@ -10,6 +10,7 @@ export async function execute({ params, ctx }) {
   const accountRef = typeof p.accountRef === 'string' && p.accountRef.trim() ? p.accountRef.trim() : 'facebook-main';
   const limit = Number.isInteger(p.limit) && p.limit > 0 ? Math.min(p.limit, 100) : 20;
   const scrolls = Number.isInteger(p.scrolls) && p.scrolls >= 0 ? Math.min(p.scrolls, 10) : 3;
+  const inspect = Number.isInteger(p.inspect) && p.inspect >= 0 ? Math.min(p.inspect, 10) : 0;
   const profileDir = sdk.ensureProfileDir(accountRef);
   let handle = null;
   try {
@@ -52,6 +53,23 @@ export async function execute({ params, ctx }) {
       reels.push({ href, label: l.label || '' });
       if (reels.length >= limit) break;
     }
+    const detail = [];
+    for (let i = 0; i < Math.min(inspect, reels.length); i += 1) {
+      const href = reels[i].href;
+      if (!/\/reel\/[^/]+/.test(href)) continue;
+      try {
+        await sdk.abortable(page.goto(href, { waitUntil: 'domcontentloaded', timeout: 45000 }), signal);
+        await sleep(ctx, 4000);
+        const info = await sdk.abortable(page.evaluate(() => {
+          const clean = (v) => String(v || '').replace(/\s+/g, ' ').trim();
+          const timeEls = [...document.querySelectorAll('a[href] span, time, abbr')].map((el) => clean(el.innerText)).filter((t) => /\d{4}|ago|小时前|分钟前|昨天|月|日/.test(t)).slice(0, 5);
+          return { url: location.href, title: document.title, text: clean(document.body?.innerText || '').slice(0, 1200), timeHints: timeEls };
+        }), signal);
+        detail.push({ href, ...info });
+      } catch (error) {
+        detail.push({ href, error: String(error?.message ?? error).slice(0, 200) });
+      }
+    }
     return {
       status: 'ok',
       accountRef,
@@ -60,6 +78,7 @@ export async function execute({ params, ctx }) {
       title: data.title,
       totalReels: reels.length,
       reels,
+      detail,
       text: data.text,
       checkedAt: new Date().toISOString(),
     };

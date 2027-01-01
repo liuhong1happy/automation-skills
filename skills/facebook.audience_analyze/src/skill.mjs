@@ -38,7 +38,7 @@ import { inferCountry } from './country.mjs';
 import { extractContact, inferLanguage } from './contact.mjs';
 
 export const id = 'facebook.audience_analyze';
-export const version = '0.2.11';
+export const version = '0.2.12';
 
 const NAV_TIMEOUT_MAX = 45000;
 const WAIT_FIRST_ARTICLE_MS = 15000;
@@ -1085,18 +1085,11 @@ export async function execute({ params, ctx }) {
               + 'check the login state and suggestions visibility in the persistent profile',
           );
         }
-        if (listState?.emptyList) {
-          // 账号当前没有推荐好友（页面明确提示为空）是正常结果，不算失败；
-          // 下游按 0 候选 skip，避免整条拓关系调度被标 failed。
-          log(ctx, 'info', `account ${accountRef} has no friend suggestions right now`);
-          skipped.push({ stage: 'person', target: 'suggested', reason: 'no_suggestions' });
-        } else {
-          throw new sdk.SkillError(
-            'no_data_found',
-            `no suggested people could be read for account ${accountRef}; `
-              + 'the page layout may have changed',
-          );
-        }
+        // 已确认登录正常、页面未 blocked，只是本轮没有可读到的推荐好友：
+        // 视为 0 候选的空结果，由下游 skip（no_grow_candidates），不算调度失败。
+        log(ctx, 'warn', `no suggested people read for account ${accountRef}`
+          + (listState?.emptyList ? ' (page reports empty list)' : ' (page layout may have changed)'));
+        skipped.push({ stage: 'person', target: 'suggested', reason: 'no_suggestions' });
       }
     } else {
       const kinds = source === 'both' ? ['following', 'friends'] : [source];
@@ -1167,17 +1160,10 @@ export async function execute({ params, ctx }) {
         if (Date.now() >= deadline) {
           throw new sdk.SkillError('page_load_timeout', 'run timed out while reading the audience list');
         }
-        if (listState?.emptyList) {
-          // 账号没有关注/好友列表是正常空结果，由下游按 0 候选 skip。
-          log(ctx, 'info', `account ${accountRef} has an empty ${source} list`);
-          skipped.push({ stage: 'list', target: source, reason: 'empty_list' });
-        } else {
-          throw new sdk.SkillError(
-            'no_data_found',
-            `no people could be read from the ${source} list of account ${accountRef}; `
-              + 'the page layout may have changed',
-          );
-        }
+        // 登录正常但列表为空/读不到人：按 0 候选空结果处理，下游 skip，不算失败。
+        log(ctx, 'warn', `no people read from the ${source} list of account ${accountRef}`
+          + (listState?.emptyList ? ' (empty list)' : ' (page layout may have changed)'));
+        skipped.push({ stage: 'list', target: source, reason: 'no_people' });
       }
     }
 

@@ -269,8 +269,10 @@ export async function solveTurnstile(ctx, page, options = {}) {
       }
     } catch { /* ignore */ }
   }
+  const ocrText = parsed?.text || '';
+  const wantsCheckbox = Boolean(parsed) && /复选框|checkbox|verify you are human|请验证您是真人|安全验证/i.test(ocrText);
   const isCheckboxWidget = frameBox && frameBox.height <= 120 && frameBox.width >= frameBox.height * 1.5;
-  if (isCheckboxWidget) {
+  if (isCheckboxWidget && wantsCheckbox) {
     const pageX = Math.min(Math.max(frameBox.x + Math.min(30, frameBox.width * 0.12), 1), viewport.width - 1);
     const pageY = Math.min(Math.max(frameBox.y + frameBox.height / 2, 1), viewport.height - 1);
     if (fullScreen && frameWin) {
@@ -414,11 +416,12 @@ export async function settleChallenge(ctx, page, options = {}) {
     if (!challenged) return { cleared: true, clicks };
     const now = Date.now();
     if (clicks < maxClicks && now >= nextClickAt) {
-      clicks += 1;
-      try { await solveTurnstile(ctx, page, options); } catch (error) {
+      let clicked = false;
+      try { clicked = await solveTurnstile(ctx, page, options); } catch (error) {
         if (isAbort(sdk, error)) throw error;
         log(ctx, 'warn', `Turnstile OCR click failed: ${error?.message ?? error}`);
       }
+      if (clicked) clicks += 1;
       nextClickAt = Date.now() + clickWaitMs;
     }
     if (clicks >= maxClicks && Date.now() >= nextClickAt + finalWaitMs) {

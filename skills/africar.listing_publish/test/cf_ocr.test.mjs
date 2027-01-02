@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseServerAddress, parseTurnstileReply, buildOcrRequest } from '../src/cf_ocr.mjs';
+import { TURNSTILE_PROMPT, parseTurnstileReply } from '../deps/core.cloudflare/src/cloudflare.mjs';
+import { parseServerAddress, buildOcrRequest } from '../deps/core.cloudflare/deps/core.ocr/src/ocr.mjs';
 
 test('parseServerAddress reads server from ~/.ops/config.toml text', () => {
   assert.equal(parseServerAddress('server = "https://automation.17ued.top/"\nname = "x"'), 'https://automation.17ued.top');
@@ -18,7 +19,7 @@ test('parseTurnstileReply parses normalized click coordinates and text', () => {
 });
 
 test('buildOcrRequest encodes image data url and prompt', () => {
-  const body = buildOcrRequest('AAAA', 'image/png');
+  const body = buildOcrRequest('AAAA', 'image/png', TURNSTILE_PROMPT);
   assert.equal(body.image, 'data:image/png;base64,AAAA');
   assert.equal(body.jsonMode, true);
   assert.ok(body.prompt.includes('Turnstile'));

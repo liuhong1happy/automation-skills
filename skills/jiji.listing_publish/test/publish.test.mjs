@@ -53,7 +53,7 @@ const codeIs = (code) => (error) => error.code === code;
 
 test('identity: id and version match the package', () => {
   assert.equal(id, 'jiji.listing_publish');
-  assert.equal(version, '0.2.0');
+  assert.equal(version, '0.2.1');
 });
 
 test('parseJijiUrl 只放行 jiji.ng / www.jiji.ng', () => {

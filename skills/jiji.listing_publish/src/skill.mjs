@@ -1,4 +1,4 @@
-// skill: jiji.listing_publish@0.2.0
+// skill: jiji.listing_publish@0.2.1
 //
 // 用 jiji-main 的持久 profile 在 jiji.ng 发布车源，走站点的两页向导：
 //   - 第 1 页 /add-free-ad.html：类目 Cars -> "Choose, how to sell your car"
@@ -23,6 +23,7 @@
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { settleChallenge as settleCloudflareChallenge } from '../deps/core.cloudflare/src/cloudflare.mjs';
 
 import {
   IMAGE_MAX_BYTES,
@@ -44,7 +45,7 @@ import {
 } from './lib.mjs';
 
 export const id = 'jiji.listing_publish';
-export const version = '0.2.0';
+export const version = '0.2.1';
 
 const NAV_TIMEOUT_MAX = 45000;
 const CONFIRM_TIMEOUT_MAX = 30000;
@@ -156,32 +157,16 @@ async function rejectIfRateLimited(page, sdk, signal) {
   }
 }
 
-/** Cloudflare 验证页最多等 15s；过不去交人工（不是 rate_limited，也不是可重试失败）。 */
+/** Cloudflare / Turnstile 验证：通过依赖 core.cloudflare 自动 OCR 定位并点击，失败回退 need_human。 */
 async function settleChallenge(page, sdk, signal, deadline) {
-  const started = Date.now();
-  await sdk.abortable(sdk.sleep(300), signal);
-  while (Date.now() < deadline) {
-    let text = '';
-    try {
-      text = await sdk.abortable(
-        page.evaluate(() => (document.body?.innerText || '').slice(0, 2000)),
-        signal,
-      );
-    } catch (error) {
-      if (isAbortError(sdk, error)) throw error;
-      text = '';
-    }
-    if (!CHALLENGE_RE.test(text)) return;
-    if (Date.now() - started >= CHALLENGE_GRACE_MS) {
-      throw new sdk.SkillError(
-        'need_human',
-        `Jiji Cloudflare 验证页超过 ${Math.round(CHALLENGE_GRACE_MS / 1000)}s 未通过；`
-          + '请在有头 Chrome 里手动完成验证后重跑',
-      );
-    }
-    await sdk.abortable(sdk.sleep(1000), signal);
-  }
-  throw new sdk.SkillError('need_human', 'Jiji Cloudflare 验证页未通过（执行预算耗尽）');
+  const ctx = { sdk, signal, log: () => {} };
+  await settleCloudflareChallenge(ctx, page, {
+    deadline,
+    firstClickMs: 4000,
+    clickWaitMs: 12000,
+    finalWaitMs: 8000,
+    maxClicks: 3,
+  });
 }
 
 async function gotoPage(page, url, sdk, signal, deadline) {

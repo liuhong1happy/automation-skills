@@ -24,6 +24,7 @@ import {
   parseProductJsonLd,
   toAutochekItem,
 } from './lib.mjs';
+import { settleChallenge as settleCloudflareChallenge } from '../deps/core.cloudflare/src/cloudflare.mjs';
 
 export const id = 'autochek.listing_collect';
 export const version = '0.1.0';

@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
   "id": "megebeya.listing_collect",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "name": "Megebeya 埃塞俄比亚车源采集",
   "summary": "只读采集 megebeya.com（埃塞俄比亚 WordPress）二手车列表 /ad_condition/used-cars/，可分页并只读补详情，输出统一市场信号 items[]（ETB）",
-  "description": "只读采集 megebeya.com（埃塞俄比亚车辆分类网站）在售车源：直连 fetch（Node 内置），不登录、不发帖、不提交任何表单、不绕过验证码。默认打开 https://megebeya.com/ad_condition/used-cars/ 列表页（支持 url / urls[]，最多 20 个），按 <div class=\"col-... category-grid-box-1-wrap\"> 卡片抽取：详情链接（/ad/{slug}/）、标题、价格（Birr → ETB，Negotiable 标记）、年份、车况（Used Cars / Brand New）、变速箱、类型（Sell/Buy → relationType）、发布日期、卖家类型（Broker/Owner）、公开联系电话、图片。列表分页使用 WordPress /ad_condition/<分类>/page/N/，从 URL 自带页码起算最多翻到 maxPages 页；includeDetails=true（默认）时逐条只读打开详情页 /ad/{slug}/ 补充描述（text）、城市（Addis Ababa 等）、里程、车身类型、排量、燃料、颜色、JSON-LD datePublished，单条详情失败只记 warn 不影响列表结果；也支持直接传入详情页 URL 抓取单条车源。\n\n输出：{ site:'megebeya', url, urls, pages, items[], count }。items[] 每条：{site:'megebeya', sourceType:'listing', url, postedAt, authorName:null, authorUrl:null, countryCode:'ET', language:'en', text(详情描述或标题), title, brand, model, year, price(数值), currency:'ETB', condition, relationType, confidence, evidenceUrl, raw{site,domain,listingId,city,mileage,transmission,fuel,bodyType,engineSize,color,sellerType,phone,priceText,priceType,postedAtText,featured,imageUrl,description,detailFetched}}。价格无法解析（Contact Seller 等）时 price/currency 为 null；缺失字段一律 null 不编造；relationType 优先用卡片 Type 字段（Sell → sell，Buy/Wanted → buy），否则默认 sell，命中 wanted/buying/looking for/needed 判 buy，批发/整柜等判 procurement。0 条结果（No ads found 等空页面）返回 count=0，不报错。\n\n错误码：invalid_params（参数类型错误、urls 超过 20 个）、url_not_allowed（非 megebeya.com/www.megebeya.com 主机、非 /ad_condition/... 或 /ad/{slug}/ 路径、带凭据或非默认端口、重定向到站外）、page_load_timeout（请求超时、网络失败、HTTP 4xx/5xx 非 401/403/429）、selector_timeout（列表页找不到车源卡片且无空结果提示，疑似结构变化；详情页结构异常）、need_human（HTTP 401/403 或页面出现 Just a moment/验证/访问拦截）、rate_limited（HTTP 429 或限流提示）。headless 为兼容统一调度参数而保留，本 skill 直连 fetch 不启动浏览器。",
+  "description": "只读采集 megebeya.com（埃塞俄比亚车辆分类网站）在售车源：直连 fetch（Node 内置），不登录、不发帖、不提交任何表单、不绕过验证码。默认打开 https://megebeya.com/ad_condition/used-cars/ 列表页（支持 url / urls[]，最多 20 个），按 <div class=\"col-... category-grid-box-1-wrap\"> 卡片抽取：详情链接（/ad/{slug}/）、标题、价格（Birr → ETB，Negotiable 标记）、年份、车况（Used Cars / Brand New）、变速箱、类型（Sell/Buy → relationType）、发布日期、卖家类型（Broker/Owner）、公开联系电话、图片。列表分页使用 WordPress /ad_condition/<分类>/page/N/，从 URL 自带页码起算最多翻到 maxPages 页；includeDetails=true（默认）时逐条只读打开详情页 /ad/{slug}/ 补充描述（text）、城市（Addis Ababa 等）、里程、车身类型、排量、燃料、颜色、JSON-LD datePublished，单条详情失败只记 warn 不影响列表结果；也支持直接传入详情页 URL 抓取单条车源。\n\n输出：{ site:'megebeya', url, urls, pages, items[], count }。items[] 每条：{site:'megebeya', sourceType:'listing', url, postedAt, authorName:null, authorUrl:null, countryCode:'ET', language:'en', text(详情描述或标题), title, brand, model, year, price(数值), currency:'ETB', condition, relationType, confidence, evidenceUrl, raw{site,domain,listingId,city,mileage,transmission,fuel,bodyType,engineSize,color,sellerType,phone,priceText,priceType,postedAtText,featured,imageUrl,description,detailFetched}}。价格无法解析（Contact Seller 等）时 price/currency 为 null；缺失字段一律 null 不编造；relationType 优先用卡片 Type 字段（Sell → sell，Buy/Wanted → buy），否则默认 sell，命中 wanted/buying/looking for/needed 判 buy，批发/整柜等判 procurement。0 条结果（No ads found 等空页面）返回 count=0，不报错。\n\n错误码：invalid_params（参数类型错误、urls 超过 20 个）、url_not_allowed（非 megebeya.com/www.megebeya.com 主机、非 /ad_condition/... 或 /ad/{slug}/ 路径、带凭据或非默认端口、重定向到站外）、page_load_timeout（请求超时、网络失败、HTTP 4xx/5xx 非 401/403/429）、selector_timeout（列表页找不到车源卡片且无空结果提示，疑似结构变化；详情页结构异常）、need_human（HTTP 401/403 或页面出现 Just a moment/验证/访问拦截）、rate_limited（HTTP 429 或限流提示）。headless 为兼容统一调度参数而保留，本 skill 直连 fetch 不启动浏览器。 Cloudflare 403/挑战页时用 core.cloudflare 浏览器回退自动验证并抓取。",
   "icon": "icon.svg",
   "category": "collect",
   "tags": [
@@ -132,5 +132,8 @@
     "icon.svg",
     "src/lib.mjs",
     "src/skill.mjs"
-  ]
+  ],
+  "dependencies": {
+    "core.cloudflare": "^0.1.0"
+  }
 }

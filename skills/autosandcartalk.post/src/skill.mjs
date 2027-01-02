@@ -30,6 +30,7 @@
 import path from 'node:path';
 
 import { loadSiteCredentials } from './login.mjs';
+import { settleChallenge as settleCloudflareChallenge } from '../deps/core.cloudflare/src/cloudflare.mjs';
 
 const SITE = 'autosandcartalk.com';
 const ALLOWED_HOSTS = new Set(['autosandcartalk.com', 'www.autosandcartalk.com']);

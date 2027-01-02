@@ -22,6 +22,7 @@ import {
   parseListingHtml,
   toCarlotsItem,
 } from './lib.mjs';
+import { fetchWithBrowserFallback } from '../deps/core.cloudflare/src/cloudflare.mjs';
 
 export const id = 'carlots.listing_collect';
 export const version = '0.1.0';
@@ -99,7 +100,9 @@ async function fetchHtml(url, { deadline, signal, sdk }) {
     throw new sdk.SkillError('rate_limited', `page returned HTTP 429: ${url}`);
   }
   if (response.status === 403) {
-    throw new sdk.SkillError('need_human', `page returned HTTP 403 (人机验证/访问受限): ${url}`);
+    return (await fetchWithBrowserFallback({ sdk, signal, log: () => {} }, url, {
+      profile: 'carlots-main', deadline,
+    })).html;
   }
   if (response.status === 404) {
     throw new sdk.SkillError('page_load_timeout', `page returned HTTP 404: ${url}`);
@@ -109,7 +112,13 @@ async function fetchHtml(url, { deadline, signal, sdk }) {
   }
 
   try {
-    return await sdk.abortable(response.text(), combined);
+    const text = await sdk.abortable(response.text(), combined);
+    if (/just a moment|checking your browser|verify you are human|attention required|cf-challenge|ddos-guard|access denied/i.test(text.slice(0, 4000))) {
+      return (await fetchWithBrowserFallback({ sdk, signal, log: () => {} }, url, {
+        profile: 'carlots-main', deadline,
+      })).html;
+    }
+    return text;
   } catch (error) {
     if (signal?.aborted) throw error;
     if (error?.name === 'AbortError' || error?.name === 'TimeoutError') {

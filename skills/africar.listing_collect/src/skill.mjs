@@ -25,6 +25,7 @@ import {
   normalizeParams,
   toAfricarItem,
 } from './lib.mjs';
+import { settleChallenge as settleCloudflareChallenge } from '../deps/core.cloudflare/src/cloudflare.mjs';
 
 export const id = 'africar.listing_collect';
 export const version = '0.2.0';

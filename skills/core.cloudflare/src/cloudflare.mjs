@@ -291,6 +291,68 @@ export async function solveTurnstile(ctx, page, options = {}) {
  * options: { deadline, firstClickMs=5000, clickWaitMs=15000, finalWaitMs=10000, maxClicks=3 }
  * 超时抛 SkillError('need_human')，错误对象上带 cloudflareChallenge=true。
  */
+
+/**
+ * 纯 HTTP 抓取 skill 的浏览器回退：打开持久 Chrome 页面，自动处理 Cloudflare/Turnstile，
+ * 返回渲染后的 HTML。调用方在 HTTP 403/挑战页时使用。
+ */
+export async function fetchWithBrowserFallback(ctx, url, options = {}) {
+  const { sdk, signal } = ctx;
+  if (typeof sdk?.launchChrome !== 'function') {
+    throw new sdk.SkillError('need_human', `browser fallback unavailable for blocked page: ${url}`);
+  }
+  const profile = options.profile || 'cloudflare-collect';
+  const profileDir = typeof sdk.ensureProfileDir === 'function'
+    ? sdk.ensureProfileDir(profile)
+    : options.profileDir;
+  const deadline = options.deadline ?? (Date.now() + (options.timeoutMs ?? 120000));
+  let handle = null;
+  try {
+    handle = await sdk.abortable(
+      sdk.launchChrome({ profileDir, headless: options.headless === true }),
+      signal,
+    );
+    const page = handle.page
+      ?? handle.context?.pages?.()[0]
+      ?? await sdk.abortable(handle.context.newPage(), signal);
+    const navTimeout = Math.max(5000, Math.min(45000, deadline - Date.now()));
+    await sdk.abortable(
+      page.goto(url, { waitUntil: 'domcontentloaded', timeout: navTimeout }),
+      signal,
+    );
+    await settleChallenge(ctx, page, {
+      deadline: Math.min(deadline, Date.now() + 90000),
+      firstClickMs: 5000,
+      clickWaitMs: 12000,
+      finalWaitMs: 8000,
+      maxClicks: 3,
+    });
+    await sleep(ctx, options.settleWaitMs ?? 1500);
+    let html = '';
+    try {
+      html = await sdk.abortable(page.content(), signal);
+    } catch { html = ''; }
+    if (typeof html !== 'string' || html.length === 0) {
+      throw new sdk.SkillError('page_load_timeout', `browser fallback returned empty HTML: ${url}`);
+    }
+    if (options.blockedRe && options.blockedRe.test(html.slice(0, 4000))) {
+      const err = new sdk.SkillError('need_human', `browser fallback still blocked: ${url}`);
+      err.cloudflareChallenge = true;
+      throw err;
+    }
+    let finalUrl = url;
+    try { finalUrl = page.url(); } catch { /* ignore */ }
+    return { html, finalUrl, status: options.status ?? 200, via: 'browser' };
+  } catch (error) {
+    if (isAbort(sdk, error)) throw error;
+    if (error?.name === 'SkillError') throw error;
+    if (error?.code === 'need_human') throw error;
+    throw new sdk.SkillError('page_load_timeout', `browser fallback failed (${url}): ${error?.message ?? error}`);
+  } finally {
+    try { await handle?.close?.(); } catch { /* ignore */ }
+  }
+}
+
 export async function settleChallenge(ctx, page, options = {}) {
   const { sdk } = ctx;
   const deadline = options.deadline ?? (Date.now() + (options.timeoutMs ?? 120000));

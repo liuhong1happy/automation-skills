@@ -25,6 +25,7 @@ import {
   parseChekiUrl,
   toChekiItem,
 } from './lib.mjs';
+import { fetchWithBrowserFallback } from '../deps/core.cloudflare/src/cloudflare.mjs';
 
 export const id = 'cheki.listing_collect';
 export const version = '0.1.0';
@@ -136,7 +137,9 @@ async function fetchPage(url, { sdk, signal, deadline }) {
   }
   if (status === 429) throw new sdk.SkillError('rate_limited', `HTTP 429: ${url}`);
   if (status === 401 || status === 403) {
-    throw new sdk.SkillError('need_human', `HTTP ${status}: access blocked/challenge: ${url}`);
+    return await fetchWithBrowserFallback({ sdk, signal, log: () => {} }, url, {
+      profile: 'cheki-main', deadline, blockedRe: BLOCKED_RE,
+    });
   }
   if (status < 200 || status >= 400) {
     throw new sdk.SkillError('page_load_timeout', `HTTP ${status}: ${url}`);
@@ -146,7 +149,9 @@ async function fetchPage(url, { sdk, signal, deadline }) {
   }
   const head = body.slice(0, 4000);
   if (BLOCKED_RE.test(head)) {
-    throw new sdk.SkillError('need_human', `challenge/blocked page detected: ${url}`);
+    return await fetchWithBrowserFallback({ sdk, signal, log: () => {} }, url, {
+      profile: 'cheki-main', deadline, blockedRe: BLOCKED_RE,
+    });
   }
   if (RATE_LIMIT_RE.test(head)) {
     throw new sdk.SkillError('rate_limited', `rate-limit notice detected: ${url}`);

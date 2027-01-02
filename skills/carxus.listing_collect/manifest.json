@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
   "id": "carxus.listing_collect",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "name": "CarXus 尼日利亚/加纳车源采集",
   "summary": "只读采集 carxus.com（NG/GH 二手车与进口车门户，ASP.NET SSR）车辆搜索结果与详情，输出统一市场信号 items[]（site=carxus，countryCode 按车辆所在地 US/NG/GH，币种 USD/NGN/GHS）。",
-  "description": "只读采集 CarXus（www.carxus.com，尼日利亚/加纳二手车与进口车门户，ASP.NET MVC SSR）。默认抓 https://www.carxus.com/en/Inventory/Search?page=1&pageSize=20，按 page=N&pageSize=20 翻页到 maxPages（页面显示 Total records，2026-12-30 实测 21270 条），可选 country 参数（all|ng|gh → country=151|78）筛选默认搜索页。解析 div.c_SearchCar 卡片：详情链接 /en/Inventory/Vehicle/{Year-Make-Model-id}、标题、所在地、里程、三币种价格（USD/NGN/GHS 块）、卖家主页 slug；不解析/不解密页面中 c_dcd 加密的卖家电话与 VIN。urls 里给出详情页地址时抓详情页补全里程/车身/变速箱/燃料/发动机/颜色/标题价（veh-details-title/value 与 veh-main-header）。/rss.xml 实测为文章 RSS（无车辆条目），不使用。纯 HTTP SSR 抓取（Node 内置 fetch），不启动浏览器、不登录、不提交任何表单。输出 items[]：{site:'carxus', sourceType:'listing', url, postedAt, authorName:null, authorUrl:null, countryCode, language:'en', text, title, brand, model, year, price(数值), currency, condition, relationType, confidence, evidenceUrl, raw{site,domain,vehicleId,slug,location,mileage,bodyType,transmission,fuel,engine,color,priceText,priceUsd,priceNgn,priceGhs,postedAtText,dealerSlug,detailFetched}}，以及 url/urls/totalCount/count。价格按车辆所在地币种取对应价格（US→USD、NG→NGN、GH→GHS，缺则回退 USD/NGN/GHS）；品牌/车型/年款从标题解析（不确定给 null）；relationType 默认 sell，命中 wanted/buying/looking for 等归 buy，wholesale/bulk/fleet order 等归 procurement。0 条结果返回 count=0 不报错，页面结构异常抛 selector_timeout。错误码：invalid_params / url_not_allowed / page_load_timeout / selector_timeout / need_human（HTTP 403 或人机验证/访问受限页）/ rate_limited（HTTP 429 或限流提示）。",
+  "description": "只读采集 CarXus（www.carxus.com，尼日利亚/加纳二手车与进口车门户，ASP.NET MVC SSR）。默认抓 https://www.carxus.com/en/Inventory/Search?page=1&pageSize=20，按 page=N&pageSize=20 翻页到 maxPages（页面显示 Total records，2026-12-30 实测 21270 条），可选 country 参数（all|ng|gh → country=151|78）筛选默认搜索页。解析 div.c_SearchCar 卡片：详情链接 /en/Inventory/Vehicle/{Year-Make-Model-id}、标题、所在地、里程、三币种价格（USD/NGN/GHS 块）、卖家主页 slug；不解析/不解密页面中 c_dcd 加密的卖家电话与 VIN。urls 里给出详情页地址时抓详情页补全里程/车身/变速箱/燃料/发动机/颜色/标题价（veh-details-title/value 与 veh-main-header）。/rss.xml 实测为文章 RSS（无车辆条目），不使用。纯 HTTP SSR 抓取（Node 内置 fetch），不启动浏览器、不登录、不提交任何表单。输出 items[]：{site:'carxus', sourceType:'listing', url, postedAt, authorName:null, authorUrl:null, countryCode, language:'en', text, title, brand, model, year, price(数值), currency, condition, relationType, confidence, evidenceUrl, raw{site,domain,vehicleId,slug,location,mileage,bodyType,transmission,fuel,engine,color,priceText,priceUsd,priceNgn,priceGhs,postedAtText,dealerSlug,detailFetched}}，以及 url/urls/totalCount/count。价格按车辆所在地币种取对应价格（US→USD、NG→NGN、GH→GHS，缺则回退 USD/NGN/GHS）；品牌/车型/年款从标题解析（不确定给 null）；relationType 默认 sell，命中 wanted/buying/looking for 等归 buy，wholesale/bulk/fleet order 等归 procurement。0 条结果返回 count=0 不报错，页面结构异常抛 selector_timeout。错误码：invalid_params / url_not_allowed / page_load_timeout / selector_timeout / need_human（HTTP 403 或人机验证/访问受限页）/ rate_limited（HTTP 429 或限流提示）。 403/挑战页时用 core.cloudflare 浏览器回退自动验证并抓取。",
   "icon": "icon.svg",
   "category": "collect",
   "tags": [
@@ -124,5 +124,8 @@
     "icon.svg",
     "src/lib.mjs",
     "src/skill.mjs"
-  ]
+  ],
+  "dependencies": {
+    "core.cloudflare": "^0.1.0"
+  }
 }

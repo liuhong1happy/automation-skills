@@ -26,6 +26,7 @@ import {
   normalizeParams,
   toDrccarsItem,
 } from './lib.mjs';
+import { settleChallenge as settleCloudflareChallenge } from '../deps/core.cloudflare/src/cloudflare.mjs';
 
 export const id = 'drccars.listing_collect';
 export const version = '0.1.0';

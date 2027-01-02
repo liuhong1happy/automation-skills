@@ -1,3 +1,4 @@
+import { settleChallenge as settleCloudflareChallenge } from '../deps/core.cloudflare/src/cloudflare.mjs';
 // skill: autosandcartalk.collect@0.1.1
 //
 // 只读采集：用 runner 注入的持久 Chrome profile 打开 Autos and Car Talk

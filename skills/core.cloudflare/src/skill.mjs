@@ -6,10 +6,11 @@ import {
   parseTurnstileReply,
   settleChallenge,
   solveTurnstile,
+  fetchWithBrowserFallback,
 } from './cloudflare.mjs';
 
 export const id = 'core.cloudflare';
-export const version = '0.1.1';
+export const version = '0.1.2';
 export {
   CHALLENGE_RE,
   TURNSTILE_PROMPT,
@@ -17,6 +18,7 @@ export {
   parseTurnstileReply,
   settleChallenge,
   solveTurnstile,
+  fetchWithBrowserFallback,
 };
 
 export async function execute() {

@@ -21,6 +21,7 @@ import {
   normalizeParams,
   parseForumPage,
 } from './lib.mjs';
+import { fetchWithBrowserFallback } from '../deps/core.cloudflare/src/cloudflare.mjs';
 
 export const id = 'wandaloo.forum_collect';
 export const version = '0.1.0';
@@ -73,8 +74,17 @@ async function httpGetPage(url, { sdk, signal, deadline }) {
   }
   const html = await response.text().catch(() => '');
   if (response.status === 429) throw new sdk.SkillError('rate_limited', `HTTP 429 on ${url}`);
-  if (response.status === 403) throw new sdk.SkillError('need_human', `HTTP 403 / challenge on ${url}`);
+  if (response.status === 403) {
+    return (await fetchWithBrowserFallback({ sdk, signal, log: () => {} }, url, {
+      profile: 'wandaloo-forum-main', deadline,
+    })).html;
+  }
   if (response.status < 200 || response.status >= 300) throw new sdk.SkillError('page_load_timeout', `HTTP ${response.status} on ${url}`);
+  if (/just a moment|attention required|verify you are human|cloudflare|access denied|challenge-platform/i.test(html.slice(0, 6000))) {
+    return (await fetchWithBrowserFallback({ sdk, signal, log: () => {} }, url, {
+      profile: 'wandaloo-forum-main', deadline,
+    })).html;
+  }
   return html;
 }
 

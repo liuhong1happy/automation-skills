@@ -248,6 +248,45 @@ export async function solveTurnstile(ctx, page, options = {}) {
     if (isAbort(ctx.sdk, error)) throw error;
     log(ctx, 'warn', `Turnstile OCR failed: ${error?.message ?? error}`);
   }
+  // Turnstile 复选框在验证 iframe 内固定位于左侧约 12%（或 30px）、垂直居中。
+  // 系统整屏截图的坐标是屏幕坐标，需要叠加浏览器窗口位置与工具栏高度，再用虚拟鼠标点击。
+  let frameBox = null;
+  let frameWin = null;
+  for (const frame of page.frames().filter((f) => CHALLENGE_FRAME_RE.test(f.url()))) {
+    try {
+      const el = await frame.frameElement();
+      const b = await el.boundingBox();
+      if (b && b.width >= 20 && b.height >= 10) {
+        frameBox = b;
+        frameWin = await page.evaluate(() => ({
+          sx: window.screenX,
+          sy: window.screenY,
+          dx: window.outerWidth - window.innerWidth,
+          dy: window.outerHeight - window.innerHeight,
+        })).catch(() => null);
+        break;
+      }
+    } catch { /* ignore */ }
+  }
+  const isCheckboxWidget = frameBox && frameBox.height <= 120 && frameBox.width >= frameBox.height * 1.5;
+  if (isCheckboxWidget) {
+    const pageX = Math.min(Math.max(frameBox.x + Math.min(30, frameBox.width * 0.12), 1), viewport.width - 1);
+    const pageY = Math.min(Math.max(frameBox.y + frameBox.height / 2, 1), viewport.height - 1);
+    if (fullScreen && frameWin) {
+      const x = frameWin.sx + frameWin.dx + pageX;
+      const y = frameWin.sy + frameWin.dy + pageY;
+      try {
+        const via = await systemClick(x, y, ctx);
+        log(ctx, 'info', `Turnstile checkbox click at (${Math.round(x)}, ${Math.round(y)}) via ${via} (frame ${Math.round(frameBox.width)}x${Math.round(frameBox.height)})`);
+        return true;
+      } catch (error) { log(ctx, 'warn', `Turnstile checkbox 虚拟点击失败，回退 page.mouse.click：${error?.message ?? error}`); }
+    }
+    await ctx.sdk.abortable(page.mouse.move(pageX - 4, pageY - 3), ctx.signal).catch(() => {});
+    await sleep(ctx, 150);
+    await ctx.sdk.abortable(page.mouse.click(pageX, pageY), ctx.signal).catch(() => {});
+    log(ctx, 'info', `Turnstile checkbox click at page (${Math.round(pageX)}, ${Math.round(pageY)})`);
+    return true;
+  }
   if (parsed && (parsed.x || parsed.y)) {
     if (fullScreen) {
       const scr = screenPointSize();
@@ -256,7 +295,7 @@ export async function solveTurnstile(ctx, page, options = {}) {
       if (options.clampScreen) { x = Math.min(Math.max(x, 1), scr.w - 1); y = Math.min(Math.max(y, 1), scr.h - 1); }
       try {
         const via = await systemClick(x, y, ctx);
-        log(ctx, 'info', `Turnstile virtual click at (${Math.round(x)}, ${Math.round(y)}) via ${via}`);
+        log(ctx, 'info', `Turnstile virtual click at (${Math.round(x)}, ${Math.round(y)}) via ${via} (OCR)`);
         return true;
       } catch (error) { log(ctx, 'warn', `系统虚拟点击失败，回退 page.mouse.click：${error?.message ?? error}`); }
     }
@@ -268,22 +307,7 @@ export async function solveTurnstile(ctx, page, options = {}) {
     log(ctx, 'info', `Turnstile page.mouse click at (${Math.round(x)}, ${Math.round(y)})`);
     return true;
   }
-  // OCR 找不到目标时兜底：点 Turnstile 框体左侧复选框位置
-  let box = null;
-  for (const frame of page.frames().filter((f) => CHALLENGE_FRAME_RE.test(f.url()))) {
-    try {
-      const b = await frame.locator('body').boundingBox();
-      if (b && b.width >= 20 && b.height >= 10) { box = b; break; }
-    } catch { /* ignore */ }
-  }
-  if (!box) return false;
-  const x = Math.min(Math.max(box.x + Math.min(30, box.width * 0.12), 1), viewport.width - 1);
-  const y = Math.min(Math.max(box.y + box.height / 2, 1), viewport.height - 1);
-  await ctx.sdk.abortable(page.mouse.move(x - 4, y - 3), ctx.signal).catch(() => {});
-  await sleep(ctx, 150);
-  await ctx.sdk.abortable(page.mouse.click(x, y), ctx.signal).catch(() => {});
-  log(ctx, 'info', `Turnstile fallback click at (${Math.round(x)}, ${Math.round(y)})`);
-  return true;
+  return false;
 }
 
 /**

@@ -279,8 +279,9 @@ export async function solveTurnstile(ctx, page, options = {}) {
   }
   const verifying = /正在验证|验证您是否是真人|verifying you are human|加载中|loading/i.test(frameText)
     && !/请验证您是真人|verify you are human|复选框|checkbox/i.test(frameText);
-  if (verifying) {
-    log(ctx, 'info', `Turnstile verifying in progress, skip click (frame="${frameText.trim().slice(0, 80)}")`);
+  const verifyingOcr = /正在验证|验证中|加载中|正在加载|旋转|loading|verifying|spinner|陷入循环|troubleshoot|验证框\)/i.test(ocrText);
+  if (verifying || verifyingOcr) {
+    log(ctx, 'info', `Turnstile verifying in progress, skip click (ocr="${ocrText.slice(0, 80)}" frame="${frameText.trim().slice(0, 60)}")`);
     return false;
   }
   const wantsCheckbox = (Boolean(parsed) && /复选框|checkbox|verify you are human|请验证您是真人|安全验证/i.test(ocrText))

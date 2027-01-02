@@ -10,7 +10,7 @@ import {
 } from './cloudflare.mjs';
 
 export const id = 'core.cloudflare';
-export const version = '0.1.7';
+export const version = '0.1.8';
 export {
   CHALLENGE_RE,
   TURNSTILE_PROMPT,

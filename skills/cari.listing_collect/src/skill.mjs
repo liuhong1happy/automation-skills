@@ -23,7 +23,7 @@ import {
 import { settleChallenge as settleCloudflareChallenge } from '../deps/core.cloudflare/src/cloudflare.mjs';
 
 export const id = 'cari.listing_collect';
-export const version = '0.1.0';
+export const version = '0.1.3';
 
 const NAV_TIMEOUT_MAX = 45000;
 const LIST_WAIT_TIMEOUT_MS = 15000;

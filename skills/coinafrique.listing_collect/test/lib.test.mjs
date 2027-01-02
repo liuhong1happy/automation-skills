@@ -30,7 +30,7 @@ const detailHtml = readFileSync(new URL('./fixtures/detail.html', import.meta.ur
 
 test('identity: id and version match the package', () => {
   assert.equal(id, 'coinafrique.listing_collect');
-  assert.equal(version, '0.1.0');
+  assert.equal(version, '0.1.2');
 });
 
 test('site config covers 17 configured countries with 13 verified defaults', () => {

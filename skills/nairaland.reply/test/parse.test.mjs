@@ -25,7 +25,7 @@ function expectCode(fn, code) {
 
 test('identity: id and version match the package', () => {
   assert.equal(id, 'nairaland.reply');
-  assert.equal(version, '0.1.0');
+  assert.equal(version, '0.1.2');
 });
 
 test('parseThreadUrl accepts thread pages and normalizes the URL', () => {

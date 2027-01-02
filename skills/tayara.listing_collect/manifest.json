@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "tayara.listing_collect",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "name": "Tayara 突尼斯车源采集",
   "summary": "只读采集 tayara.tn 汽车分类列表，解析 __NEXT_DATA__.props.pageProps.searchedListingsAction.newHits（30 条/页），输出统一市场信号 items[]（TN/TND/fr）。",
   "description": "只读采集 Tayara（tayara.tn）突尼斯汽车分类（/listing/c/vehicules/voitures/，约 6,000 条）在售车辆列表。用纯 HTTP fetch 列表页（无需浏览器/登录），解析 <script id=\"__NEXT_DATA__\"> 的 props.pageProps.searchedListingsAction.newHits（每页 30 条，id/title/description/price/images/metadata.publisher/metadata.publishedOn/location.governorate+delegation），按 ?page=N 翻页直到 maxItems/maxPages；条目 URL 用规范详情页 https://www.tayara.tn/item/<id>/。输出 items[]：{site:'tayara', sourceType:'listing', url, postedAt, authorName(卖家), authorUrl:null, countryCode:'TN', language:'fr', text(标题+描述), title, brand, model, year, price(数值，保留原值，0/空记 null), currency:'TND', condition, relationType(sell/buy/procurement), confidence, evidenceUrl, raw{id,priceRaw,governorate,delegation,publisherName,isShop,subCategory,publishedOn,pageUrl,totalHits}}，另有 count/totalCount/pagesFetched。遇到 403/Cloudflare 挑战才懒加载 Chrome 回退（headless 默认 true），仍失败抛 need_human。0 条结果返回 count=0；页面结构异常抛 selector_timeout。错误码：invalid_params / url_not_allowed / page_load_timeout / selector_timeout / need_human / rate_limited / browser_launch_failed。只读：不登录、不发帖、不提交任何表单。",

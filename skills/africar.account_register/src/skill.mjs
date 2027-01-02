@@ -40,7 +40,7 @@ import { waitForActivationEmail } from './gmail.mjs';
 import { solveTurnstile } from '../deps/core.cloudflare/src/cloudflare.mjs';
 
 export const id = 'africar.account_register';
-export const version = '0.3.1';
+export const version = '0.3.3';
 
 const NAV_TIMEOUT_MAX = 45000;
 const FORM_WAIT_MS = 25000;

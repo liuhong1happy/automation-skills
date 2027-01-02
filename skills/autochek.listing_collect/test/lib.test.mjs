@@ -87,7 +87,7 @@ async function withFetch(handler, fn) {
 
 test('identity: id and version match the package', () => {
   assert.equal(id, 'autochek.listing_collect');
-  assert.equal(version, '0.1.0');
+  assert.equal(version, '0.1.3');
 });
 
 test('site config covers 6 left-hand-drive countries with currencies', () => {

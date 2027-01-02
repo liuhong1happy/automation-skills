@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "coinafrique.listing_collect",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "name": "CoinAfrique 法语非洲车源采集",
   "summary": "只读采集 CoinAfrique 法语非洲 17 国（13 国实测可访问）汽车分类页在售车辆列表与详情，按站点输出统一市场信号 items[]（site=coinafrique，语言 fr，本币 XOF/XAF/CDF/GNF/MGA 等）。",
   "description": "只读采集 CoinAfrique（{cc}.coinafrique.com）法语非洲国家站汽车分类页：默认抓 13 个实测可访问国家站（ci/sn/bj/bf/ml/ne/tg/cm/cg/ga/cd/gn/mg）的 /categorie/voitures，按 ?page=N 翻页至 maxPages，解析 SSR 卡片 card ad__card（详情链接 /annonce/voitures/{slug}-{id}、标题、价格、地点、卖家名/主页、发布时间），urls 里给出详情页地址时抓详情页补全描述、里程、变速箱、燃料、品牌/车型；配置里另保留 cf/td/rw/mr 4 国（调研 17 国口径，2026-12-30 实测其子域 DNS 不解析，未进默认 sites）。纯 HTTP SSR 抓取（Node 内置 fetch），不启动浏览器、不登录、不提交任何表单。输出 items[]：{site:'coinafrique', sourceType:'listing', url, postedAt, authorName, authorUrl, countryCode, language:'fr', text, title, brand, model, year, price(数值), currency, condition, relationType, confidence, evidenceUrl, raw{site,domain,adId,location,mileage,transmission,fuel,priceText,postedAtText,imageUrl,detailFetched}}，以及 perSite[] 每站汇总（site/siteKey/domain/countryCode/language/currency/url/count/status/error?）与 count 总数。价格按站点本币解析（CFA 按站点 XOF/XAF；CD 站常见 USD、GN 站 GNF、MG 站 MGA 按文本识别；非数字价格记 null），品牌/车型/年款从标题启发式解析（不确定给 null）；relationType 默认 sell，命中 wanted/buying/looking for/recherche/achat/cherche 等归 buy，gros/wholesale/import 等归 procurement。单站失败不拖垮其它站；全部站点失败时抛出首个错误码；0 条结果返回 count=0 不报错，页面结构异常抛 selector_timeout。错误码：invalid_params / url_not_allowed / page_load_timeout / selector_timeout / need_human（HTTP 403 或人机验证/访问受限页）/ rate_limited（HTTP 429 或限流提示）。 403/挑战页时用 core.cloudflare 浏览器回退自动验证并抓取。",

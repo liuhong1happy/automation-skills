@@ -24,7 +24,7 @@ import {
 import { fetchWithBrowserFallback } from '../deps/core.cloudflare/src/cloudflare.mjs';
 
 export const id = 'wandaloo.forum_collect';
-export const version = '0.1.0';
+export const version = '0.1.2';
 
 const REQUEST_TIMEOUT_MAX = 25000;
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';

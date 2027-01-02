@@ -166,7 +166,7 @@ async function withMockFetch(handler, run) {
 
 test('identity: id and version match the package', () => {
   assert.equal(id, 'megebeya.listing_collect');
-  assert.equal(version, '0.1.0');
+  assert.equal(version, '0.1.2');
   assert.equal(CURRENCY, 'ETB');
   assert.equal(DEFAULT_URL, 'https://megebeya.com/ad_condition/used-cars/');
   assert.deepEqual([...ALLOWED_HOSTS], ['megebeya.com', 'www.megebeya.com']);

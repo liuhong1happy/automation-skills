@@ -23,7 +23,7 @@ import {
 import { settleChallenge as settleCloudflareChallenge } from '../deps/core.cloudflare/src/cloudflare.mjs';
 
 export const id = 'nairaland.thread_collect';
-export const version = '0.1.0';
+export const version = '0.1.2';
 
 const POST_SELECTOR = 'td.postbody, div.postbody, .postbody, a[name]';
 const NAV_TIMEOUT_MAX = 45000;

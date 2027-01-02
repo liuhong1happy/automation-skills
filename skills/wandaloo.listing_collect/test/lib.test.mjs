@@ -141,7 +141,7 @@ async function withMockFetch(handler, run) {
 
 test('identity: id and version match the package', () => {
   assert.equal(id, 'wandaloo.listing_collect');
-  assert.equal(version, '0.1.0');
+  assert.equal(version, '0.1.2');
   assert.equal(CURRENCY, 'MAD');
   assert.equal(DEFAULT_URL, 'https://www.wandaloo.com/occasion/');
   assert.deepEqual([...ALLOWED_HOSTS], ['www.wandaloo.com', 'wandaloo.com']);

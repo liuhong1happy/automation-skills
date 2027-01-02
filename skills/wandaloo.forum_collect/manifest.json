@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "wandaloo.forum_collect",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "name": "Wandaloo 论坛求购帖采集",
   "summary": "只读采集 Wandaloo 论坛公开评论（/forum/ 及 /forum/N.html），默认识别并筛选摩洛哥求购/采购意向帖，输出统一市场信号 items[]。",
   "description": "只读采集 Wandaloo 论坛（www.wandaloo.com/forum/，摩洛哥，MA / fr）：纯 HTTP 抓取论坛 SSR 评论页（首页 /forum/ 与分页 /forum/2.html…/forum/100.html，每页约 10 条评论），解析评论 id、车型上下文、作者、法语日期、正文、赞/踩数与心情；使用法语求购模式（je cherche / je recherche / je veux acheter / je souhaite acheter / je compte acheter / avis pour l'achat / où acheter / looking for / wanted 等）和采购模式（grossiste / en gros / importation / flotte / bulk 等）判定 relationType=buy/procurement；默认 wantedOnly=true 只输出求购/采购帖，wantedOnly=false 输出全部评论（relationType=sell）；wantedOnly 过滤时若命中数量未达 maxItems，会继续按 maxPages 向后翻页扫描。支持 url/urls（最多 20 个 /forum/ 或 /forum/N.html 起始页）、maxItems（默认 20，1–200）、maxPages（默认 5，1–100）、wantedOnly（默认 true）、headless（兼容参数，纯 HTTP 不启动浏览器）、timeoutMs（默认 120000，5000–600000）。输出 { site:'wandaloo', items[], count, pagesFetched, scannedComments }；item 字段：{ site:'wandaloo', sourceType:'forum_post', url, postedAt, authorName, authorUrl:null, countryCode:'MA', language:'fr', text, title, brand, model, year, price:null, currency:null, condition:null, relationType, confidence, evidenceUrl, raw{commentId, vehicleContext, pageNumber, pageUrl, dateText, mood, likes, dislikes, wanted} }。0 条结果返回 count=0，末页无评论停止；页面反爬/挑战返回 need_human，HTTP 429 返回 rate_limited，页面结构异常返回 selector_timeout。只读：不登录、不发帖、不提交任何表单。错误码：invalid_params、url_not_allowed、page_load_timeout、selector_timeout、need_human、rate_limited。 403/挑战页时用 core.cloudflare 浏览器回退自动验证并抓取。",

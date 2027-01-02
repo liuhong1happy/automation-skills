@@ -19,7 +19,7 @@ const codeIs = (code) => (error) => error.code === code;
 
 test('identity: id and version match the package', () => {
   assert.equal(id, 'autosandcartalk.post');
-  assert.equal(version, '0.1.2');
+  assert.equal(version, '0.1.5');
 });
 
 test('parseBoardUrl accepts apex and www hosts', () => {

@@ -40,7 +40,7 @@ import {
 import { settleChallenge as settleCloudflareChallenge } from '../deps/core.cloudflare/src/cloudflare.mjs';
 
 export const id = 'nairaland.account_register';
-export const version = '0.1.3';
+export const version = '0.1.5';
 
 const CHALLENGE_GRACE_MS = 60000;
 const CHALLENGE_SELECTOR =

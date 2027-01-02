@@ -75,7 +75,7 @@ async function withFetch(handler, fn) {
 
 test('identity: id and version match the package', () => {
   assert.equal(id, 'mekina.listing_collect');
-  assert.equal(version, '0.1.2');
+  assert.equal(version, '0.1.5');
 });
 
 test('site config for Ethiopia', () => {

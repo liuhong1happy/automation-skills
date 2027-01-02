@@ -28,7 +28,7 @@ const detailHtml = readFileSync(new URL('./fixtures/detail.html', import.meta.ur
 
 test('identity: id and version match the package', () => {
   assert.equal(id, 'carlots.listing_collect');
-  assert.equal(version, '0.1.0');
+  assert.equal(version, '0.1.2');
   assert.equal(SITE.domain, 'carlots.ng');
   assert.equal(SITE.currency, 'NGN');
   assert.equal(SITE.countryCode, 'NG');

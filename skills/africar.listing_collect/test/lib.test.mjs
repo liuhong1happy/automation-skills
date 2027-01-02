@@ -22,7 +22,7 @@ import { execute, id, version } from '../src/skill.mjs';
 
 test('identity: id and version match the package', () => {
   assert.equal(id, 'africar.listing_collect');
-  assert.equal(version, '0.2.0');
+  assert.equal(version, '0.2.3');
 });
 
 test('site config table covers all sixteen left-hand-drive country sites', () => {

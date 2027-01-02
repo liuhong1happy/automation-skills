@@ -27,7 +27,7 @@ const detailHtml = readFileSync(new URL('./fixtures/detail.html', import.meta.ur
 
 test('identity: id and version match the package', () => {
   assert.equal(id, 'carxus.listing_collect');
-  assert.equal(version, '0.1.0');
+  assert.equal(version, '0.1.2');
   assert.equal(SITE.domain, 'www.carxus.com');
   assert.equal(SITE.defaultUrl, 'https://www.carxus.com/en/Inventory/Search?page=1&pageSize=20');
 });

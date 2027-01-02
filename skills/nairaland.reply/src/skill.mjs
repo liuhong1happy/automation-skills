@@ -28,7 +28,7 @@ import {
 import { settleChallenge as settleCloudflareChallenge } from '../deps/core.cloudflare/src/cloudflare.mjs';
 
 export const id = 'nairaland.reply';
-export const version = '0.1.0';
+export const version = '0.1.2';
 
 const NAV_TIMEOUT_MAX = 45000;
 const FIELD_WAIT_TIMEOUT_MS = 20000;

@@ -173,7 +173,7 @@ async function withMockFetch(handler, run) {
 
 test('identity: id and version match the package', () => {
   assert.equal(id, 'cheki.listing_collect');
-  assert.equal(version, '0.1.0');
+  assert.equal(version, '0.1.2');
   assert.equal(CURRENCY, 'GHS');
   assert.equal(DEFAULT_URL, 'https://cheki.com.gh/cars');
   assert.deepEqual([...ALLOWED_HOSTS], ['cheki.com.gh', 'www.cheki.com.gh']);

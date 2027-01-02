@@ -25,7 +25,7 @@ import {
 import { fetchWithBrowserFallback } from '../deps/core.cloudflare/src/cloudflare.mjs';
 
 export const id = 'coinafrique.listing_collect';
-export const version = '0.1.0';
+export const version = '0.1.2';
 
 const FETCH_TIMEOUT_MAX_MS = 45000;
 const USER_AGENT =

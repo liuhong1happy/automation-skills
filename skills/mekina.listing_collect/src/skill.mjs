@@ -25,7 +25,7 @@ import {
 import { settleChallenge as settleCloudflareChallenge } from '../deps/core.cloudflare/src/cloudflare.mjs';
 
 export const id = 'mekina.listing_collect';
-export const version = '0.1.2';
+export const version = '0.1.5';
 
 const NAV_TIMEOUT_MAX = 45000;
 const REQUEST_TIMEOUT_MAX = 30000;

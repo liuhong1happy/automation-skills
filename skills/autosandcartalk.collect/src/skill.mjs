@@ -241,7 +241,7 @@ const EXTRACT_POSTS = () => {
 };
 
 export const id = 'autosandcartalk.collect';
-export const version = '0.1.1';
+export const version = '0.1.4';
 
 /**
  * @param {{ params: object, ctx: {signal: AbortSignal, log: Function, progress: Function, sdk: object} }} input

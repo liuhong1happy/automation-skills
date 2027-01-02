@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "mekina.listing_collect",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "name": "Mekina 埃塞俄比亚车源采集",
   "summary": "只读采集 mekina.net 二手车公开 API（/api/cars/search?meta=1&page=N&pageSize=20&sortBy=default），纯 HTTP 优先，输出统一市场信号 items[]（ET/ETB/en）。",
   "description": "只读采集 Mekina（mekina.net，埃塞俄比亚）二手车列表：直接 GET 公开 API https://www.mekina.net/api/cars/search?meta=1&page=1&pageSize=20&sortBy=default（匿名可访问，纯 HTTP 优先，不启动 Chrome）；按 page 翻页直到 maxItems/maxPages。响应解析兼容数组根、{cars}、{data:[]}、{data:{cars/results/items}}、{results/items/listings/records/rows} 等外形，meta 兼容 total/totalCount/totalItems、page/currentPage、pageSize/limit、totalPages/lastPage。条目字段兼容 brand/make 字符串或 {name}、model 字符串或 {name}、price 数字/字符串/{amount,currency}、city/location 字符串或对象、createdAt/publishedAt 等；详情 URL 按 /cars/{slug}-{id} 生成（有 url/link 时优先）。输出 items[]：{site:'mekina', sourceType:'listing', url, postedAt, authorName(卖家), authorUrl:null, countryCode:'ET', language:'en', text, title, brand, model, year, price(数值), currency('ETB' 或响应币种), condition, relationType(sell/buy/procurement), confidence, evidenceUrl, raw{id,slug,city,mileage,fuelType,transmission,priceRaw,createdAt,sellerName,page,apiUrl,totalCount}}，另有 count/totalCount/pagesFetched。仅当 HTTP 返回 403/Cloudflare 挑战时才懒加载 Chrome 回退（打开 /cars/search 后同源 fetch API，headless 默认 true），仍被拦抛 need_human；429 抛 rate_limited；非 JSON 或结构不符抛 selector_timeout；0 条结果返回 count=0。错误码：invalid_params / url_not_allowed / page_load_timeout / selector_timeout / need_human / rate_limited / browser_launch_failed。只读：不登录、不发帖、不提交任何表单。",

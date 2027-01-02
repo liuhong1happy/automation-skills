@@ -655,7 +655,7 @@ async function confirmSubmitted(page, { sdk, signal, deadline }) {
 }
 
 export const id = 'autosandcartalk.post';
-export const version = '0.1.2';
+export const version = '0.1.5';
 
 /**
  * @param {{ params: object, ctx: {signal: AbortSignal, log: Function, progress: Function, sdk: object} }} input

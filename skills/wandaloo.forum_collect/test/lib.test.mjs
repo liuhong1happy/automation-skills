@@ -62,7 +62,7 @@ async function withFetch(fetchImpl, fn) {
 
 test('identity and site config', () => {
   assert.equal(id, 'wandaloo.forum_collect');
-  assert.equal(version, '0.1.0');
+  assert.equal(version, '0.1.2');
 });
 
 test('normalizeForumUrl only allows forum pages', () => {

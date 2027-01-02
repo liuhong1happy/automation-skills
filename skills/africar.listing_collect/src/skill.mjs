@@ -28,7 +28,7 @@ import {
 import { settleChallenge as settleCloudflareChallenge } from '../deps/core.cloudflare/src/cloudflare.mjs';
 
 export const id = 'africar.listing_collect';
-export const version = '0.2.0';
+export const version = '0.2.3';
 
 const NAV_TIMEOUT_MAX = 45000;
 const LIST_WAIT_TIMEOUT_MS = 15000;

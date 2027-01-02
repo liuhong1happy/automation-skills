@@ -25,6 +25,7 @@ import {
   normalizeReply,
   toListingItem,
 } from './lib.mjs';
+import { settleChallenge as settleCloudflareChallenge } from '../deps/core.cloudflare/src/cloudflare.mjs';
 
 export const id = 'jiji.listing_collect';
 export const version = '0.2.1';
@@ -98,16 +99,12 @@ async function gotoPage(page, url, sdk, signal, deadline) {
 async function waitForChallengeClear(page, sdk, signal, deadline) {
   let snapshot = await snapshotPage(page, sdk, signal);
   if (!snapshot.blocked) return snapshot;
-  const waitUntil = Math.min(Date.now() + CHALLENGE_WAIT_MS, deadline - 2000);
-  while (snapshot.blocked && Date.now() < waitUntil) {
-    try {
-      await sdk.abortable(sdk.sleep(CHALLENGE_POLL_MS), signal);
-    } catch (error) {
-      if (isAbortError(sdk, error)) throw error;
-    }
-    snapshot = await snapshotPage(page, sdk, signal);
-  }
-  return snapshot;
+  await settleCloudflareChallenge(
+    { sdk, signal, log: () => {} },
+    page,
+    { deadline, firstClickMs: 0, clickWaitMs: 10000, finalWaitMs: 8000, maxClicks: 2 },
+  );
+  return await snapshotPage(page, sdk, signal);
 }
 
 async function snapshotPage(page, sdk, signal) {

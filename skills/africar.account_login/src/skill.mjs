@@ -27,6 +27,7 @@ import {
   summarizeResults,
 } from './lib.mjs';
 import { getSiteConfig } from './sites.mjs';
+import { solveTurnstile } from '../deps/core.cloudflare/src/cloudflare.mjs';
 
 export const id = 'africar.account_login';
 export const version = '0.2.0';
@@ -239,6 +240,16 @@ async function holdForManualVerification(page, ctx, se, state) {
     }
   }
 
+  if (!state.autoAttempted) {
+    state.autoAttempted = true;
+    try {
+      await solveTurnstile(ctx, page, { preClickDelayMs: 300 });
+      await sleep(ctx, 1200);
+    } catch (error) {
+      if (isAbort(ctx.sdk, error)) throw error;
+      log(ctx, 'warn', `Cloudflare 自动 OCR 点击失败，继续等待人工验证：${error?.message ?? error}`);
+    }
+  }
   while (await looksLikeChallenge(page, ctx.sdk, ctx.signal)) {
     const now = Date.now();
     if (now >= state.holdEnd || now >= se.deadline) {

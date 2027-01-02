@@ -37,6 +37,7 @@ import {
   normalizeParams,
 } from './lib.mjs';
 import { waitForActivationEmail } from './gmail.mjs';
+import { solveTurnstile } from '../deps/core.cloudflare/src/cloudflare.mjs';
 
 export const id = 'africar.account_register';
 export const version = '0.3.1';
@@ -150,6 +151,16 @@ async function settleChallenge(page, ctx, { deadline, state }) {
     }
   }
 
+  if (!currentHeadless && !st.autoAttempted) {
+    st.autoAttempted = true;
+    try {
+      await solveTurnstile(ctx, page, { preClickDelayMs: 300 });
+      await ctx.sdk.abortable(ctx.sdk.sleep(1500), ctx.signal);
+    } catch (error) {
+      if (isAbort(ctx.sdk, error)) throw error;
+      log(ctx, 'warn', `Cloudflare 自动 OCR 点击失败，回退等待人工验证：${error?.message ?? error}`);
+    }
+  }
   while (await looksLikeChallenge(page, ctx.sdk, ctx.signal)) {
     const elapsed = Date.now() - st.started;
     if (elapsed >= grace || Date.now() >= deadline) {

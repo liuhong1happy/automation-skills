@@ -151,6 +151,7 @@ async function fetchHtmlViaBrowser(browser, url, { sdk, signal, deadline, ctx })
     throw new sdk.SkillError('page_load_timeout', `page returned HTTP ${status}: ${url}`);
   }
   const started = Date.now();
+  let cfSolved = false;
   for (;;) {
     let state;
     try {
@@ -168,6 +169,14 @@ async function fetchHtmlViaBrowser(browser, url, { sdk, signal, deadline, ctx })
     }
     if (state.hasData) break;
     const challenge = state.marker || CHALLENGE_RE.test(state.text);
+    if (challenge && !cfSolved) {
+      cfSolved = true;
+      await settleCloudflareChallenge(
+        { sdk, signal, log: (level, message) => { try { log(ctx, level, message); } catch { /* ignore */ } } },
+        page,
+        { deadline, firstClickMs: 0, clickWaitMs: 10000, finalWaitMs: 8000, maxClicks: 2 },
+      );
+    }
     if (Date.now() - started >= CHALLENGE_GRACE_MS || Date.now() >= deadline) {
       if (challenge) {
         throw new sdk.SkillError('need_human', 'Cloudflare challenge still present；请在终端浏览器里手动完成验证后重跑');

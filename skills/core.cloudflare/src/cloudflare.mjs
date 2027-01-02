@@ -16,6 +16,7 @@ export const TURNSTILE_PROMPT = `这是一张 Cloudflare / Turnstile 安全验�
 
 export const CHALLENGE_RE = /just a moment|checking your browser|verify you are human|v[ée]rification|verifica[cç][aã]o|安全验证|请稍候|正在进行安全验证|attention required|ddos-guard/i;
 const CHALLENGE_FRAME_RE = /challenges\.cloudflare\.com|turnstile/i;
+const CHALLENGE_MARKER_SELECTOR = '#challenge-form, #challenge-running, #challenge-stage, .cf-browser-verification, #cf-please-wait, #cf-challenge-running';
 
 function log(ctx, level, message) { try { ctx.log?.(level, message); } catch { /* ignore */ } }
 function isAbort(sdk, error) {
@@ -55,8 +56,8 @@ export async function challengePresent(ctx, page) {
   try {
     const title = await page.title();
     if (CHALLENGE_RE.test(title)) return true;
-    const body = await page.evaluate(() => (document.body?.innerText || '').slice(0, 600));
-    if (CHALLENGE_RE.test(body)) return true;
+    const state = await page.evaluate((sel) => ({ body: (document.body?.innerText || '').slice(0, 600), marker: Boolean(document.querySelector(sel)) }), CHALLENGE_MARKER_SELECTOR);
+    if (state.marker || CHALLENGE_RE.test(state.body)) return true;
     for (const frame of page.frames()) {
       if (!CHALLENGE_FRAME_RE.test(frame.url())) continue;
       const text = await frame.locator('body').innerText().catch(() => '');
@@ -305,7 +306,9 @@ export async function settleChallenge(ctx, page, options = {}) {
     let body = '';
     try {
       title = await sdk.abortable(page.title(), ctx.signal);
-      body = await sdk.abortable(page.evaluate(() => (document.body?.innerText || '').slice(0, 400)), ctx.signal);
+      const snap = await sdk.abortable(page.evaluate((sel) => ({ body: (document.body?.innerText || '').slice(0, 400), marker: Boolean(document.querySelector(sel)) }), CHALLENGE_MARKER_SELECTOR), ctx.signal);
+      body = snap.body;
+      if (snap.marker) body = `${body}\n__cf_marker__`;
     } catch (error) {
       if (isAbort(sdk, error)) throw error;
       if (Date.now() >= deadline) {
@@ -317,7 +320,7 @@ export async function settleChallenge(ctx, page, options = {}) {
       await sleep(ctx, 500);
       continue;
     }
-    const challenged = CHALLENGE_RE.test(title) || CHALLENGE_RE.test(body);
+    const challenged = CHALLENGE_RE.test(title) || body.includes('__cf_marker__') || CHALLENGE_RE.test(body);
     if (!challenged) return { cleared: true, clicks };
     const now = Date.now();
     if (clicks < maxClicks && now >= nextClickAt) {

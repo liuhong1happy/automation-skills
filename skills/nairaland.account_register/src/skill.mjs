@@ -37,6 +37,7 @@ import {
   normalizeParams,
   pickSecret,
 } from './lib.mjs';
+import { settleChallenge as settleCloudflareChallenge } from '../deps/core.cloudflare/src/cloudflare.mjs';
 
 export const id = 'nairaland.account_register';
 export const version = '0.1.3';
@@ -161,12 +162,18 @@ async function isChallenged(page) {
 
 /** 等待 Cloudflare 挑战自动通过，最多 graceMs；通过返回 true，否则 false。 */
 async function settleChallenge(ctx, page, deadline, graceMs = CHALLENGE_GRACE_MS) {
-  const end = Math.min(deadline, Date.now() + graceMs);
-  for (;;) {
-    if (ctx.signal?.aborted) throw new ctx.sdk.AbortError();
-    if (!(await isChallenged(page))) return true;
-    if (Date.now() >= end) return false;
-    await sleepAbort(ctx, 1200);
+  try {
+    await settleCloudflareChallenge(ctx, page, {
+      deadline: Math.min(deadline, Date.now() + graceMs),
+      firstClickMs: 5000,
+      clickWaitMs: 10000,
+      finalWaitMs: 6000,
+      maxClicks: 2,
+    });
+    return true;
+  } catch (error) {
+    if (error?.code === 'need_human' || error?.cloudflareChallenge) return false;
+    throw error;
   }
 }
 

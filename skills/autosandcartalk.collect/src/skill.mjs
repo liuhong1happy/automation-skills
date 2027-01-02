@@ -152,19 +152,20 @@ async function looksLikeChallenge(page) {
 }
 
 /** Cloudflare 挑战宽限 CHALLENGE_GRACE_MS；仍不过就 need_human。 */
-async function settleChallenge(page, { sdk, signal, ctx, deadline }) {
-  const started = Date.now();
-  while (await looksLikeChallenge(page)) {
-    if (Date.now() - started >= CHALLENGE_GRACE_MS) {
-      throw new sdk.SkillError(
-        'need_human',
-        `Cloudflare challenge still present after ${Math.round(CHALLENGE_GRACE_MS / 1000)}s`,
-      );
-    }
-    ctx.log('info', 'cloudflare challenge in progress');
-    await sdk.abortable(sdk.sleep(1000), signal);
-    remainingMs(deadline, sdk.SkillError);
-  }
+async function settleChallenge(page, { deadline, signal, sdk, ctx }) {
+  const logFn = (level, message) => {
+    try {
+      if (typeof log === 'function') log(ctx, level, message);
+      else if (typeof ctx?.log === 'function') ctx.log(level, message);
+    } catch { /* ignore */ }
+  };
+  await settleCloudflareChallenge({ ...ctx, sdk, signal, log: logFn }, page, {
+    deadline,
+    firstClickMs: 5000,
+    clickWaitMs: 12000,
+    finalWaitMs: 8000,
+    maxClicks: 3,
+  });
 }
 
 const EXTRACT_POSTS = () => {

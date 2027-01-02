@@ -123,15 +123,19 @@ async function looksLikeChallenge(page, sdk, signal) {
 }
 
 async function settleChallenge(page, { deadline, signal, sdk, ctx }) {
-  const started = Date.now();
-  while (await looksLikeChallenge(page, sdk, signal)) {
-    if (Date.now() - started >= CHALLENGE_GRACE_MS || Date.now() >= deadline) {
-      throw new sdk.SkillError('need_human', 'Cloudflare challenge still present；请在终端浏览器里手动完成验证后重跑');
-    }
-    log(ctx, 'info', 'cloudflare challenge in progress');
-    await sdk.abortable(sdk.sleep(800), signal);
-    remainingMs(deadline, sdk);
-  }
+  const logFn = (level, message) => {
+    try {
+      if (typeof log === 'function') log(ctx, level, message);
+      else if (typeof ctx?.log === 'function') ctx.log(level, message);
+    } catch { /* ignore */ }
+  };
+  await settleCloudflareChallenge({ ...ctx, sdk, signal, log: logFn }, page, {
+    deadline,
+    firstClickMs: 5000,
+    clickWaitMs: 12000,
+    finalWaitMs: 8000,
+    maxClicks: 3,
+  });
 }
 
 async function settle(page, sdk, signal, ms = PAGE_SETTLE_MS) {

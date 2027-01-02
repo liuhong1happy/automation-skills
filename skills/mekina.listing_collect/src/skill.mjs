@@ -168,10 +168,20 @@ async function fetchApiViaBrowser(browser, apiUrl, { sdk, signal, deadline, ctx 
   if (pageStatus === 429) throw new sdk.SkillError('rate_limited', `page returned HTTP 429: ${SITE.defaultPageUrl}`);
 
   const started = Date.now();
+  let cfSolved = false;
   for (;;) {
     const state = await readBrowserState(page, sdk, signal);
     const challenge = state.marker || looksLikeChallenge(`${state.title}\n${state.text}`);
     if (!challenge) break;
+    if (!cfSolved) {
+      cfSolved = true;
+      await settleCloudflareChallenge(
+        { sdk, signal, log: (level, message) => { try { log(ctx, level, message); } catch { /* ignore */ } } },
+        page,
+        { deadline, firstClickMs: 0, clickWaitMs: 10000, finalWaitMs: 8000, maxClicks: 2 },
+      );
+      continue;
+    }
     if (Date.now() - started >= CHALLENGE_GRACE_MS || Date.now() >= deadline) {
       throw new sdk.SkillError('need_human', 'Cloudflare challenge still present；请在终端浏览器里手动完成验证后重跑');
     }

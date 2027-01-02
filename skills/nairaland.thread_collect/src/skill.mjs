@@ -20,6 +20,7 @@ import {
   normalizeParams,
   splitThreadPosts,
 } from './parse.mjs';
+import { settleChallenge as settleCloudflareChallenge } from '../deps/core.cloudflare/src/cloudflare.mjs';
 
 export const id = 'nairaland.thread_collect';
 export const version = '0.1.0';
@@ -111,27 +112,19 @@ async function stillChallenged(page, title, run) {
 
 /** 挑战最多等 15s；过不了就交回人工。 */
 async function settleChallenge(page, { deadline, signal, sdk, ctx }) {
-  const run = (promise) => sdk.abortable(promise, signal);
-  const sleep = defaultSleep(sdk);
-  const started = Date.now();
-  let title = await run(page.title());
-  let challenged = await stillChallenged(page, title, run);
-
-  while (challenged) {
-    const waited = Date.now() - started;
-    if (waited >= CHALLENGE_GRACE_MS || Date.now() >= deadline) {
-      const secs = Math.max(1, Math.round(waited / 1000));
-      throw new sdk.SkillError(
-        'need_human',
-        `Cloudflare challenge still showing after ${secs}s；请在终端浏览器里手动完成验证后重跑（profile 放行凭据可能已过期）`,
-      );
-    }
-    log(ctx, 'info', `cloudflare challenge detected (${Math.floor(waited / 1000)}s)`);
-    await run(sleep(500));
-    title = await run(page.title());
-    challenged = await stillChallenged(page, title, run);
-  }
-  return title;
+  const logFn = (level, message) => {
+    try {
+      if (typeof log === 'function') log(ctx, level, message);
+      else if (typeof ctx?.log === 'function') ctx.log(level, message);
+    } catch { /* ignore */ }
+  };
+  await settleCloudflareChallenge({ ...ctx, sdk, signal, log: logFn }, page, {
+    deadline,
+    firstClickMs: 5000,
+    clickWaitMs: 12000,
+    finalWaitMs: 8000,
+    maxClicks: 3,
+  });
 }
 
 async function extractOnce(page, { signal, sdk }) {

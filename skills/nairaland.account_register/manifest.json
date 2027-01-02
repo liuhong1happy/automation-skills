@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "nairaland.account_register",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "name": "Nairaland 邮箱注册账号",
   "summary": "用邮箱在 Nairaland 提交注册确认、凭确认链接填写用户名密码完成注册；Cloudflare 挑战等待自动通过，超时转 need_human。",
   "description": "在持久 Chrome profile（建议按邮箱传 accountRef=nairaland-<localpart>）中完成 Nairaland 两步注册：action=submit_email 打开 https://www.nairaland.com/confirm_email 填 email 提交并等待 Please Check Your E-Mail（Nairaland 会向该邮箱发送含 /register?email=...&validcode=... 的确认邮件）；action=complete 打开任务参数 confirmUrl（邮件里的确认链接）→ 在注册表单填 username 与两遍 password（password 缺省从终端 ~/.ops/secrets/sites.json 读取）→ 提交 → 检测页头 Logout/Welcome 进入登录态并打开首页复核。省略 action 时传了 confirmUrl 走 complete，否则走 submit_email。Cloudflare 挑战（cf_clearance 与出口 IP 绑定）每次导航最多等待 60 秒自动通过；仍被拦截且 leaveOpen=true、headless=false 时会把有头 Chrome 保留为脱离任务进程组的持久窗口并返回 need_human，供 system.remote_ui observe/act 点击验证框后重跑。dryRun 默认 true：submit_email 只检查页面/表单不提交；complete 直接返回 dry_run_ready（不消耗确认链接）。确认链接里的 validcode 与口令都不写日志/不返回。错误码：invalid_params、missing_credentials、browser_launch_failed、page_load_timeout、selector_timeout、need_human、confirm_link_invalid、username_taken、registration_failed。",
@@ -192,5 +192,8 @@
     "icon.svg",
     "src/lib.mjs",
     "src/skill.mjs"
-  ]
+  ],
+  "dependencies": {
+    "core.cloudflare": "^0.1.0"
+  }
 }

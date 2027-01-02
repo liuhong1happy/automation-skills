@@ -24,7 +24,7 @@ const BOARD = 'https://www.nairaland.com/autos';
 
 test('identity: id and version match the package', () => {
   assert.equal(id, 'nairaland.board_collect');
-  assert.equal(version, '0.1.4');
+  assert.equal(version, '0.1.5');
 });
 
 test('parseBoardUrl accepts board and search pages on nairaland.com hosts', () => {

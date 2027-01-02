@@ -270,7 +270,21 @@ export async function solveTurnstile(ctx, page, options = {}) {
     } catch { /* ignore */ }
   }
   const ocrText = parsed?.text || '';
-  const wantsCheckbox = Boolean(parsed) && /复选框|checkbox|verify you are human|请验证您是真人|安全验证/i.test(ocrText);
+  let frameText = '';
+  for (const frame of page.frames().filter((f) => CHALLENGE_FRAME_RE.test(f.url()))) {
+    try {
+      const text = await ctx.sdk.abortable(frame.evaluate(() => (document.body?.innerText || '').slice(0, 300)), ctx.signal);
+      if (text && text.trim()) { frameText += `${text.trim()} `; }
+    } catch { /* ignore */ }
+  }
+  const verifying = /正在验证|验证您是否是真人|verifying you are human|加载中|loading/i.test(frameText)
+    && !/请验证您是真人|verify you are human|复选框|checkbox/i.test(frameText);
+  if (verifying) {
+    log(ctx, 'info', `Turnstile verifying in progress, skip click (frame="${frameText.trim().slice(0, 80)}")`);
+    return false;
+  }
+  const wantsCheckbox = (Boolean(parsed) && /复选框|checkbox|verify you are human|请验证您是真人|安全验证/i.test(ocrText))
+    || /请验证您是真人|verify you are human/i.test(frameText);
   const isCheckboxWidget = frameBox && frameBox.height <= 120 && frameBox.width >= frameBox.height * 1.5;
   if (isCheckboxWidget && wantsCheckbox) {
     const pageX = Math.min(Math.max(frameBox.x + Math.min(30, frameBox.width * 0.12), 1), viewport.width - 1);
@@ -387,8 +401,8 @@ export async function settleChallenge(ctx, page, options = {}) {
   const { sdk } = ctx;
   const deadline = options.deadline ?? (Date.now() + (options.timeoutMs ?? 120000));
   const firstClickMs = options.firstClickMs ?? 5000;
-  const clickWaitMs = options.clickWaitMs ?? 15000;
-  const finalWaitMs = options.finalWaitMs ?? 10000;
+  const clickWaitMs = options.clickWaitMs ?? 30000;
+  const finalWaitMs = options.finalWaitMs ?? 15000;
   const maxClicks = options.maxClicks ?? 3;
   const started = Date.now();
   let clicks = 0;

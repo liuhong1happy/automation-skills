@@ -238,6 +238,7 @@ export async function solveTurnstile(ctx, page, options = {}) {
       return false;
     }
   }
+  try { fsSync.writeFileSync(path.join(os.tmpdir(), 'cf-turnstile-debug.png'), png); } catch { /* debug only */ }
   let parsed = null;
   try {
     const rawText = await requestOcr(ctx, png, { prompt: TURNSTILE_PROMPT, mime: 'image/png' });
@@ -276,8 +277,11 @@ export async function solveTurnstile(ctx, page, options = {}) {
       const x = frameWin.sx + frameWin.dx + pageX;
       const y = frameWin.sy + frameWin.dy + pageY;
       try {
+        // 确保 Chrome 窗口在前台，否则虚拟鼠标点击可能落在其他窗口上
+        try { spawnSync('/usr/bin/osascript', ['-e', 'tell application "Google Chrome" to activate'], { timeout: 5000 }); } catch { /* ignore */ }
+        await sleep(ctx, 300);
         const via = await systemClick(x, y, ctx);
-        log(ctx, 'info', `Turnstile checkbox click at (${Math.round(x)}, ${Math.round(y)}) via ${via} (frame ${Math.round(frameBox.width)}x${Math.round(frameBox.height)})`);
+        log(ctx, 'info', `Turnstile checkbox click at (${Math.round(x)}, ${Math.round(y)}) via ${via} (frame box=${Math.round(frameBox.x)},${Math.round(frameBox.y)} win=${JSON.stringify(frameWin)})`);
         return true;
       } catch (error) { log(ctx, 'warn', `Turnstile checkbox 虚拟点击失败，回退 page.mouse.click：${error?.message ?? error}`); }
     }

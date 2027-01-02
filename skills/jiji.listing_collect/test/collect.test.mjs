@@ -24,7 +24,7 @@ import { id, version } from '../src/skill.mjs';
 
 test('identity: id and version match the package', () => {
   assert.equal(id, 'jiji.listing_collect');
-  assert.equal(version, '0.2.4');
+  assert.equal(version, '0.2.5');
 });
 
 test('parseJijiUrl 只放行 jiji.ng / www.jiji.ng', () => {

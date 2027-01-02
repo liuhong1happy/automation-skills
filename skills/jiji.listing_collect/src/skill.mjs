@@ -28,7 +28,7 @@ import {
 import { settleChallenge as settleCloudflareChallenge } from '../deps/core.cloudflare/src/cloudflare.mjs';
 
 export const id = 'jiji.listing_collect';
-export const version = '0.2.4';
+export const version = '0.2.5';
 
 const NAV_TIMEOUT_MAX = 45000;
 const MAX_ROUNDS = 25;
@@ -265,8 +265,9 @@ export async function execute({ params, ctx }) {
       timeoutMs,
       accountRef,
       profileDir: requestedProfileDir,
-      proxy,
+      proxy: paramProxy,
     } = normalized;
+    const proxy = paramProxy || (process.env.OPS_COLLECT_PROXY || '').trim() || null;
 
     // SSRF 防护：逐个校验公网地址（主机白名单已在 parseJijiUrl 做）。
     for (const url of urls) {

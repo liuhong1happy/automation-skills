@@ -25,7 +25,7 @@ import {
 import { settleChallenge as settleCloudflareChallenge } from '../deps/core.cloudflare/src/cloudflare.mjs';
 
 export const id = 'nairaland.board_collect';
-export const version = '0.1.3';
+export const version = '0.1.4';
 
 const NAV_TIMEOUT_MAX = 45000;
 const LIST_WAIT_TIMEOUT_MS = 20000;
@@ -136,7 +136,8 @@ export async function execute({ params, ctx }) {
     throw toSkillError(sdk, error);
   }
 
-  const { urls, maxPages, maxItems, headless, accountRef, timeoutMs, proxy } = normalized;
+  const { urls, maxPages, maxItems, headless, accountRef, timeoutMs, proxy: paramProxy } = normalized;
+  const proxy = paramProxy || (process.env.OPS_COLLECT_PROXY || '').trim() || null;
 
   for (const url of urls) {
     try {

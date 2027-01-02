@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "jiji.listing_collect",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "name": "Jiji 车源采集",
   "summary": "只采不发：只读采集 jiji.ng 车辆列表/搜索结果页（支持 url / urls[] 批量，最多 200 条），输出车源 listings[] 与统一市场信号 items[]；可选只读打开详情页抓评论/回复/询价 replies[]。",
   "description": "只采不发：本 skill 仅只读采集 jiji.ng，绝不发布、登录或回帖。用本机 Chrome（可复用 jiji-main 持久 profile，headless 默认 true）打开 jiji.ng 车辆列表或搜索结果页（url 或 urls[]，最多 20 个页面），按 JSON-LD、车源卡片、车源链接三级策略抽取字段，滚动加载并跟随「下一页」，直到达到 maxItems（默认 20，范围 1–200）或没有新条目。除原有 listings[] 外，每条车源映射成统一市场信号 items[]：{site:'jiji', sourceType:'listing', url, postedAt, authorName(卖家), authorUrl, countryCode:'NG', language:'en', text/title, brand, model, year, price(数值), currency(如 NGN), phonePublic, condition, relationType, confidence, evidenceUrl, raw}；品牌/车型/年款按标题启发式解析（不确定给 null），relationType 默认 sell，命中 wanted/buying/looking for/needed 归 buy，批量/批发/供货/进口等归 procurement。includeReplies=true 时逐条打开详情页（仍限 jiji.ng 主机）抽取可见评论/回复/买家提问，按 maxRepliesPerListing（默认 10，1–50）截断输出 replies[]：{site, sourceType:'comment', postUrl, url, authorName, text, postedAt, relationType(price_ask/buy/procurement/sell), confidence, evidenceUrl}，单条详情页抽不到或失败只返回空数组，不影响整体；0 条结果返回 count=0、replyCount=0，页面结构异常或被拦截才抛错。错误码：url_not_allowed（非 jiji.ng / www.jiji.ng 主机或未提供 url/urls）、invalid_params（urls 超过 20 个/参数类型错误）、page_load_timeout（导航超时或 HTTP 4xx/5xx）、selector_timeout（找不到车源卡片，疑似结构变化）、browser_launch_failed（Chrome 启动失败）、need_human（人机验证/访问受限）。",
@@ -89,6 +89,12 @@
       "required": false,
       "default": "jiji-main",
       "description": "持久 Chrome profile 名称，默认 jiji-main"
+    },
+    {
+      "name": "proxy",
+      "type": "string(uri)",
+      "required": false,
+      "description": "可选：Chrome 启动代理（如 http://127.0.0.1:17897），仅本次采集使用，不改全局代理/系统代理"
     }
   ],
   "outputs": [

@@ -147,6 +147,13 @@ export function normalizeParams(raw) {
     }
     profileDir = input.profileDir;
   }
+  let proxy = null;
+  if (input.proxy !== undefined && input.proxy !== null && input.proxy !== '') {
+    if (typeof input.proxy !== 'string' || !/^(https?|socks5h?):\/\/\S+$/i.test(input.proxy.trim())) {
+      throw new ParamError('invalid_params', 'proxy must be an http(s):// or socks5:// URL');
+    }
+    proxy = input.proxy.trim();
+  }
   return {
     url: urls[0],
     urls,
@@ -156,6 +163,7 @@ export function normalizeParams(raw) {
     timeoutMs: clamp(parseIntOr(input.timeoutMs, TIMEOUT_DEFAULT_MS), TIMEOUT_MIN_MS, TIMEOUT_MAX_MS),
     accountRef: nonEmptyString(input.accountRef) ? input.accountRef.trim() : DEFAULT_ACCOUNT_REF,
     profileDir,
+    proxy,
   };
 }
 

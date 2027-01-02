@@ -25,7 +25,7 @@ import {
 import { settleChallenge as settleCloudflareChallenge } from '../deps/core.cloudflare/src/cloudflare.mjs';
 
 export const id = 'nairaland.board_collect';
-export const version = '0.1.2';
+export const version = '0.1.3';
 
 const NAV_TIMEOUT_MAX = 45000;
 const LIST_WAIT_TIMEOUT_MS = 20000;
@@ -136,7 +136,7 @@ export async function execute({ params, ctx }) {
     throw toSkillError(sdk, error);
   }
 
-  const { urls, maxPages, maxItems, headless, accountRef, timeoutMs } = normalized;
+  const { urls, maxPages, maxItems, headless, accountRef, timeoutMs, proxy } = normalized;
 
   for (const url of urls) {
     try {
@@ -166,10 +166,18 @@ export async function execute({ params, ctx }) {
   let launchPromise = null;
 
   try {
-    log(ctx, 'info', `nairaland board collect start urls=${urls.length} maxPages=${maxPages} maxItems=${maxItems} headless=${headless} profile=${profileDir}`);
+    log(ctx, 'info', `nairaland board collect start urls=${urls.length} maxPages=${maxPages} maxItems=${maxItems} headless=${headless} profile=${profileDir}${proxy ? ` proxy=${proxy}` : ''}`);
     progress(ctx, 5, 'launching browser');
 
+    const prevProxy = process.env.OPS_CHROME_PROXY;
+    const restoreProxy = () => {
+      if (!proxy) return;
+      if (prevProxy === undefined) delete process.env.OPS_CHROME_PROXY;
+      else process.env.OPS_CHROME_PROXY = prevProxy;
+    };
+    if (proxy) process.env.OPS_CHROME_PROXY = proxy;
     launchPromise = sdk.launchChrome({ profileDir, headless });
+    launchPromise.then(restoreProxy, restoreProxy);
     launchPromise.then(
       (late) => {
         if (signal?.aborted) {

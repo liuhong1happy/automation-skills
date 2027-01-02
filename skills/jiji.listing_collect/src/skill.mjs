@@ -28,7 +28,7 @@ import {
 import { settleChallenge as settleCloudflareChallenge } from '../deps/core.cloudflare/src/cloudflare.mjs';
 
 export const id = 'jiji.listing_collect';
-export const version = '0.2.3';
+export const version = '0.2.4';
 
 const NAV_TIMEOUT_MAX = 45000;
 const MAX_ROUNDS = 25;
@@ -265,6 +265,7 @@ export async function execute({ params, ctx }) {
       timeoutMs,
       accountRef,
       profileDir: requestedProfileDir,
+      proxy,
     } = normalized;
 
     // SSRF 防护：逐个校验公网地址（主机白名单已在 parseJijiUrl 做）。
@@ -285,11 +286,19 @@ export async function execute({ params, ctx }) {
 
     ctx.log(
       'info',
-      `jiji collect start urls=${urls.length} maxItems=${maxItems} includeReplies=${includeReplies} headless=${headless} profile=${profileDir}`,
+      `jiji collect start urls=${urls.length} maxItems=${maxItems} includeReplies=${includeReplies} headless=${headless} profile=${profileDir}${proxy ? ` proxy=${proxy}` : ''}`,
     );
     progress(ctx, 5, '启动浏览器');
 
+    const prevProxy = process.env.OPS_CHROME_PROXY;
+    const restoreProxy = () => {
+      if (!proxy) return;
+      if (prevProxy === undefined) delete process.env.OPS_CHROME_PROXY;
+      else process.env.OPS_CHROME_PROXY = prevProxy;
+    };
+    if (proxy) process.env.OPS_CHROME_PROXY = proxy;
     launchPromise = sdk.launchChrome({ profileDir, headless });
+    launchPromise.then(restoreProxy, restoreProxy);
     launchPromise.then(
       (late) => {
         if (signal?.aborted) late.close().catch(() => {});
